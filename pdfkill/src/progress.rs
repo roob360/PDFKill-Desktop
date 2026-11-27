@@ -4,9 +4,6 @@
 //! dengan bagian `progress` di berkas `.pkp`.
 
 // Dipakai antarmuka pada langkah berikutnya; hapus baris ini saat sudah tersambung.
-// `add`, `remove`, `set_date`, dan `parse_date` dipakai alat menandai dan tanggal (langkah 3 dan 4).
-#![allow(dead_code)]
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -179,6 +176,282 @@ impl Sheet {
     }
 }
 
+pub const MAX_STAGES: usize = 20;
+const MAX_NAME: usize = 60;
+
+/// Warna yang berbeda satu sama lain dan terbaca di atas denah putih.
+pub const PALETTE: [&str; 12] = [
+    "#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#008080", "#9a6324", "#f032e6",
+    "#808000", "#000075", "#e8a800", "#00a0c8",
+];
+/// Warna bila tanggal tidak dibedakan.
+pub const SINGLE_COLOR: &str = "#f26b73";
+
+/// Cara mewarnai penanda. Pilihan tampilan; tidak ikut tersimpan.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum ColorMode {
+    /// Lembar bertahap: warna tahap terakhir. Lainnya satu warna.
+    #[default]
+    Stage,
+    Single,
+    Day,
+    Week,
+    Month,
+}
+
+impl ColorMode {
+    pub const ALL: [(ColorMode, &str); 5] = [
+        (ColorMode::Stage, "Per tahap"),
+        (ColorMode::Single, "Satu warna"),
+        (ColorMode::Day, "Per hari"),
+        (ColorMode::Week, "Per minggu"),
+        (ColorMode::Month, "Per bulan"),
+    ];
+
+    /// Kunci kelompok tanggal: harinya, Senin awal minggu, atau bulannya.
+    pub fn group(self, iso: &str) -> String {
+        if !is_iso_date(iso) {
+            return String::new();
+        }
+        match self {
+            ColorMode::Month => iso[..7].to_owned(),
+            ColorMode::Week => {
+                let day = day_number(iso);
+                // 1 Januari 1970 hari Kamis.
+                civil_date(day - (day + 3).rem_euclid(7))
+            }
+            ColorMode::Day => iso.to_owned(),
+            ColorMode::Stage | ColorMode::Single => "semua".to_owned(),
+        }
+    }
+
+    /// Tanggal yang sama selalu berwarna sama.
+    pub fn date_color(self, iso: &str) -> &'static str {
+        let key = self.group(iso);
+        let index = match self {
+            ColorMode::Stage | ColorMode::Single => return SINGLE_COLOR,
+            _ if key.is_empty() => return SINGLE_COLOR,
+            ColorMode::Day => day_number(&key),
+            ColorMode::Week => day_number(&key).div_euclid(7),
+            ColorMode::Month => {
+                let year: i64 = key[..4].parse().unwrap_or_default();
+                let month: i64 = key[5..7].parse().unwrap_or_default();
+                year * 12 + month
+            }
+        };
+        PALETTE[(index.unsigned_abs() % PALETTE.len() as u64) as usize]
+    }
+}
+
+/// Jumlah hari sejak 1 Januari 1970 untuk tanggal yang sudah sah.
+fn day_number(iso: &str) -> i64 {
+    let number = |a: usize, b: usize| iso[a..b].parse::<i64>().unwrap_or_default();
+    let (mut year, month, day) = (number(0, 4), number(5, 7), number(8, 10));
+    year -= i64::from(month <= 2);
+    let era = year.div_euclid(400);
+    let of_era = year - era * 400;
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let day_of_era = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+fn civil_date(day: i64) -> String {
+    let time =
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(day.max(0).unsigned_abs() * 86_400);
+    crate::project::iso_time(time)[..10].to_owned()
+}
+
+/// Baris isian tahap dari dialog.
+#[derive(Clone)]
+pub struct StageInput {
+    /// `None` untuk tahap baru.
+    pub id: Option<String>,
+    pub name: String,
+    pub color: String,
+}
+
+/// Susun pengaturan lembar dari isian dialog (aturan `buildConf` aplikasi lama).
+pub fn build_sheet(work: &str, rows: &[StageInput]) -> Result<Sheet, String> {
+    let work = work.trim();
+    if work.is_empty() {
+        return Err("Isi nama pekerjaan dulu (mis. Dinding).".into());
+    }
+    if work.chars().count() > MAX_NAME {
+        return Err(format!("Nama pekerjaan maksimal {MAX_NAME} huruf."));
+    }
+    if rows.is_empty() {
+        return Err("Tambahkan minimal satu tahap.".into());
+    }
+    if rows.len() > MAX_STAGES {
+        return Err(format!("Maksimal {MAX_STAGES} tahap."));
+    }
+    let mut used: BTreeSet<String> = rows.iter().filter_map(|r| r.id.clone()).collect();
+    let mut names = BTreeSet::new();
+    let mut next = 1;
+    let mut stages = Vec::new();
+    for row in rows {
+        let name = row.name.trim();
+        if name.is_empty() {
+            return Err("Ada tahap tanpa nama.".into());
+        }
+        if name.chars().count() > MAX_NAME {
+            return Err(format!("Nama tahap maksimal {MAX_NAME} huruf."));
+        }
+        if !names.insert(name.to_lowercase()) {
+            return Err(format!("Nama tahap \"{name}\" dipakai dua kali."));
+        }
+        let id = row.id.clone().unwrap_or_else(|| {
+            while used.contains(&format!("s{next}")) {
+                next += 1;
+            }
+            let id = format!("s{next}");
+            used.insert(id.clone());
+            id
+        });
+        stages.push(Stage {
+            id,
+            name: name.to_owned(),
+            color: row.color.to_lowercase(),
+            extra: Map::new(),
+        });
+    }
+    Ok(Sheet {
+        work: work.to_owned(),
+        stages,
+        extra: Map::new(),
+    })
+}
+
+/// Tanggal dan tahap yang langsung diberikan pada penanda baru.
+#[derive(Clone, Debug)]
+pub struct Stamp {
+    pub stage: String,
+    pub date: String,
+}
+
+pub fn point_extra(radius: f64) -> Map<String, Value> {
+    Map::from_iter([
+        ("style".to_owned(), Value::from("kotak")),
+        ("r".to_owned(), Value::from(radius)),
+    ])
+}
+
+/// Alat gambar penanda. Bentuk selain titik, garis, dan area disimpan sebagai garis atau
+/// area biasa (aturan `PDFKill/src/progress/shapes.js`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum MarkTool {
+    Point,
+    Line,
+    Area,
+    Arc,
+    Free,
+    Rect,
+    Circle,
+}
+
+impl MarkTool {
+    pub fn label(self) -> &'static str {
+        match self {
+            MarkTool::Point => "Titik",
+            MarkTool::Line => "Garis penanda",
+            MarkTool::Area => "Area penanda",
+            MarkTool::Arc => "Garis lengkung",
+            MarkTool::Free => "Garis bebas",
+            MarkTool::Rect => "Persegi",
+            MarkTool::Circle => "Lingkaran penanda",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            MarkTool::Point => "Klik tiap elemen",
+            MarkTool::Line | MarkTool::Area => "Klik titik · Enter selesai · Alt tanpa snap",
+            MarkTool::Arc => "Klik awal, titik lewat, akhir",
+            MarkTool::Free => "Tahan lalu seret",
+            MarkTool::Rect => "Klik dua sudut berhadapan",
+            MarkTool::Circle => "Klik pusat, lalu tepi",
+        }
+    }
+
+    pub fn shape(self) -> Shape {
+        match self {
+            MarkTool::Point => Shape::Point,
+            MarkTool::Line | MarkTool::Arc | MarkTool::Free => Shape::Line,
+            MarkTool::Area | MarkTool::Rect | MarkTool::Circle => Shape::Poly,
+        }
+    }
+
+    /// Jumlah klik yang langsung menyelesaikan gambar.
+    pub fn clicks(self) -> Option<usize> {
+        match self {
+            MarkTool::Point => Some(1),
+            MarkTool::Arc => Some(3),
+            MarkTool::Rect | MarkTool::Circle => Some(2),
+            MarkTool::Line | MarkTool::Area | MarkTool::Free => None,
+        }
+    }
+
+    /// Titik bentuk jadi dari titik yang diklik.
+    pub fn outline(self, p: &[Point]) -> Vec<Point> {
+        match (self, p) {
+            (MarkTool::Arc, &[a, b, c, ..]) => crate::takeoff::arc_points(a, b, c),
+            (MarkTool::Rect, &[a, b, ..]) => vec![a, [b[0], a[1]], b, [a[0], b[1]]],
+            (MarkTool::Circle, &[c, edge, ..]) => {
+                let (dx, dy) = (edge[0] - c[0], edge[1] - c[1]);
+                let (r, from) = (dx.hypot(dy), dy.atan2(dx));
+                (0..64)
+                    .map(|i| {
+                        let a = from + std::f64::consts::TAU * f64::from(i) / 64.0;
+                        [c[0] + r * a.cos(), c[1] + r * a.sin()]
+                    })
+                    .collect()
+            }
+            _ => p.to_vec(),
+        }
+    }
+}
+
+fn segment_distance(p: Point, a: Point, b: Point) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let length = dx * dx + dy * dy;
+    let t = if length == 0.0 {
+        0.0
+    } else {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length).clamp(0.0, 1.0)
+    };
+    (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
+}
+
+/// Sederhanakan coretan (Douglas-Peucker): buang titik yang nyaris di garis lurus.
+pub fn simplify(points: &[Point], tolerance: f64) -> Vec<Point> {
+    if points.len() < 3 {
+        return points.to_vec();
+    }
+    let mut keep = vec![false; points.len()];
+    keep[0] = true;
+    keep[points.len() - 1] = true;
+    let mut stack = vec![(0, points.len() - 1)];
+    while let Some((i, j)) = stack.pop() {
+        let mut worst = (tolerance, None);
+        for k in i + 1..j {
+            let d = segment_distance(points[k], points[i], points[j]);
+            if d > worst.0 {
+                worst = (d, Some(k));
+            }
+        }
+        if let Some(k) = worst.1 {
+            keep[k] = true;
+            stack.push((i, k));
+            stack.push((k, j));
+        }
+    }
+    points
+        .iter()
+        .zip(keep)
+        .filter_map(|(&p, kept)| kept.then_some(p))
+        .collect()
+}
+
 /// Ringkasan satu lembar.
 #[derive(PartialEq, Debug, Default)]
 pub struct Summary {
@@ -265,8 +538,27 @@ impl Progress {
         true
     }
 
-    /// `None` bila jumlah titik tidak sesuai bentuk.
-    pub fn add(&mut self, page: usize, shape: Shape, pts: Vec<Point>) -> Option<u64> {
+    /// `None` bila jumlah titik tidak sesuai bentuk. Dengan `stamp`, penanda baru langsung
+    /// bertahap dan bertanggal dalam satu langkah urungkan.
+    pub fn add(
+        &mut self,
+        page: usize,
+        shape: Shape,
+        pts: Vec<Point>,
+        extra: Map<String, Value>,
+        stamp: Option<&Stamp>,
+    ) -> Option<u64> {
+        let stamp = stamp.filter(|s| {
+            is_iso_date(&s.date)
+                && self
+                    .sheet(page)
+                    .is_some_and(|sheet| sheet.stages.iter().any(|st| st.id == s.stage))
+        });
+        let st: BTreeMap<String, String> = stamp
+            .map(|s| (s.stage.clone(), s.date.clone()))
+            .into_iter()
+            .collect();
+        let date = stamp.map(|s| s.date.clone());
         if pts.len() < shape.min_points() || (shape == Shape::Point && pts.len() != 1) {
             return None;
         }
@@ -278,13 +570,103 @@ impl Progress {
                 page,
                 shape,
                 pts,
-                date: None,
-                st: BTreeMap::new(),
+                date,
+                st,
                 label: None,
-                extra: Map::new(),
+                extra,
             });
         });
         Some(id)
+    }
+
+    /// Setengah lebar penanda titik baru: median titik yang sudah ada di halaman itu, atau
+    /// 0,6% sisi terpendek halaman (2,5 sampai 8).
+    pub fn auto_radius(&self, page: usize, size: (f64, f64)) -> f64 {
+        let mut radii: Vec<f64> = self
+            .data
+            .items
+            .iter()
+            .filter(|m| m.page == page && m.shape == Shape::Point)
+            .filter_map(|m| m.extra.get("r").and_then(Value::as_f64))
+            .filter(|&r| r > 0.0)
+            .collect();
+        radii.sort_by(f64::total_cmp);
+        radii
+            .get(radii.len() / 2)
+            .copied()
+            .unwrap_or_else(|| (size.0.min(size.1) * 0.006).clamp(2.5, 8.0))
+    }
+
+    /// Penanda titik yang sudah menempati tempat ini.
+    pub fn point_at(&self, page: usize, at: Point, radius: f64) -> Option<u64> {
+        self.data
+            .items
+            .iter()
+            .filter(|m| m.page == page && m.shape == Shape::Point)
+            .filter_map(|m| {
+                let p = m.pts.first()?;
+                let own = m.extra.get("r").and_then(Value::as_f64).unwrap_or(radius);
+                let d = (p[0] - at[0]).hypot(p[1] - at[1]);
+                (d < radius.max(own)).then_some((d, m.id))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id)
+    }
+
+    /// Atur (atau hapus) pengaturan satu lembar. Penanda lembar itu menyesuaikan: tanggal
+    /// lama menjadi tanggal tahap pertama, tanggal tahap yang dibuang hilang.
+    pub fn set_sheet(&mut self, page: usize, sheet: Option<Sheet>) -> bool {
+        self.change("atur lembar", |data| {
+            for m in data.items.iter_mut().filter(|m| m.page == page) {
+                let Some(sheet) = &sheet else {
+                    // Tanggal terakhir tetap tercatat.
+                    m.st.clear();
+                    continue;
+                };
+                if m.st.is_empty()
+                    && let (Some(date), Some(first)) = (&m.date, sheet.stages.first())
+                {
+                    m.st.insert(first.id.clone(), date.clone());
+                }
+                m.st.retain(|id, _| sheet.stages.iter().any(|s| &s.id == id));
+                m.date = sheet
+                    .last_stage(&m.st)
+                    .and_then(|s| m.st.get(&s.id).cloned());
+            }
+            match sheet {
+                Some(sheet) => {
+                    data.sheets.insert(page.to_string(), sheet);
+                }
+                None => {
+                    data.sheets.remove(&page.to_string());
+                }
+            }
+        })
+    }
+
+    /// Tampil atau sembunyi legenda; ikut tersimpan, bukan langkah urungkan.
+    pub fn set_legend(&mut self, on: bool) {
+        if self.legend_shown() == on {
+            return;
+        }
+        let legend = self
+            .data
+            .extra
+            .entry("legend")
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !legend.is_object() {
+            *legend = Value::Object(Map::new());
+        }
+        legend["on"] = Value::from(on);
+        self.revision += 1;
+    }
+
+    pub fn legend_shown(&self) -> bool {
+        self.data
+            .extra
+            .get("legend")
+            .and_then(|l| l["on"].as_bool())
+            != Some(false)
     }
 
     pub fn remove(&mut self, ids: &BTreeSet<u64>) -> bool {
@@ -414,6 +796,10 @@ mod tests {
         Progress::new(data)
     }
 
+    fn plain(p: &mut Progress, page: usize, shape: Shape, pts: &[Point]) -> Option<u64> {
+        p.add(page, shape, pts.to_vec(), Map::new(), None)
+    }
+
     fn set(ids: &[u64]) -> BTreeSet<u64> {
         ids.iter().copied().collect()
     }
@@ -434,9 +820,9 @@ mod tests {
     #[test]
     fn stages_percent_and_summary() {
         let mut p = staged();
-        let a = p.add(0, Shape::Point, vec![[1., 1.]]).unwrap();
-        let b = p.add(0, Shape::Line, vec![[0., 0.], [1., 0.]]).unwrap();
-        assert!(p.add(0, Shape::Poly, vec![[0., 0.], [1., 0.]]).is_none());
+        let a = plain(&mut p, 0, Shape::Point, &[[1., 1.]]).unwrap();
+        let b = plain(&mut p, 0, Shape::Line, &[[0., 0.], [1., 0.]]).unwrap();
+        assert!(plain(&mut p, 0, Shape::Poly, &[[0., 0.], [1., 0.]]).is_none());
         p.set_date(&set(&[a, b]), Some("2026-11-01"), Some("s1"))
             .unwrap();
         p.set_date(&set(&[a]), Some("2026-11-05"), Some("s2"))
@@ -468,7 +854,7 @@ mod tests {
     #[test]
     fn unstaged_sheet_and_undo() {
         let mut p = Progress::default();
-        let a = p.add(3, Shape::Point, vec![[1., 1.]]).unwrap();
+        let a = plain(&mut p, 3, Shape::Point, &[[1., 1.]]).unwrap();
         p.set_date(&set(&[a]), Some("2026-11-02"), None).unwrap();
         assert_eq!(p.summary(3).overall, None);
         assert_eq!(p.undo(), Some("beri tanggal"));
@@ -481,6 +867,103 @@ mod tests {
             !p.remove(&set(&[99])),
             "tidak ada yang berubah, tidak jadi langkah"
         );
+    }
+
+    #[test]
+    fn color_groups() {
+        // 5 November 2026 hari Kamis; Seninnya tanggal 2.
+        assert_eq!(ColorMode::Week.group("2026-11-05"), "2026-11-02");
+        assert_eq!(ColorMode::Week.group("2026-11-02"), "2026-11-02");
+        assert_eq!(ColorMode::Week.group("2026-11-01"), "2026-10-26");
+        assert_eq!(ColorMode::Month.group("2026-11-05"), "2026-11");
+        assert_eq!(day_number("1970-01-01"), 0);
+        assert_eq!(civil_date(day_number("2024-02-29")), "2024-02-29");
+        assert_eq!(
+            ColorMode::Week.date_color("2026-11-02"),
+            ColorMode::Week.date_color("2026-11-08")
+        );
+        assert_ne!(
+            ColorMode::Day.date_color("2026-11-02"),
+            ColorMode::Day.date_color("2026-11-03")
+        );
+        assert_eq!(ColorMode::Single.date_color("2026-11-02"), SINGLE_COLOR);
+    }
+
+    fn row(id: Option<&str>, name: &str) -> StageInput {
+        StageInput {
+            id: id.map(str::to_owned),
+            name: name.into(),
+            color: "#AABBCC".into(),
+        }
+    }
+
+    #[test]
+    fn sheet_setup_migrates_dates() {
+        assert!(build_sheet(" ", &[row(None, "a")]).is_err());
+        assert!(build_sheet("W", &[row(None, "a"), row(None, "A")]).is_err());
+        assert!(build_sheet("W", &[]).is_err());
+        let sheet = build_sheet("W", &[row(None, "Bata"), row(Some("s1"), "Cat")]).unwrap();
+        // Id lama tidak dipakai ulang untuk tahap baru.
+        assert_eq!(
+            (sheet.stages[0].id.as_str(), sheet.stages[1].id.as_str()),
+            ("s2", "s1")
+        );
+        assert_eq!(sheet.stages[0].color, "#aabbcc");
+
+        let mut p = Progress::default();
+        let a = plain(&mut p, 0, Shape::Point, &[[1., 1.]]).unwrap();
+        p.set_date(&set(&[a]), Some("2026-11-02"), None).unwrap();
+        let two = build_sheet("W", &[row(None, "Bata"), row(None, "Cat")]).unwrap();
+        assert!(p.set_sheet(0, Some(two)));
+        assert_eq!(p.marker(a).unwrap().st["s1"], "2026-11-02");
+        // Tahap yang dibuang kehilangan tanggalnya.
+        p.set_sheet(
+            0,
+            Some(build_sheet("W", &[row(Some("s2"), "Cat")]).unwrap()),
+        );
+        assert!(p.marker(a).unwrap().st.is_empty() && p.marker(a).unwrap().date.is_none());
+        p.undo();
+        assert_eq!(p.marker(a).unwrap().date.as_deref(), Some("2026-11-02"));
+
+        let stamp = Stamp {
+            stage: "s2".into(),
+            date: "2026-11-09".into(),
+        };
+        let b = p
+            .add(0, Shape::Point, vec![[2., 2.]], Map::new(), Some(&stamp))
+            .unwrap();
+        assert_eq!(p.marker(b).unwrap().date.as_deref(), Some("2026-11-09"));
+        // Lembar lain tidak bertahap: tanpa cap.
+        let c = p
+            .add(4, Shape::Point, vec![[2., 2.]], Map::new(), Some(&stamp))
+            .unwrap();
+        assert!(p.marker(c).unwrap().date.is_none());
+    }
+
+    #[test]
+    fn shapes_and_points() {
+        assert_eq!(
+            MarkTool::Rect.outline(&[[0., 0.], [4., 2.]]),
+            [[0., 0.], [4., 0.], [4., 2.], [0., 2.]]
+        );
+        let circle = MarkTool::Circle.outline(&[[10., 10.], [13., 10.]]);
+        assert_eq!((circle.len(), circle[0]), (64, [13., 10.]));
+        assert_eq!(
+            simplify(&[[0., 0.], [1., 0.01], [2., 0.], [2., 5.]], 0.1),
+            [[0., 0.], [2., 0.], [2., 5.]]
+        );
+
+        let mut p = Progress::default();
+        assert_eq!(p.auto_radius(0, (595., 842.)), 595. * 0.006);
+        assert_eq!(p.auto_radius(0, (2000., 3000.)), 8.0);
+        let a = p
+            .add(0, Shape::Point, vec![[100., 100.]], point_extra(5.0), None)
+            .unwrap();
+        assert_eq!(p.auto_radius(0, (595., 842.)), 5.0);
+        assert_eq!(p.point_at(0, [103., 100.], 5.0), Some(a));
+        assert_eq!(p.point_at(0, [106., 100.], 5.0), None);
+        assert_eq!(p.point_at(1, [100., 100.], 5.0), None);
+        assert_eq!(p.marker(a).unwrap().extra["style"], "kotak");
     }
 
     #[test]

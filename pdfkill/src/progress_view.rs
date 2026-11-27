@@ -8,30 +8,76 @@ use eframe::egui::{
     StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
-use crate::measure::{Projection, chip, contains, fill_polygon, segment_distance, swatch};
-use crate::progress::{Marker, Progress, Shape as MarkShape, is_iso_date};
+use crate::icons::{self, Icon};
+use crate::measure::{Projection, Tool, chip, contains, fill_polygon, segment_distance, swatch};
+use crate::progress::{
+    ColorMode, MarkTool, Marker, Progress, Shape as MarkShape, Sheet, is_iso_date,
+};
+use crate::progress_dialog::{field_date, today};
 use crate::theme::{self, color, palette, tokens};
-use crate::viewer::Viewer;
+use crate::viewer::{Mode, PanelTab, Viewer};
 
 /// Belum bertanggal: garis putus kuning.
 const PENDING: Color32 = Color32::from_rgb(0xf5, 0xa6, 0x23);
 const SELECTED: Color32 = Color32::from_rgb(0x0a, 0x84, 0xff);
-/// Bertanggal pada lembar tanpa tahap (warna tunggal aplikasi lama).
-const SINGLE: Color32 = Color32::from_rgb(0xf2, 0x6b, 0x73);
 /// Jari-jari bawaan penanda titik, satuan PDF.
 const DEFAULT_RADIUS: f64 = 9.0;
 const ROW: f32 = 28.0;
 
+/// "Tahap aktif": penanda baru di lembar ini langsung bertahap dan bertanggal.
+pub struct Active {
+    pub page: usize,
+    pub stage: String,
+    /// Isian tanggal.
+    pub date: String,
+}
+
 /// Pilihan tampilan; tidak ikut tersimpan.
-#[derive(Default)]
 pub struct ProgressView {
     pub selected: BTreeSet<u64>,
     /// Daftar hanya yang belum bertanggal.
     pub pending_only: bool,
     pub all_sheets: bool,
+    pub mode: ColorMode,
+    pub labels: bool,
+    pub percent: bool,
+    /// Hanya tampilkan yang bertanggal sampai ini.
+    pub until: Option<String>,
+    pub active: Option<Active>,
+    /// Isian kotak beri tanggal.
+    pub date: String,
+    pub stage: Option<String>,
+    /// Tempat strip alat di layar, agar legenda tidak tertindih.
+    pub strip: Rect,
+}
+
+impl Default for ProgressView {
+    fn default() -> Self {
+        Self {
+            selected: BTreeSet::new(),
+            pending_only: false,
+            all_sheets: false,
+            mode: ColorMode::default(),
+            labels: true,
+            percent: false,
+            until: None,
+            active: None,
+            date: String::new(),
+            stage: None,
+            strip: Rect::NOTHING,
+        }
+    }
 }
 
 impl ProgressView {
+    /// Belum bertanggal selalu tampil.
+    pub fn visible(&self, m: &Marker) -> bool {
+        match (&self.until, &m.date) {
+            (Some(until), Some(date)) => date <= until,
+            _ => true,
+        }
+    }
+
     fn toggle(&mut self, id: u64) {
         if !self.selected.remove(&id) {
             self.selected.insert(id);
@@ -39,33 +85,88 @@ impl ProgressView {
     }
 }
 
-/// "20-11" dari "2026-11-20".
+/// "5/11" dari "2026-11-05", seperti penulisan di lapangan.
 fn short_date(iso: &str) -> String {
     if !is_iso_date(iso) {
         return String::new();
     }
-    format!("{}-{}", &iso[8..10], &iso[5..7])
+    let number = |text: &str| text.trim_start_matches('0').to_owned();
+    format!("{}/{}", number(&iso[8..10]), number(&iso[5..7]))
 }
 
-/// Warna penanda: tahap terakhir yang selesai; tanpa tahap, warna tunggal.
-fn marker_color(progress: &Progress, m: &Marker) -> Option<Color32> {
+/// Warna penanda; `None` berarti belum bertahap atau belum bertanggal.
+fn marker_color(progress: &Progress, m: &Marker, mode: ColorMode) -> Option<Color32> {
+    let date = m.date.as_deref().filter(|d| is_iso_date(d));
     match progress.sheet(m.page) {
-        Some(sheet) => sheet.last_stage(&m.st).map(|s| swatch(&s.color)),
-        None => m.date.as_deref().filter(|d| is_iso_date(d)).map(|_| SINGLE),
+        Some(sheet) if mode == ColorMode::Stage => {
+            sheet.last_stage(&m.st).map(|s| swatch(&s.color))
+        }
+        _ => date.map(|d| swatch(mode.date_color(d))),
     }
 }
 
 /// Teks label di samping penanda; kosong bila tidak ada yang perlu ditulis.
-fn marker_text(m: &Marker) -> String {
-    let date = m.date.as_deref().map(short_date).unwrap_or_default();
-    match (
-        m.label.as_deref().filter(|l| !l.is_empty()),
-        date.is_empty(),
-    ) {
-        (Some(label), true) => label.to_owned(),
-        (Some(label), false) => format!("{label} · {date}"),
-        (None, _) => date,
+fn marker_text(m: &Marker, sheet: Option<&Sheet>, date: bool, percent: bool) -> String {
+    let mut parts = Vec::new();
+    if let Some(label) = m.label.as_deref().filter(|l| !l.is_empty()) {
+        parts.push(label.to_owned());
     }
+    if date && let Some(day) = m.date.as_deref().filter(|d| is_iso_date(d)) {
+        parts.push(short_date(day));
+    }
+    if percent && let Some(sheet) = sheet {
+        parts.push(format!("{}%", sheet.percent(&m.st)));
+    }
+    parts.join(" · ")
+}
+
+/// Baris legenda satu lembar menurut cara mewarnai.
+fn legend_rows(sheet: Option<&Sheet>, here: &[&Marker], mode: ColorMode) -> Vec<(Color32, String)> {
+    let mut rows = Vec::new();
+    let pending = match sheet {
+        Some(sheet) if mode == ColorMode::Stage => {
+            for stage in &sheet.stages {
+                let count = here
+                    .iter()
+                    .filter(|m| sheet.last_stage(&m.st).is_some_and(|s| s.id == stage.id))
+                    .count();
+                rows.push((swatch(&stage.color), format!("{} ({count})", stage.name)));
+            }
+            here.iter()
+                .filter(|m| sheet.last_stage(&m.st).is_none())
+                .count()
+        }
+        _ => {
+            let mut groups = std::collections::BTreeMap::new();
+            for date in here.iter().filter_map(|m| m.date.as_deref()) {
+                if is_iso_date(date) {
+                    groups
+                        .entry(mode.group(date))
+                        .or_insert((mode.date_color(date), 0usize))
+                        .1 += 1;
+                }
+            }
+            for (key, (tint, count)) in groups {
+                let name = match mode {
+                    ColorMode::Day => short_date(&key),
+                    ColorMode::Week => format!("Minggu {}", short_date(&key)),
+                    ColorMode::Month => format!("{}-{}", &key[5..7], &key[..4]),
+                    ColorMode::Stage | ColorMode::Single => "Bertanggal".to_owned(),
+                };
+                rows.push((swatch(tint), format!("{name} ({count})")));
+            }
+            here.iter().filter(|m| m.date.is_none()).count()
+        }
+    };
+    if pending > 0 {
+        let name = if sheet.is_some() && mode == ColorMode::Stage {
+            "Belum bertahap"
+        } else {
+            "Belum bertanggal"
+        };
+        rows.push((PENDING, format!("{name} ({pending})")));
+    }
+    rows
 }
 
 /// Penanda dalam koordinat layar.
@@ -101,6 +202,9 @@ impl Viewer {
             return None;
         }
         progress.data.items.iter().rev().find_map(|m| {
+            if !self.marks.visible(m) {
+                return None;
+            }
             let s = self.marker_on_screen(view, m)?;
             let hit = match m.shape {
                 MarkShape::Point => s.points[0].distance(pointer) <= s.size + 3.0,
@@ -141,14 +245,14 @@ impl Viewer {
             return;
         }
         for m in &progress.data.items {
-            if !pages.contains(&m.page) {
+            if !pages.contains(&m.page) || !self.marks.visible(m) {
                 continue;
             }
             let Some(s) = self.marker_on_screen(view, m) else {
                 continue;
             };
             let selected = self.marks.selected.contains(&m.id);
-            let own = marker_color(progress, m);
+            let own = marker_color(progress, m, self.marks.mode);
             let tint = if selected {
                 SELECTED
             } else {
@@ -167,9 +271,9 @@ impl Viewer {
             match m.shape {
                 MarkShape::Point => {
                     let fill = tint.gamma_multiply(if solid { 0.55 } else { 0.18 });
-                    if m.extra.get("style").and_then(|v| v.as_str()) == Some("kotak") {
+                    if m.extra.get("style").and_then(|v| v.as_str()) != Some("bulat") {
                         let square = Rect::from_center_size(s.points[0], Vec2::splat(s.size * 2.0));
-                        painter.rect(square, 1.0, fill, stroke(2.0), StrokeKind::Middle);
+                        painter.rect(square, 0.0, fill, stroke(2.0), StrokeKind::Middle);
                     } else {
                         painter.circle(s.points[0], s.size, fill, stroke(2.0));
                     }
@@ -182,7 +286,12 @@ impl Viewer {
                     outline(closed, 2.0);
                 }
             }
-            let text = marker_text(m);
+            let text = marker_text(
+                m,
+                progress.sheet(m.page),
+                self.marks.labels,
+                self.marks.percent,
+            );
             if !text.is_empty() {
                 let middle = s.points.iter().fold(Vec2::ZERO, |sum, p| sum + p.to_vec2())
                     / s.points.len() as f32;
@@ -204,7 +313,7 @@ impl Viewer {
         };
         let progress = &project.progress;
         let legend = progress.data.extra.get("legend");
-        if legend.and_then(|l| l["on"].as_bool()) == Some(false) {
+        if !progress.legend_shown() {
             return;
         }
         let scale = legend
@@ -212,48 +321,28 @@ impl Viewer {
             .unwrap_or(1.0)
             .clamp(0.5, 4.0) as f32;
         for page in pages {
-            let Some(sheet) = progress.sheet(page).filter(|_| page < self.sizes.len()) else {
-                continue;
-            };
-            let summary = progress.summary(page);
-            if summary.total == 0 {
-                continue;
-            }
-            // Warna menurut tahap terakhir, sama dengan warna di gambar.
-            let mut rows: Vec<(Color32, String)> = sheet
-                .stages
-                .iter()
-                .map(|stage| {
-                    let count = progress
-                        .data
-                        .items
-                        .iter()
-                        .filter(|m| m.page == page)
-                        .filter(|m| sheet.last_stage(&m.st).is_some_and(|s| s.id == stage.id))
-                        .count();
-                    (swatch(&stage.color), format!("{} ({count})", stage.name))
-                })
-                .collect();
-            let pending = progress
+            let sheet = progress.sheet(page);
+            let here: Vec<&Marker> = progress
                 .data
                 .items
                 .iter()
-                .filter(|m| m.page == page && sheet.last_stage(&m.st).is_none())
-                .count();
-            if pending > 0 {
-                rows.push((PENDING, format!("Belum bertahap ({pending})")));
+                .filter(|m| m.page == page && self.marks.visible(m))
+                .collect();
+            // Lembar tanpa tahap hanya berlegenda bila tanggalnya dibedakan.
+            let useful = sheet.is_some() || self.marks.mode != ColorMode::Stage;
+            if page >= self.sizes.len() || here.is_empty() || !useful {
+                continue;
             }
+            let rows = legend_rows(sheet, &here, self.marks.mode);
+            let heading = sheet.map_or("Progres".to_owned(), |s| s.work.clone());
             let at = legend
                 .map(|l| &l["pos"][page.to_string()])
                 .and_then(|p| Some([p[0].as_f64()?, p[1].as_f64()?]))
                 .unwrap_or([12.0, 12.0]);
             let origin = self.to_screen(view, page, at);
             let font = theme::body(12.0 * scale);
-            let title = painter.layout_no_wrap(
-                sheet.work.clone(),
-                theme::strong(13.0 * scale),
-                Color32::BLACK,
-            );
+            let title =
+                painter.layout_no_wrap(heading, theme::strong(13.0 * scale), Color32::BLACK);
             let labels: Vec<_> = rows
                 .iter()
                 .map(|(_, text)| painter.layout_no_wrap(text.clone(), font.clone(), Color32::BLACK))
@@ -263,13 +352,17 @@ impl Viewer {
                 .iter()
                 .map(|g| g.size().x + 18.0 * scale)
                 .fold(title.size().x, f32::max);
-            let area = Rect::from_min_size(
+            let mut area = Rect::from_min_size(
                 origin,
                 vec2(
                     widest + 20.0 * scale,
                     (rows.len() as f32 + 1.0) * line + 12.0 * scale,
                 ),
             );
+            if area.intersects(self.marks.strip) {
+                let down = self.marks.strip.bottom() + 6.0 - area.top();
+                area = area.translate(vec2(0.0, down));
+            }
             painter.rect(
                 area,
                 6.0,
@@ -277,15 +370,228 @@ impl Viewer {
                 Stroke::new(1.0, Color32::from_gray(150)),
                 StrokeKind::Inside,
             );
-            let left = origin.x + 10.0 * scale;
-            painter.galley(pos2(left, origin.y + 6.0 * scale), title, Color32::BLACK);
+            let left = area.left() + 10.0 * scale;
+            painter.galley(pos2(left, area.top() + 6.0 * scale), title, Color32::BLACK);
             for (i, ((tint, _), galley)) in rows.iter().zip(labels).enumerate() {
-                let y = origin.y + 6.0 * scale + (i as f32 + 1.0) * line;
+                let y = area.top() + 6.0 * scale + (i as f32 + 1.0) * line;
                 let key =
                     Rect::from_min_size(pos2(left, y + 3.0 * scale), Vec2::splat(11.0 * scale));
                 painter.rect_filled(key, 2.0, *tint);
                 painter.galley(pos2(left + 18.0 * scale, y), galley, Color32::BLACK);
             }
+        }
+    }
+
+    /// Strip alat di atas kanvas selama tab Progres terbuka.
+    pub(crate) fn mark_strip(&mut self, ui: &mut Ui, canvas: Rect) {
+        if self.mode != Mode::Engineering
+            || self.tab != PanelTab::Progress
+            || self.project.is_none()
+        {
+            return;
+        }
+        let t = palette(ui.ctx());
+        let tool = self.drawing.tool;
+        let middle = self.focus_point(canvas).x;
+        let mut chosen = None;
+        let strip = egui::Area::new(egui::Id::unique("strip-progres"))
+            .order(egui::Order::Middle)
+            .pivot(Align2::CENTER_TOP)
+            .fixed_pos(pos2(middle, canvas.top() + tokens::SPACE_4))
+            .show(ui.ctx(), |ui| {
+                crate::shell::floating(ui).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.horizontal(|ui| {
+                        for (icon, label, choice) in [
+                            (Icon::Select, "Pilih penanda", Tool::Select),
+                            (Icon::Count, "Titik", Tool::Mark(MarkTool::Point)),
+                            (Icon::Line, "Garis penanda", Tool::Mark(MarkTool::Line)),
+                            (Icon::Area, "Area penanda", Tool::Mark(MarkTool::Area)),
+                            (Icon::Arc, "Garis lengkung", Tool::Mark(MarkTool::Arc)),
+                            (Icon::Pen, "Garis bebas", Tool::Mark(MarkTool::Free)),
+                            (Icon::Rectangle, "Persegi", Tool::Mark(MarkTool::Rect)),
+                            (
+                                Icon::Circle,
+                                "Lingkaran penanda",
+                                Tool::Mark(MarkTool::Circle),
+                            ),
+                        ] {
+                            if icons::button(ui, icon, label, tool == choice, true).clicked() {
+                                chosen = Some(choice);
+                            }
+                        }
+                        ui.separator();
+                        self.active_toggle(ui);
+                        ui.menu_button("Tampilan", |ui| self.view_menu(ui));
+                    });
+                    self.active_band(ui);
+                    if let Tool::Mark(mark) = tool {
+                        ui.label(
+                            egui::RichText::new(format!("{} · {}", mark.label(), mark.hint()))
+                                .color(color(t.text_2))
+                                .size(tokens::FONT_CAPTION),
+                        );
+                    }
+                });
+            });
+        self.marks.strip = strip.response.rect;
+        if let Some(choice) = chosen {
+            self.set_tool(choice);
+        }
+    }
+
+    fn active_toggle(&mut self, ui: &mut Ui) {
+        let on = self.marks.active.is_some();
+        if !ui.selectable_label(on, "Tahap aktif").clicked() {
+            return;
+        }
+        if on {
+            self.marks.active = None;
+            return;
+        }
+        let page = self.page_at(self.center.1);
+        let first = self
+            .project
+            .as_ref()
+            .and_then(|p| p.progress.sheet(page))
+            .and_then(|s| s.stages.first());
+        match first {
+            Some(stage) => {
+                self.marks.active = Some(Active {
+                    page,
+                    stage: stage.id.clone(),
+                    date: field_date(&today()),
+                });
+            }
+            // Belum ada tahap: atur dulu.
+            None => self.open_sheet_setup(),
+        }
+    }
+
+    /// Pita berwarna selama "Tahap aktif" menyala.
+    fn active_band(&mut self, ui: &mut Ui) {
+        let Some(active) = &mut self.marks.active else {
+            return;
+        };
+        let Some(sheet) = self
+            .project
+            .as_ref()
+            .and_then(|p| p.progress.sheet(active.page))
+        else {
+            self.marks.active = None;
+            return;
+        };
+        let Some(current) = sheet
+            .stages
+            .iter()
+            .find(|s| s.id == active.stage)
+            .or(sheet.stages.first())
+        else {
+            return;
+        };
+        let tint = swatch(&current.color);
+        egui::Frame::new()
+            .fill(tint.gamma_multiply(0.22))
+            .stroke(Stroke::new(1.0, tint))
+            .corner_radius(CornerRadius::same(tokens::RADIUS_SM as u8))
+            .inner_margin(egui::Margin::symmetric(8, 3))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(format!("Lembar {}", active.page + 1));
+                    egui::ComboBox::from_id_salt("tahap-aktif")
+                        .selected_text(&current.name)
+                        .show_ui(ui, |ui| {
+                            for s in &sheet.stages {
+                                if ui.selectable_label(s.id == current.id, &s.name).clicked() {
+                                    active.stage = s.id.clone();
+                                }
+                            }
+                        })
+                        .response
+                        .widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::ComboBox,
+                                true,
+                                "Tahap yang diberikan",
+                            )
+                        });
+                    ui.add(egui::TextEdit::singleline(&mut active.date).desired_width(84.0));
+                });
+            });
+    }
+
+    fn view_menu(&mut self, ui: &mut Ui) {
+        ui.label("Warna");
+        for (mode, label) in ColorMode::ALL {
+            ui.radio_value(&mut self.marks.mode, mode, label);
+        }
+        ui.separator();
+        ui.checkbox(&mut self.marks.labels, "Tanggal di gambar");
+        ui.checkbox(&mut self.marks.percent, "Persen di gambar");
+        if let Some(project) = &mut self.project {
+            let mut legend = project.progress.legend_shown();
+            if ui.checkbox(&mut legend, "Legenda").changed() {
+                project.progress.set_legend(legend);
+            }
+        }
+    }
+
+    /// "Sampai tanggal": hanya yang sudah dikerjakan pada tanggal itu.
+    pub(crate) fn until_pill(&mut self, ui: &mut Ui, canvas: Rect) {
+        if self.mode != Mode::Engineering || self.tab != PanelTab::Progress {
+            return;
+        }
+        let Some(project) = &self.project else {
+            return;
+        };
+        let dates: BTreeSet<&str> = project
+            .progress
+            .data
+            .items
+            .iter()
+            .filter_map(|m| m.date.as_deref())
+            .filter(|d| is_iso_date(d))
+            .collect();
+        if dates.is_empty() {
+            return;
+        }
+        let shown = self
+            .marks
+            .until
+            .as_deref()
+            .map_or("semua".to_owned(), field_date);
+        let mut chosen = None;
+        let middle = self.focus_point(canvas).x;
+        egui::Area::new(egui::Id::unique("sampai-tanggal"))
+            .order(egui::Order::Middle)
+            .pivot(Align2::LEFT_BOTTOM)
+            .fixed_pos(pos2(middle + 110.0, canvas.bottom() - tokens::SPACE_4))
+            .show(ui.ctx(), |ui| {
+                crate::shell::floating(ui).show(ui, |ui| {
+                    egui::ComboBox::from_id_salt("sampai")
+                        .selected_text(format!("Sampai: {shown}"))
+                        .width(150.0)
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_label(shown == "semua", "Semua tanggal")
+                                .clicked()
+                            {
+                                chosen = Some(None);
+                            }
+                            for date in dates.iter().rev() {
+                                if ui.selectable_label(false, field_date(date)).clicked() {
+                                    chosen = Some(Some((*date).to_owned()));
+                                }
+                            }
+                        })
+                        .response
+                        .widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Sampai tanggal")
+                        });
+                });
+            });
+        if let Some(until) = chosen {
+            self.marks.until = until;
         }
     }
 
@@ -306,10 +612,16 @@ impl Viewer {
             );
         };
 
-        ui.label(
-            egui::RichText::new(format!("Lembar {}", page + 1))
-                .font(theme::strong(tokens::FONT_HEADING)),
-        );
+        let mut setup = false;
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(format!("Lembar {}", page + 1))
+                    .font(theme::strong(tokens::FONT_HEADING)),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                setup = ui.button("Atur lembar").clicked();
+            });
+        });
         note(
             ui,
             sheet.map_or("Lembar belum bertahap".into(), |s| {
@@ -394,7 +706,7 @@ impl Viewer {
         let empty = progress.data.items.is_empty();
         let chosen = self.marks.selected.len();
 
-        let footer = if chosen > 0 { 26.0 } else { 40.0 };
+        let footer = if chosen > 0 { 112.0 } else { 40.0 };
         let list = (ui.available_height() - footer).max(60.0);
         let mut clicked = None;
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -454,13 +766,18 @@ impl Viewer {
                     }
                 }
             });
+        let mut remove = false;
         if chosen > 0 {
-            note(ui, format!("{chosen} elemen dipilih"));
+            ui.spacing_mut().item_spacing.y = 4.0;
+            self.date_box(ui);
+            ui.horizontal(|ui| {
+                note(ui, format!("{chosen} elemen dipilih"));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    remove = ui.button("Hapus penanda").clicked();
+                });
+            });
         } else if empty {
-            note(
-                ui,
-                "Belum ada penanda. Alat menandai belum tersedia.".into(),
-            );
+            note(ui, "Belum ada penanda. Pilih alat di atas gambar.".into());
         } else {
             note(
                 ui,
@@ -472,6 +789,12 @@ impl Viewer {
         self.marks.all_sheets = all_sheets;
         if let Some(project) = &mut self.project {
             project.progress.set_shown(shown);
+        }
+        if remove {
+            self.delete_marks();
+        }
+        if setup {
+            self.open_sheet_setup();
         }
         if let Some((id, page, picked)) = clicked {
             self.marks.toggle(id);
@@ -488,18 +811,23 @@ mod tests {
 
     #[test]
     fn labels() {
-        assert_eq!(short_date("2026-11-05"), "05-11");
+        assert_eq!(short_date("2026-11-05"), "5/11");
         assert_eq!(short_date("x"), "");
         let mut m: Marker = serde_json::from_value(serde_json::json!(
             { "id": 1, "page": 0, "shape": "point", "pts": [[0, 0]], "date": "2026-11-20" }
         ))
         .unwrap();
-        assert_eq!(marker_text(&m), "20-11");
+        assert_eq!(marker_text(&m, None, true, false), "20/11");
         m.label = Some("D-01".into());
-        assert_eq!(marker_text(&m), "D-01 · 20-11");
+        assert_eq!(marker_text(&m, None, true, false), "D-01 · 20/11");
+        assert_eq!(marker_text(&m, None, false, true), "D-01");
+
+        let view = ProgressView {
+            until: Some("2026-11-19".into()),
+            ..ProgressView::default()
+        };
+        assert!(!view.visible(&m));
         m.date = None;
-        assert_eq!(marker_text(&m), "D-01");
-        m.label = None;
-        assert_eq!(marker_text(&m), "");
+        assert!(view.visible(&m), "belum bertanggal selalu tampil");
     }
 }

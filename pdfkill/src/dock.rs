@@ -7,6 +7,7 @@ use eframe::egui::{
 
 use crate::icons::{self, Icon};
 use crate::measure::Tool as Active;
+use crate::progress::MarkTool;
 use crate::sidebar;
 use crate::takeoff::DimKind;
 use crate::theme::{self, color, palette, tokens};
@@ -35,6 +36,8 @@ pub enum Action {
     Dimension,
     Deduct,
     Calibrate,
+    Mark(MarkTool),
+    SheetSetup,
     Ratio,
     Project,
     Fullscreen,
@@ -53,15 +56,16 @@ pub struct Group {
 }
 
 macro_rules! tools {
-    ($($icon:ident $label:literal $(=> $action:ident)?,)*) => {
+    ($($icon:ident $label:literal $(=> $action:ident $(($mark:ident))?)?,)*) => {
         &[$(Tool {
             icon: Icon::$icon,
             label: $label,
-            action: tools!(@action $($action)?),
+            action: tools!(@action $($action $($mark)?)?),
         },)*]
     };
     (@action) => { None };
     (@action $action:ident) => { Some(Action::$action) };
+    (@action $action:ident $mark:ident) => { Some(Action::$action(MarkTool::$mark)) };
 }
 
 const VIEW: Group = Group {
@@ -201,14 +205,14 @@ const ENGINEERING: &[Group] = &[
         icon: Icon::Calendar,
         label: "Progres",
         tools: tools![
-            Gear "Atur lembar dan tahap",
-            Count "Titik",
-            Line "Garis penanda",
-            Area "Area penanda",
-            Arc "Garis lengkung",
-            Pen "Garis bebas",
-            Rectangle "Persegi",
-            Circle "Lingkaran penanda",
+            Gear "Atur lembar dan tahap" => SheetSetup,
+            Count "Titik" => Mark(Point),
+            Line "Garis penanda" => Mark(Line),
+            Area "Area penanda" => Mark(Area),
+            Arc "Garis lengkung" => Mark(Arc),
+            Pen "Garis bebas" => Mark(Free),
+            Rectangle "Persegi" => Mark(Rect),
+            Circle "Lingkaran penanda" => Mark(Circle),
             Crosshair "Area otomatis",
             CalendarEdit "Beri atau hapus tanggal",
             SplitTag "Pecah jadi dua sisi",
@@ -428,6 +432,7 @@ impl Viewer {
             Some(Action::Angle) => tool == Active::Dimension(DimKind::Angle),
             Some(Action::Dimension) => tool == Active::Dimension(DimKind::Distance),
             Some(Action::Calibrate) => tool == Active::Calibrate,
+            Some(Action::Mark(mark)) => tool == Active::Mark(mark),
             Some(Action::Deduct) => self.drawing.deduct,
             _ => false,
         }
@@ -447,6 +452,12 @@ impl Viewer {
             Action::Angle => self.set_tool(Active::Dimension(DimKind::Angle)),
             Action::Dimension => self.set_tool(Active::Dimension(DimKind::Distance)),
             Action::Calibrate => self.set_tool(Active::Calibrate),
+            Action::Mark(mark) => self.set_tool(Active::Mark(mark)),
+            Action::SheetSetup => {
+                self.show_tab(PanelTab::Progress);
+                self.right_panel = true;
+                self.open_sheet_setup();
+            }
             Action::Deduct => self.drawing.deduct = !self.drawing.deduct,
             Action::Ratio => self.open_ratio(),
             Action::Project => {

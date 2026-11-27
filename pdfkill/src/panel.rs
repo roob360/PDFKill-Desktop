@@ -9,6 +9,7 @@ use eframe::egui::{
 
 use crate::icons::{self, Icon};
 use crate::measure::{Tool, swatch};
+use crate::progress_dialog::SheetForm;
 use crate::takeoff::{
     DimKind, Item, Kind, Unit, format_number, format_quantity, parse_length, parse_ratio,
     polyline_length, ratio_of,
@@ -30,11 +31,16 @@ pub struct Dialogs {
     /// Dialog kalibrasi diisi oleh `Drawing::calibration`.
     pub calibrating: bool,
     pub unsaved: bool,
+    pub sheet: Option<SheetForm>,
 }
 
 impl Dialogs {
     pub fn any_open(&self) -> bool {
-        self.ratio.is_some() || self.properties.is_some() || self.calibrating || self.unsaved
+        self.ratio.is_some()
+            || self.properties.is_some()
+            || self.sheet.is_some()
+            || self.calibrating
+            || self.unsaved
     }
 }
 
@@ -187,7 +193,9 @@ impl Viewer {
             self.tab = tab;
             self.drawing.cancel();
             self.drawing.selected = None;
-            if tab == PanelTab::Progress && self.drawing.tool.places_points() {
+            // Alat milik tab lain dilepas.
+            let mark = matches!(self.drawing.tool, Tool::Mark(_));
+            if self.drawing.tool.places_points() && mark != (tab == PanelTab::Progress) {
                 self.drawing.tool = Tool::Select;
             }
         }
@@ -558,7 +566,8 @@ impl Viewer {
 
     /// Pil di atas kanvas: alat aktif, item tujuan, petunjuk, dan peringatan skala.
     pub(crate) fn tool_pill(&mut self, ui: &mut Ui, canvas: Rect) {
-        if !self.measuring() || self.project.is_none() {
+        if !self.measuring() || matches!(self.drawing.tool, Tool::Mark(_)) || self.project.is_none()
+        {
             return;
         }
         let t = palette(ui.ctx());
@@ -656,6 +665,7 @@ impl Viewer {
         self.dialogs.calibrating = self.drawing.calibration.is_some();
         self.calibration_dialog(ctx);
         self.ratio_dialog(ctx);
+        self.sheet_dialog(ctx);
         self.properties_dialog(ctx);
         self.unsaved_dialog(ctx);
         self.recovery_dialog(ctx);

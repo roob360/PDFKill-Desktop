@@ -135,6 +135,7 @@ impl Viewer {
             self.flyout = None;
             // Alat ukur hanya ada di Engineering.
             self.drawing.cancel();
+            self.marks.active = None;
             if mode != Mode::Engineering && self.drawing.tool.places_points() {
                 self.drawing.tool = Tool::Select;
             }

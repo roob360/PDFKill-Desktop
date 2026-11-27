@@ -5,6 +5,7 @@ use eframe::egui::{
 };
 use hayro::kurbo;
 
+use crate::progress::{self, MarkTool};
 use crate::takeoff::{
     self, DimKind, Dimension, Kind, Point, Unit, arc_points, distance, format_quantity,
     polyline_length,
@@ -35,6 +36,8 @@ pub enum Tool {
     Arc,
     Dimension(DimKind),
     Calibrate,
+    /// Penanda progres.
+    Mark(MarkTool),
 }
 
 impl Tool {
@@ -72,6 +75,7 @@ impl Tool {
             Tool::Segment | Tool::Circle | Tool::Calibrate => Some(2),
             Tool::Arc => Some(3),
             Tool::Dimension(kind) => Some(kind.points()),
+            Tool::Mark(mark) => mark.clicks(),
             _ => None,
         }
     }
@@ -89,6 +93,7 @@ impl Tool {
             Tool::Dimension(DimKind::Distance) => "Dimensi",
             Tool::Dimension(kind) => kind.label(),
             Tool::Calibrate => "Kalibrasi",
+            Tool::Mark(mark) => mark.label(),
         }
     }
 
@@ -102,6 +107,7 @@ impl Tool {
             Tool::Dimension(DimKind::Radius) => "Klik pusat, lalu tepi",
             Tool::Dimension(DimKind::Angle) => "Klik lengan, titik sudut, lengan",
             Tool::Dimension(_) => "Klik dua titik",
+            Tool::Mark(mark) => mark.hint(),
             _ => "Klik titik · Enter selesai · Alt tanpa snap",
         }
     }
@@ -323,6 +329,10 @@ impl Viewer {
     /// Selesaikan gambar bila titiknya cukup.
     pub(crate) fn finish_drawing(&mut self) {
         let tool = self.drawing.tool;
+        if let Tool::Mark(mark) = tool {
+            self.finish_mark(mark);
+            return;
+        }
         let needed = match tool {
             Tool::Dimension(kind) => kind.points(),
             _ => match tool.kind() {
@@ -347,9 +357,98 @@ impl Viewer {
         }
     }
 
+    /// Jadikan titik yang sudah diklik sebuah penanda progres.
+    fn finish_mark(&mut self, mark: MarkTool) {
+        let shape = mark.shape();
+        if self.drawing.points.len() < mark.clicks().unwrap_or(shape.min_points()) {
+            return;
+        }
+        let mut points = std::mem::take(&mut self.drawing.points);
+        if mark == MarkTool::Free {
+            points = progress::simplify(&points, 1.2 / self.zoom);
+        }
+        self.add_marker(self.drawing.page, shape, mark.outline(&points));
+    }
+
+    /// Cap "Tahap aktif" untuk penanda baru di halaman ini. Lembar lain hanya dicap bila
+    /// pekerjaan dan tahapnya sama.
+    fn active_stamp(&mut self, page: usize) -> Option<progress::Stamp> {
+        let active = self.marks.active.as_ref()?;
+        let project = self.project.as_ref()?;
+        let source = project.progress.sheet(active.page)?;
+        let same = project
+            .progress
+            .sheet(page)
+            .is_some_and(|s| s.work == source.work && s.stages == source.stages);
+        let date = progress::parse_date(&active.date);
+        let stage = if source.stages.iter().any(|s| s.id == active.stage) {
+            active.stage.clone()
+        } else {
+            source.stages.first()?.id.clone()
+        };
+        let sheet_number = active.page + 1;
+        match date {
+            Some(date) if same => Some(progress::Stamp { stage, date }),
+            Some(_) => {
+                self.toast(
+                    format!("Tahap aktif hanya untuk lembar {sheet_number}; tanpa tanggal"),
+                    false,
+                );
+                None
+            }
+            None => {
+                self.toast("Tanggal tahap aktif tidak dikenali".into(), false);
+                None
+            }
+        }
+    }
+
+    fn add_marker(&mut self, page: usize, shape: progress::Shape, points: Vec<Point>) {
+        let stamp = self.active_stamp(page);
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        project.progress.set_shown(true);
+        let id = project
+            .progress
+            .add(page, shape, points, Default::default(), stamp.as_ref());
+        if let Some(id) = id {
+            self.marks.selected = [id].into();
+        }
+    }
+
+    /// Klik pada penanda titik yang sudah ada memilihnya, tidak menumpuk titik baru.
+    fn place_point(&mut self, page: usize, p: Point) {
+        let (w, h) = self.sizes[page];
+        let Some(project) = &self.project else {
+            return;
+        };
+        let radius = project.progress.auto_radius(page, (w as f64, h as f64));
+        if let Some(id) = project.progress.point_at(page, p, radius) {
+            self.marks.selected = [id].into();
+            return;
+        }
+        let stamp = self.active_stamp(page);
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        project.progress.set_shown(true);
+        let extra = progress::point_extra(radius);
+        let id = project
+            .progress
+            .add(page, progress::Shape::Point, vec![p], extra, stamp.as_ref());
+        if let Some(id) = id {
+            self.marks.selected = [id].into();
+        }
+    }
+
     fn place(&mut self, page: usize, p: Point) {
         let tool = self.drawing.tool;
-        if !tool.places_points() {
+        if !tool.places_points() || tool == Tool::Mark(MarkTool::Free) {
+            return;
+        }
+        if tool == Tool::Mark(MarkTool::Point) {
+            self.place_point(page, p);
             return;
         }
         if tool == Tool::Count {
@@ -505,6 +604,31 @@ impl Viewer {
         view: &Projection,
     ) -> bool {
         let pointer = response.interact_pointer_pos();
+        if self.measuring() && self.drawing.tool == Tool::Mark(MarkTool::Free) {
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+            }
+            if response.drag_started()
+                && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+                && let Some((page, p)) = self.locate(view, origin)
+            {
+                self.drawing.page = page;
+                self.drawing.points = vec![p];
+            }
+            if let Some(pointer) = pointer
+                && !self.drawing.points.is_empty()
+                && let Some((page, p)) = self.locate(view, pointer)
+                && page == self.drawing.page
+                && self.drawing.points.last() != Some(&p)
+            {
+                self.drawing.points.push(p);
+            }
+            if response.drag_stopped() {
+                self.finish_drawing();
+                self.drawing.points.clear();
+            }
+            return true;
+        }
         if self.measuring() {
             if response.hovered() {
                 ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
@@ -592,8 +716,9 @@ impl Viewer {
             .filter(|_| response.hovered() || response.dragged());
         let takeoff_tab = self.tab == PanelTab::Takeoff;
         let wants_snap = self.mode == Mode::Engineering
-            && takeoff_tab
-            && (self.drawing.tool.places_points() || self.drawing.tool == Tool::Select);
+            && self.drawing.tool != Tool::Mark(MarkTool::Free)
+            && (self.drawing.tool.places_points()
+                || (takeoff_tab && self.drawing.tool == Tool::Select));
         let aim = match hover {
             Some(pointer) if wants_snap => self.aim(ui, view, pointer),
             _ => None,
@@ -733,6 +858,19 @@ impl Viewer {
         };
         let stroke = Stroke::new(2.0, accent);
         match tool {
+            Tool::Mark(mark) => {
+                let outline: Vec<Pos2> = mark
+                    .outline(&points)
+                    .iter()
+                    .map(|&p| self.to_screen(view, page, p))
+                    .collect();
+                let mut line = outline.clone();
+                if mark.shape() == progress::Shape::Poly && outline.len() >= 3 {
+                    fill_polygon(painter, &outline, accent.gamma_multiply(0.15));
+                    line.push(outline[0]);
+                }
+                painter.add(Shape::line(line, stroke));
+            }
             Tool::Circle if screen.len() >= 2 => {
                 let radius = screen[0].distance(screen[1]);
                 painter.circle(screen[0], radius, accent.gamma_multiply(0.12), stroke);
@@ -757,8 +895,15 @@ impl Viewer {
                 painter.add(Shape::line(screen.clone(), stroke));
             }
         }
+        // Coretan bebas dan penanda tidak butuh angka.
+        if tool == Tool::Mark(MarkTool::Free) {
+            return;
+        }
         for &p in &screen {
             painter.circle(p, 3.5, Color32::WHITE, stroke);
+        }
+        if matches!(tool, Tool::Mark(_)) {
+            return;
         }
         // Angka berjalan selama menggambar.
         let scale = self
@@ -811,6 +956,24 @@ impl Viewer {
         if self.mode != Mode::Engineering || self.project.is_none() {
             return false;
         }
+        // Di tab Progres, huruf bentuk yang sama membuat penanda.
+        if self.tab == PanelTab::Progress {
+            for (key, mark) in [
+                (Key::C, MarkTool::Point),
+                (Key::L, MarkTool::Line),
+                (Key::A, MarkTool::Area),
+                (Key::B, MarkTool::Arc),
+                (Key::F, MarkTool::Free),
+                (Key::R, MarkTool::Rect),
+                (Key::O, MarkTool::Circle),
+            ] {
+                if pressed(key) {
+                    self.set_tool(Tool::Mark(mark));
+                    // Sudah dipakai: jangan dibaca lagi sebagai alat Takeoff.
+                    ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
+                }
+            }
+        }
         for (key, tool) in [
             (Key::V, Tool::Select),
             (Key::S, Tool::Calibrate),
@@ -845,6 +1008,8 @@ impl Viewer {
         if pressed(Key::Escape) {
             if !self.drawing.points.is_empty() {
                 self.drawing.cancel();
+            } else if self.marks.active.is_some() {
+                self.marks.active = None;
             } else if self.tab == PanelTab::Progress && !self.marks.selected.is_empty() {
                 self.marks.selected.clear();
             } else if self.drawing.selected.is_some() {
@@ -862,9 +1027,14 @@ impl Viewer {
     }
 
     pub(crate) fn set_tool(&mut self, tool: Tool) {
-        // Alat ukur milik Takeoff.
-        if tool.places_points() {
-            self.tab = PanelTab::Takeoff;
+        // Alat ukur milik Takeoff, alat tandai milik Progres.
+        match tool {
+            Tool::Mark(_) => {
+                self.tab = PanelTab::Progress;
+                self.right_panel = true;
+            }
+            _ if tool.places_points() => self.tab = PanelTab::Takeoff,
+            _ => {}
         }
         if self.drawing.tool != tool {
             self.drawing.cancel();
@@ -884,6 +1054,7 @@ impl Viewer {
             && let Some(label) = project.undo()
         {
             self.drawing.selected = None;
+            self.forget_missing_marks();
             self.toast(format!("Diurungkan: {label}"), false);
         }
     }
@@ -893,11 +1064,24 @@ impl Viewer {
             && let Some(label) = project.redo()
         {
             self.drawing.selected = None;
+            self.forget_missing_marks();
             self.toast(format!("Diulangi: {label}"), false);
         }
     }
 
+    fn forget_missing_marks(&mut self) {
+        if let Some(project) = &self.project {
+            self.marks
+                .selected
+                .retain(|&id| project.progress.marker(id).is_some());
+        }
+    }
+
     pub(crate) fn delete_selected(&mut self) {
+        if self.tab == PanelTab::Progress {
+            self.delete_marks();
+            return;
+        }
         let Some(id) = self.drawing.selected else {
             return;
         };
@@ -913,6 +1097,17 @@ impl Viewer {
         };
         self.drawing.selected = None;
         self.toast(what.into(), true);
+    }
+
+    pub(crate) fn delete_marks(&mut self) {
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        let count = self.marks.selected.len();
+        if project.progress.remove(&self.marks.selected) {
+            self.marks.selected.clear();
+            self.toast(format!("{count} penanda dihapus"), true);
+        }
     }
 }
 

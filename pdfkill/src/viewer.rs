@@ -931,6 +931,8 @@ impl Viewer {
                 self.sidebar_panel(ui, area);
                 self.takeoff_panel(ui, area);
                 self.tool_pill(ui, area);
+                self.mark_strip(ui, area);
+                self.until_pill(ui, area);
                 self.toast_pill(ui, area);
                 self.dock(ui, area);
                 self.bottom_pills(ui, area);

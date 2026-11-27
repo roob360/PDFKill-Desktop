@@ -853,10 +853,9 @@ fn progress_tab_shows_summary_and_selects_markers() {
     app.get_by_label("Skala belum diatur");
     progress_tab(&mut app);
 
-    // Alat ukur membawa kembali ke tab Takeoff.
-    press(&mut app, Modifiers::NONE, Key::L);
+    // Alat ukur membawa kembali ke tab Takeoff; M hanya milik Takeoff.
+    press(&mut app, Modifiers::NONE, Key::M);
     assert_eq!(viewer(&app).tab, PanelTab::Takeoff);
-    assert_eq!(viewer(&app).drawing.tool, Tool::Linear);
 
     progress_tab(&mut app);
     assert_eq!(viewer(&app).drawing.tool, Tool::Select);
@@ -888,6 +887,19 @@ fn foto_progres() {
     app.ctx.set_theme(egui::Theme::Light);
     click_at(&mut app, 0, [170.0, 360.0], egui::PointerButton::Primary);
     shot(&mut app, "progres-contoh");
+    // Tahap aktif, alat titik, dan Sampai tanggal.
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    click(&mut app, "Tahap aktif");
+    press(&mut app, Modifiers::NONE, Key::C);
+    click_at(&mut app, 0, [200.0, 520.0], egui::PointerButton::Primary);
+    shot(&mut app, "progres-aktif");
+    app.get_by_label("Titik 3").click();
+    app.run_steps(3);
+    shot(&mut app, "progres-tanggal");
+    click(&mut app, "Atur lembar");
+    shot(&mut app, "progres-atur");
+    click(&mut app, "Batal");
+
     if let Ok(project) = std::env::var("PDFKILL_FOTO_PKP") {
         let mut app = app_with(project.into());
         app.run_steps(3);
@@ -898,4 +910,156 @@ fn foto_progres() {
         viewer_mut(&mut app).go_to(page);
         shot(&mut app, "progres-asli");
     }
+}
+
+#[test]
+fn mark_point_line_area_delete_and_undo() {
+    use crate::progress::{MarkTool, Shape};
+    use crate::viewer::PanelTab;
+    let mut app = app_with(progress_project());
+    let count = |app: &App| {
+        viewer(app)
+            .project
+            .as_ref()
+            .unwrap()
+            .progress
+            .data
+            .items
+            .len()
+    };
+    let last = |app: &App| {
+        let items = &viewer(app).project.as_ref().unwrap().progress.data.items;
+        let m = items.last().unwrap();
+        (m.shape, m.pts.len())
+    };
+    let left = egui::PointerButton::Primary;
+
+    // C di tab Progres membuat penanda, bukan Hitung milik Takeoff.
+    press(&mut app, Modifiers::NONE, Key::C);
+    assert_eq!(viewer(&app).drawing.tool, Tool::Mark(MarkTool::Point));
+    assert_eq!(viewer(&app).tab, PanelTab::Progress);
+    click_at(&mut app, 0, [200.0, 520.0], left);
+    assert_eq!((count(&app), last(&app)), (4, (Shape::Point, 1)));
+    // Klik di titik yang sama tidak menumpuk.
+    click_at(&mut app, 0, [201.0, 520.0], left);
+    assert_eq!(count(&app), 4);
+
+    press(&mut app, Modifiers::NONE, Key::L);
+    click_at(&mut app, 0, [100.0, 560.0], left);
+    click_at(&mut app, 0, [300.0, 560.0], left);
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    assert_eq!((count(&app), last(&app)), (5, (Shape::Line, 2)));
+
+    press(&mut app, Modifiers::NONE, Key::R);
+    click_at(&mut app, 0, [320.0, 540.0], left);
+    click_at(&mut app, 0, [420.0, 620.0], left);
+    assert_eq!((count(&app), last(&app)), (6, (Shape::Poly, 4)));
+    assert!(viewer(&app).project.as_ref().unwrap().dirty());
+    assert!(takeoff(&app).data.measures.is_empty());
+
+    // Disimpan untuk diperiksa dengan pembaca aplikasi lama (`alat-uji/progres.mjs`).
+    let saved = viewer(&app)
+        .project
+        .as_ref()
+        .unwrap()
+        .encode("uji.pdf", 2)
+        .unwrap();
+    let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/uji-tandai.pkp");
+    std::fs::write(target, saved).unwrap();
+
+    // Hapus yang baru dibuat (terpilih), lalu urungkan.
+    press(&mut app, Modifiers::NONE, Key::Delete);
+    assert_eq!(count(&app), 5);
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(count(&app), 6);
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(count(&app), 3);
+    assert!(viewer(&app).marks.selected.is_empty());
+    press(&mut app, Modifiers::COMMAND, Key::Y);
+    assert_eq!(count(&app), 4);
+
+    // Esc kembali ke Pilih; pindah tab melepas alat tandai.
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert_eq!(viewer(&app).drawing.tool, Tool::Select);
+    click(&mut app, "Garis penanda");
+    assert_eq!(viewer(&app).drawing.tool, Tool::Mark(MarkTool::Line));
+    click(&mut app, "Takeoff");
+    assert_eq!(viewer(&app).drawing.tool, Tool::Select);
+}
+
+#[test]
+fn date_selected_active_stage_until_and_sheet_setup() {
+    use crate::progress::MarkTool;
+    let mut app = app_with(progress_project());
+    let left = egui::PointerButton::Primary;
+    let marker = |app: &App, id: u64| {
+        let progress = &viewer(app).project.as_ref().unwrap().progress;
+        let m = progress.marker(id).expect("penanda");
+        (m.date.clone(), m.st.len())
+    };
+
+    // Pilih titik lalu beri tanggal tahap yang belum selesai (tahap pertama).
+    app.get_by_label("Titik 3").click();
+    app.run_steps(3);
+    viewer_mut(&mut app).marks.date = "03-11-2026".into();
+    app.run_steps(2);
+    click(&mut app, "Beri tanggal");
+    assert_eq!(marker(&app, 3), (Some("2026-11-03".into()), 1));
+    app.get_by_label("3 elemen · 67% selesai");
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(marker(&app, 3), (None, 0));
+    press(&mut app, Modifiers::NONE, Key::Escape);
+
+    // Tahap aktif: penanda baru langsung bertanggal; Esc mematikannya.
+    click(&mut app, "Tahap aktif");
+    viewer_mut(&mut app)
+        .marks
+        .active
+        .as_mut()
+        .expect("aktif")
+        .date = "07-11-2026".into();
+    press(&mut app, Modifiers::NONE, Key::C);
+    assert_eq!(viewer(&app).drawing.tool, Tool::Mark(MarkTool::Point));
+    click_at(&mut app, 0, [200.0, 520.0], left);
+    assert_eq!(marker(&app, 4), (Some("2026-11-07".into()), 1));
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert!(viewer(&app).marks.active.is_none());
+
+    // Disimpan untuk diperiksa dengan pembaca aplikasi lama (`alat-uji/progres.mjs`).
+    if let Some(project) = viewer_mut(&mut app).project.as_mut() {
+        project.progress.set_legend(false);
+        let saved = project.encode("uji.pdf", 2).unwrap();
+        let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/uji-tahap.pkp");
+        std::fs::write(target, saved).unwrap();
+    }
+
+    // Sampai tanggal menyembunyikan yang dikerjakan sesudahnya.
+    viewer_mut(&mut app).marks.until = Some("2026-11-12".into());
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert_eq!(viewer(&app).drawing.tool, Tool::Select);
+    click_at(&mut app, 0, [250.0, 200.0], left);
+    assert!(viewer(&app).marks.selected.is_empty(), "bertanggal 20/11");
+    click_at(&mut app, 0, [170.0, 360.0], left);
+    assert_eq!(viewer(&app).marks.selected.len(), 1, "bertanggal 12/11");
+
+    // Atur lembar: tahap baru ditambahkan, tanggal lama tetap.
+    click(&mut app, "Atur lembar");
+    app.get_by_label("Atur lembar 1");
+    click(&mut app, "Tambah tahap");
+    click(&mut app, "Simpan tahap");
+    app.get_by_label("Ada tahap tanpa nama.");
+    click(&mut app, "Batal");
+    let sheet = viewer(&app)
+        .project
+        .as_ref()
+        .unwrap()
+        .progress
+        .sheet(0)
+        .unwrap()
+        .clone();
+    assert_eq!(sheet.stages.len(), 2);
+    assert_eq!(marker(&app, 1).1, 2);
 }
