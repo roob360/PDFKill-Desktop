@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::pkp;
+use crate::progress::{self, Progress};
 use crate::takeoff::{Data, Takeoff};
 
 /// Isi PDF bersama: dipakai thread render dan saat menyimpan.
@@ -19,6 +20,7 @@ pub struct Opened {
     /// Dokumen JSON proyek asli; `Value::Null` untuk PDF biasa.
     source: Value,
     pub takeoff: Takeoff,
+    pub progress: Progress,
     pub pdf: Bytes,
     /// Berkas `.pkp` yang ditimpa saat menyimpan.
     pub path: Option<PathBuf>,
@@ -41,6 +43,7 @@ impl Opened {
             return Ok(Self {
                 source: Value::Null,
                 takeoff: Takeoff::default(),
+                progress: Progress::default(),
                 pdf: Arc::new(bytes),
                 path: None,
                 source_path: path.to_owned(),
@@ -53,9 +56,15 @@ impl Opened {
                 .map_err(|e| format!("Isi takeoff tidak terbaca: {e}"))?,
             None => return Err("Isi proyek tidak lengkap.".into()),
         };
+        let marks: progress::Data = match project.data.get("progress") {
+            Some(value) => serde_json::from_value(value.clone())
+                .map_err(|e| format!("Isi progres tidak terbaca: {e}"))?,
+            None => progress::Data::default(),
+        };
         Ok(Self {
             source: project.data,
             takeoff: Takeoff::new(data),
+            progress: Progress::new(marks),
             pdf: Arc::new(project.pdf),
             path: Some(path.to_owned()),
             source_path: path.to_owned(),
@@ -64,8 +73,9 @@ impl Opened {
     }
 
     /// Pasang takeoff dari salinan pemulihan; dianggap belum disimpan.
-    pub fn restore(&mut self, data: Data) {
+    pub fn restore(&mut self, data: Data, marks: progress::Data) {
         self.takeoff = Takeoff::new(data);
+        self.progress = Progress::new(marks);
         self.saved = u64::MAX;
     }
 
@@ -74,8 +84,40 @@ impl Opened {
         self.source["pdf"]["name"].as_str()
     }
 
+    /// Naik setiap ada perubahan takeoff atau progres.
+    pub fn revision(&self) -> u64 {
+        self.takeoff.revision.wrapping_add(self.progress.revision)
+    }
+
     pub fn dirty(&self) -> bool {
-        self.takeoff.revision != self.saved
+        self.revision() != self.saved
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.takeoff.can_undo() || self.progress.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.takeoff.redo_order().is_some() || self.progress.redo_order().is_some()
+    }
+
+    /// Urungkan langkah paling baru, takeoff atau progres.
+    pub fn undo(&mut self) -> Option<&'static str> {
+        if self.progress.undo_order() > self.takeoff.undo_order() {
+            self.progress.undo()
+        } else {
+            self.takeoff.undo()
+        }
+    }
+
+    /// Ulangi menurut urutan asli: nomor terkecil lebih dulu.
+    pub fn redo(&mut self) -> Option<&'static str> {
+        match (self.takeoff.redo_order(), self.progress.redo_order()) {
+            (Some(t), Some(p)) if p < t => self.progress.redo(),
+            (None, Some(_)) => self.progress.redo(),
+            (Some(_), _) => self.takeoff.redo(),
+            (None, None) => None,
+        }
     }
 
     /// Susun berkas `.pkp` lengkap.
@@ -100,6 +142,15 @@ impl Opened {
             .collect();
         data["pdf"] = json!({ "name": pdf_name, "pages": page_count, "sha256": hash });
         data["takeoff"] = serde_json::to_value(&self.takeoff.data).map_err(|e| e.to_string())?;
+        // Bagian progres hanya ditulis bila ada isinya atau sudah ada di berkas asal.
+        if !self.progress.is_empty() || data.get("progress").is_some() {
+            data["progress"] =
+                serde_json::to_value(&self.progress.data).map_err(|e| e.to_string())?;
+        }
+        // Tahap progres baru dikenal mulai versi 6.
+        if !self.progress.data.sheets.is_empty() {
+            data["version"] = json!(6);
+        }
         pkp::encode(&pkp::Project {
             data,
             pdf: self.pdf.to_vec(),
@@ -118,7 +169,7 @@ impl Opened {
             e.to_string()
         })?;
         self.path = Some(path.to_owned());
-        self.saved = self.takeoff.revision;
+        self.saved = self.revision();
         Ok(())
     }
 }
@@ -195,7 +246,7 @@ mod tests {
 
     #[test]
     fn unported_parts_are_kept() {
-        let json = r#"{"format":"pdfkill-project","version":6,"progress":{"items":[1]},"estimating":{"a":2},"takeoff":{"items":[],"measures":[]}}"#;
+        let json = r#"{"format":"pdfkill-project","version":6,"annotations":{"items":[1]},"estimating":{"a":2},"takeoff":{"items":[],"measures":[]}}"#;
         let source = folder().join("lama.pkp");
         let project = pkp::Project {
             data: serde_json::from_str(json).unwrap(),
@@ -205,7 +256,8 @@ mod tests {
         let opened = Opened::load(&source).unwrap();
         let saved = pkp::decode(&opened.encode("x.pdf", 1).unwrap()).unwrap();
         assert_eq!(saved.data["version"], 6);
-        assert_eq!(saved.data["progress"], json!({ "items": [1] }));
+        assert_eq!(saved.data["annotations"], json!({ "items": [1] }));
+        assert!(saved.data.get("progress").is_none());
         assert_eq!(saved.data["estimating"], json!({ "a": 2 }));
     }
 }

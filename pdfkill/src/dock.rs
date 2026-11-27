@@ -535,9 +535,9 @@ impl Viewer {
         separator(ui);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            let takeoff = self.project.as_ref().map(|p| &p.takeoff);
-            let undo = takeoff.is_some_and(|t| t.can_undo()) || !self.drawing.points.is_empty();
-            let redo = takeoff.is_some_and(|t| t.can_redo());
+            let project = self.project.as_ref();
+            let undo = project.is_some_and(|p| p.can_undo()) || !self.drawing.points.is_empty();
+            let redo = project.is_some_and(|p| p.can_redo());
             let side = 28.0;
             if icons::sized_button(ui, side, Icon::Undo, "Urungkan (Ctrl+Z)", false, undo).clicked()
             {

@@ -6,6 +6,7 @@ mod bench;
 mod dock;
 mod edit;
 mod extract;
+mod history;
 mod icons;
 mod measure;
 mod merge;
@@ -13,6 +14,7 @@ mod outline;
 mod panel;
 mod pkp;
 mod probe;
+mod progress;
 mod project;
 mod recovery;
 mod render;
@@ -52,9 +54,10 @@ fn main() -> ExitCode {
             ("--pkp", Some(file), None) => probe::project(&file),
             ("--isi", Some(file), None) => probe::contents(&file),
             ("--total", Some(file), None) => probe::totals(&file),
+            ("--progres", Some(file), None) => probe::progress(&file),
             ("--simpan-ulang", Some(file), Some(out)) => probe::resave(&file, &out),
             _ => Err(
-                "pakai: pdfkill [--bench|--vektor|--tulis berkas.pdf folder] [--pkp berkas.pkp] [--isi berkas.pdf] [--total berkas.pkp] [--simpan-ulang berkas.pkp hasil.pkp] [--gabung hasil.pdf a.pdf b.pdf ...]"
+                "pakai: pdfkill [--bench|--vektor|--tulis berkas.pdf folder] [--pkp berkas.pkp] [--isi berkas.pdf] [--total|--progres berkas.pkp] [--simpan-ulang berkas.pkp hasil.pkp] [--gabung hasil.pdf a.pdf b.pdf ...]"
                     .into(),
             ),
         }

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::progress;
 use crate::takeoff::Data;
 
 #[derive(Serialize, Deserialize)]
@@ -15,6 +16,8 @@ pub struct Entry {
     /// Waktu ditulis (UTC, ISO 8601).
     pub written: String,
     pub takeoff: Data,
+    #[serde(default)]
+    pub progress: progress::Data,
 }
 
 /// `%LOCALAPPDATA%\PDFKill-Rust\pemulihan`.
@@ -65,6 +68,7 @@ mod tests {
                 next_id: 7,
                 ..Data::default()
             },
+            progress: progress::Data::default(),
         };
         write(&folder, &entry).unwrap();
         // Windows tidak membedakan huruf besar pada nama berkas.

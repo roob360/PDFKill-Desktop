@@ -310,7 +310,7 @@ impl Viewer {
         let (Some(folder), Some(project)) = (&self.recovery_folder, &self.project) else {
             return;
         };
-        let revision = project.takeoff.revision;
+        let revision = project.revision();
         if !project.dirty() || self.recorded == Some(revision) {
             return;
         }
@@ -318,6 +318,7 @@ impl Viewer {
             source: project.source_path.clone(),
             written: project::iso_time(SystemTime::now()),
             takeoff: project.takeoff.data.clone(),
+            progress: project.progress.data.clone(),
         };
         let result = recovery::write(folder, &entry);
         self.recorded = Some(revision);
@@ -341,7 +342,7 @@ impl Viewer {
         };
         if restore {
             if let Some(project) = &mut self.project {
-                project.restore(entry.takeoff);
+                project.restore(entry.takeoff, entry.progress);
                 self.mode = Mode::Engineering;
                 self.toast("Takeoff dipulihkan; simpan agar tidak hilang".into(), false);
             }

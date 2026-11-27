@@ -863,7 +863,7 @@ impl Viewer {
             return;
         }
         if let Some(project) = &mut self.project
-            && let Some(label) = project.takeoff.undo()
+            && let Some(label) = project.undo()
         {
             self.drawing.selected = None;
             self.toast(format!("Diurungkan: {label}"), false);
@@ -872,7 +872,7 @@ impl Viewer {
 
     pub(crate) fn redo(&mut self) {
         if let Some(project) = &mut self.project
-            && let Some(label) = project.takeoff.redo()
+            && let Some(label) = project.redo()
         {
             self.drawing.selected = None;
             self.toast(format!("Diulangi: {label}"), false);

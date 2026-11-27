@@ -10,6 +10,8 @@ use std::f64::consts::{PI, TAU};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::history::Stack;
+
 pub type Point = [f64; 2];
 
 pub const M_PER_PAPER_PT: f64 = 0.0254 / 72.0;
@@ -325,8 +327,7 @@ impl Step {
 #[derive(Default)]
 pub struct Takeoff {
     pub data: Data,
-    undo: Vec<Step>,
-    redo: Vec<Step>,
+    stack: Stack<Step>,
     /// Naik setiap ada perubahan data.
     pub revision: u64,
 }
@@ -786,33 +787,39 @@ impl Takeoff {
 
     fn push(&mut self, step: Step) {
         self.apply(&step, true);
-        self.undo.push(step);
-        self.redo.clear();
+        self.stack.push(step);
     }
 
     /// Urungkan; mengembalikan nama langkah.
     pub fn undo(&mut self) -> Option<&'static str> {
-        let step = self.undo.pop()?;
-        self.apply(&step, false);
-        let label = step.label();
-        self.redo.push(step);
-        Some(label)
+        self.replay(false)
     }
 
     pub fn redo(&mut self) -> Option<&'static str> {
-        let step = self.redo.pop()?;
-        self.apply(&step, true);
-        let label = step.label();
-        self.undo.push(step);
-        Some(label)
+        self.replay(true)
+    }
+
+    fn replay(&mut self, forward: bool) -> Option<&'static str> {
+        // Tumpukan dipinjam terpisah agar langkahnya bisa diterapkan ke data.
+        let mut stack = std::mem::take(&mut self.stack);
+        let label = stack.step(forward, |step| {
+            self.apply(step, forward);
+            step.label()
+        });
+        self.stack = stack;
+        label
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        self.stack.can_undo()
     }
 
-    pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+    pub fn undo_order(&self) -> Option<u64> {
+        self.stack.undo_order()
+    }
+
+    pub fn redo_order(&self) -> Option<u64> {
+        self.stack.redo_order()
     }
 }
 

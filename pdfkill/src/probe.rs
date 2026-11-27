@@ -218,3 +218,37 @@ pub fn resave(file: &Path, out: &Path) -> Result<(), String> {
         .unwrap_or(1);
     opened.save(out, &name, pages)
 }
+
+/// Ringkasan progres per halaman sebagai JSON, untuk dibandingkan dengan aplikasi lama.
+/// Nama elemen tidak dicetak.
+pub fn progress(file: &Path) -> Result<(), String> {
+    let opened = crate::project::Opened::load(file)?;
+    let progress = &opened.progress;
+    let pages: std::collections::BTreeSet<usize> = progress
+        .data
+        .items
+        .iter()
+        .map(|m| m.page)
+        .chain(progress.data.sheets.keys().filter_map(|k| k.parse().ok()))
+        .collect();
+    let rows: Vec<_> = pages
+        .into_iter()
+        .map(|page| {
+            let s = progress.summary(page);
+            let sheet = progress.sheet(page);
+            let elements: Vec<_> = progress
+                .data
+                .items
+                .iter()
+                .filter(|m| m.page == page)
+                .map(|m| json!([m.id, m.date, sheet.map(|c| c.percent(&m.st))]))
+                .collect();
+            json!({
+                "page": page, "total": s.total, "dated": s.dated, "pending": s.pending,
+                "overall": s.overall, "stages": s.stage_counts, "elements": elements,
+            })
+        })
+        .collect();
+    println!("{}", serde_json::Value::from(rows));
+    Ok(())
+}
