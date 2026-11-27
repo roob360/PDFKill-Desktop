@@ -7,6 +7,7 @@ PDFKill versi **Rust murni** (tanpa Tauri, tanpa Electron, tanpa WebView). Statu
 1. [CATATAN-SESI.md](CATATAN-SESI.md): apa yang sudah dilakukan dan diputuskan.
 2. [RENCANA.md](RENCANA.md): langkah selanjutnya dan syarat lanjut atau berhenti.
 3. [desain/README.md](desain/README.md): spesifikasi desain (ukuran, komponen, perilaku).
+4. [ROADMAP.md](ROADMAP.md): urutan pengerjaan fitur dan UI/UX.
 
 ## Isi
 
