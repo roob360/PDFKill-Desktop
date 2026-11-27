@@ -10,7 +10,7 @@ use crate::measure::Tool as Active;
 use crate::sidebar;
 use crate::takeoff::DimKind;
 use crate::theme::{self, color, palette, tokens};
-use crate::viewer::{Mode, Viewer};
+use crate::viewer::{Mode, PanelTab, Viewer};
 
 pub const DOCK_WIDTH: f32 = 68.0;
 const PINNED_WIDTH: f32 = 242.0;
@@ -530,6 +530,9 @@ impl Viewer {
             let open = self.flyout == Some(index);
             if dock_button(ui, group.icon, group.label, open, true).clicked() {
                 self.flyout = (!open).then_some(index);
+                if !open && group.label == "Progres" {
+                    self.show_tab(PanelTab::Progress);
+                }
             }
         }
         separator(ui);

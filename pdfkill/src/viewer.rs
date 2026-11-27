@@ -13,6 +13,7 @@ use hayro::kurbo;
 
 use crate::measure::{Drawing, Projection, Tool};
 use crate::panel::{Dialogs, Toast};
+use crate::progress_view::ProgressView;
 use crate::project::{self, Opened};
 use crate::recovery;
 use crate::render::Region;
@@ -40,6 +41,14 @@ pub(crate) enum Pending {
     Close,
     Open(PathBuf),
     Quit,
+}
+
+/// Isi panel kanan di mode Engineering.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum PanelTab {
+    #[default]
+    Takeoff,
+    Progress,
 }
 
 #[derive(Default)]
@@ -100,6 +109,8 @@ pub struct Viewer {
     replies: Receiver<Reply>,
     pub(crate) name: String,
     pub(crate) project: Option<Opened>,
+    pub(crate) tab: PanelTab,
+    pub(crate) marks: ProgressView,
     pub(crate) drawing: Drawing,
     pub(crate) dialogs: Dialogs,
     pub(crate) toast: Option<Toast>,
@@ -163,6 +174,8 @@ impl Viewer {
             replies,
             name: String::new(),
             project: None,
+            tab: PanelTab::default(),
+            marks: ProgressView::default(),
             drawing: Drawing::default(),
             dialogs: Dialogs::default(),
             toast: None,
@@ -224,6 +237,8 @@ impl Viewer {
     fn reset(&mut self) {
         self.name.clear();
         self.project = None;
+        self.tab = PanelTab::default();
+        self.marks = ProgressView::default();
         self.drawing = Drawing::default();
         self.dialogs = Dialogs::default();
         self.toast = None;
@@ -260,6 +275,10 @@ impl Viewer {
         self.name = file_name(&path);
         if project::is_project(&path) {
             self.mode = Mode::Engineering;
+            // Proyek yang isinya progres saja langsung dibuka di tab Progres.
+            if opened.takeoff.data.measures.is_empty() && !opened.progress.data.items.is_empty() {
+                self.tab = PanelTab::Progress;
+            }
         }
         self.opened_at = Some(Instant::now());
         self.center = (0.0, 0.0);

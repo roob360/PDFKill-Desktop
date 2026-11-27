@@ -92,14 +92,20 @@ impl Sidebar {
     }
 }
 
-fn tab_button(ui: &mut Ui, label: &str, selected: bool, enabled: bool) -> egui::Response {
+pub(crate) fn tab_button(
+    ui: &mut Ui,
+    label: &str,
+    width: f32,
+    selected: bool,
+    enabled: bool,
+) -> egui::Response {
     let t = palette(ui.ctx());
     let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(vec2(76.0, 28.0), sense);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     if selected {
         ui.painter()
@@ -163,12 +169,12 @@ impl Viewer {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 1.0;
                     let tab = self.sidebar.tab;
-                    if tab_button(ui, "Halaman", tab == Tab::Pages, true).clicked() {
+                    if tab_button(ui, "Halaman", 76.0, tab == Tab::Pages, true).clicked() {
                         self.sidebar.tab = Tab::Pages;
                     }
-                    tab_button(ui, "Lembar", false, false)
+                    tab_button(ui, "Lembar", 76.0, false, false)
                         .on_hover_text("Belum tersedia di versi Rust");
-                    if tab_button(ui, "Isi", tab == Tab::Contents, true).clicked() {
+                    if tab_button(ui, "Isi", 76.0, tab == Tab::Contents, true).clicked() {
                         self.sidebar.tab = Tab::Contents;
                     }
                 });

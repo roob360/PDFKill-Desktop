@@ -772,3 +772,130 @@ fn foto_bentuk() {
         .save(folder.join("bentuk.png"))
         .unwrap();
 }
+
+/// Dock juga punya tombol "Progres"; tab panel ada di paling kanan.
+fn progress_tab(app: &mut App) {
+    app.get_all_by_label("Progres")
+        .max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+        .expect("tab Progres")
+        .click();
+    app.run_steps(3);
+}
+
+/// Proyek dengan satu lembar bertahap dan tiga penanda di halaman 1.
+fn progress_project() -> std::path::PathBuf {
+    static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        let json = serde_json::json!({
+            "format": "pdfkill-project", "version": 6,
+            "takeoff": { "items": [], "measures": [] },
+            "progress": {
+                "sheets": { "0": { "work": "Dinding", "stages": [
+                    { "id": "s1", "name": "Pasang bata", "color": "#2a8089" },
+                    { "id": "s2", "name": "Plester", "color": "#d9822b" }
+                ] } },
+                "items": [
+                    { "id": 1, "page": 0, "shape": "line", "pts": [[100, 200], [400, 200]], "date": "2026-11-20", "st": { "s1": "2026-11-18", "s2": "2026-11-20" }, "label": "D-01" },
+                    { "id": 2, "page": 0, "shape": "poly", "pts": [[100, 300], [250, 300], [250, 420], [100, 420]], "date": "2026-11-12", "st": { "s1": "2026-11-12" }, "label": "D-02" },
+                    { "id": 3, "page": 0, "shape": "point", "pts": [[400, 360]], "date": null, "r": 14 }
+                ]
+            }
+        });
+        let project = crate::pkp::Project {
+            data: json,
+            pdf: std::fs::read(sample()).unwrap(),
+        };
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/uji-progres.pkp");
+        std::fs::write(&path, crate::pkp::encode(&project).unwrap()).unwrap();
+        path
+    })
+    .clone()
+}
+
+#[test]
+fn progress_tab_shows_summary_and_selects_markers() {
+    use crate::viewer::PanelTab;
+    let mut app = app_with(progress_project());
+    assert_eq!(viewer(&app).mode, Mode::Engineering);
+    assert_eq!(viewer(&app).tab, PanelTab::Progress, "proyek progres saja");
+    app.get_by_label("3 elemen · 50% selesai");
+    app.get_by_label("Dinding · 2 tahap");
+
+    // Klik di gambar memilih; Ctrl menambah; daftar ikut menandai.
+    click_at(&mut app, 0, [250.0, 200.0], egui::PointerButton::Primary);
+    assert_eq!(
+        viewer(&app)
+            .marks
+            .selected
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    app.get_by_label("Titik 3").click();
+    app.run_steps(3);
+    assert_eq!(viewer(&app).marks.selected.len(), 2);
+    click_at(&mut app, 0, [170.0, 360.0], egui::PointerButton::Primary);
+    assert_eq!(
+        viewer(&app)
+            .marks
+            .selected
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        [2]
+    );
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert!(viewer(&app).marks.selected.is_empty());
+
+    click(&mut app, "Takeoff");
+    assert_eq!(viewer(&app).tab, PanelTab::Takeoff);
+    app.get_by_label("Skala belum diatur");
+    progress_tab(&mut app);
+
+    // Alat ukur membawa kembali ke tab Takeoff.
+    press(&mut app, Modifiers::NONE, Key::L);
+    assert_eq!(viewer(&app).tab, PanelTab::Takeoff);
+    assert_eq!(viewer(&app).drawing.tool, Tool::Linear);
+
+    progress_tab(&mut app);
+    assert_eq!(viewer(&app).drawing.tool, Tool::Select);
+    assert!(
+        !viewer(&app).project.as_ref().unwrap().dirty(),
+        "hanya melihat"
+    );
+    app.get_by_label("Tampilkan di gambar").click();
+    app.run_steps(3);
+    assert!(!viewer(&app).project.as_ref().unwrap().progress.data.show);
+}
+
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_progres() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let shot = |app: &mut App, name: &str| {
+        for _ in 0..60 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        app.render()
+            .expect("render")
+            .save(folder.join(format!("{name}.png")))
+            .unwrap();
+    };
+    let mut app = app_with(progress_project());
+    app.ctx.set_theme(egui::Theme::Light);
+    click_at(&mut app, 0, [170.0, 360.0], egui::PointerButton::Primary);
+    shot(&mut app, "progres-contoh");
+    if let Ok(project) = std::env::var("PDFKILL_FOTO_PKP") {
+        let mut app = app_with(project.into());
+        app.run_steps(3);
+        if viewer(&app).tab != crate::viewer::PanelTab::Progress {
+            progress_tab(&mut app);
+        }
+        let page = viewer(&app).project.as_ref().unwrap().progress.data.items[0].page;
+        viewer_mut(&mut app).go_to(page);
+        shot(&mut app, "progres-asli");
+    }
+}

@@ -4,6 +4,7 @@
 //! dengan bagian `progress` di berkas `.pkp`.
 
 // Dipakai antarmuka pada langkah berikutnya; hapus baris ini saat sudah tersambung.
+// `add`, `remove`, `set_date`, dan `parse_date` dipakai alat menandai dan tanggal (langkah 3 dan 4).
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -348,6 +349,14 @@ impl Progress {
                 }
             }
         }))
+    }
+
+    /// Ikut tersimpan, tetapi bukan langkah urungkan.
+    pub fn set_shown(&mut self, shown: bool) {
+        if self.data.show != shown {
+            self.data.show = shown;
+            self.revision += 1;
+        }
     }
 
     pub fn can_undo(&self) -> bool {

@@ -15,6 +15,7 @@ mod panel;
 mod pkp;
 mod probe;
 mod progress;
+mod progress_view;
 mod project;
 mod recovery;
 mod render;

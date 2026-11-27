@@ -14,7 +14,7 @@ use crate::takeoff::{
     polyline_length, ratio_of,
 };
 use crate::theme::{self, color, palette, tokens};
-use crate::viewer::{Mode, Viewer};
+use crate::viewer::{Mode, PanelTab, Viewer};
 
 pub const WIDTH: f32 = 300.0;
 const TOAST: Duration = Duration::from_secs(5);
@@ -142,14 +142,58 @@ impl Viewer {
                     .show(ui, |ui| {
                         ui.set_width(WIDTH - 26.0);
                         ui.set_height(height - 26.0);
-                        self.takeoff_content(ui);
+                        self.panel_tabs(ui);
+                        ui.add_space(tokens::SPACE_2);
+                        match self.tab {
+                            PanelTab::Takeoff => self.takeoff_content(ui),
+                            PanelTab::Progress => self.progress_content(ui),
+                        }
                     });
             });
     }
 
+    /// Tab panel kanan: Takeoff, Progres, Uji.
+    fn panel_tabs(&mut self, ui: &mut Ui) {
+        let t = palette(ui.ctx());
+        Frame::new()
+            .fill(color(t.surface_2))
+            .corner_radius(CornerRadius::same(tokens::RADIUS_CONTROL as u8))
+            .inner_margin(Margin::same(2))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 1.0;
+                    for (label, tab) in [
+                        ("Takeoff", Some(PanelTab::Takeoff)),
+                        ("Progres", Some(PanelTab::Progress)),
+                        ("Uji", None),
+                    ] {
+                        let selected = tab == Some(self.tab);
+                        let response =
+                            crate::sidebar::tab_button(ui, label, 88.0, selected, tab.is_some());
+                        match tab {
+                            Some(tab) if response.clicked() => self.show_tab(tab),
+                            Some(_) => {}
+                            None => {
+                                response.on_hover_text("Belum tersedia di versi Rust");
+                            }
+                        }
+                    }
+                });
+            });
+    }
+
+    pub(crate) fn show_tab(&mut self, tab: PanelTab) {
+        if self.tab != tab {
+            self.tab = tab;
+            self.drawing.cancel();
+            self.drawing.selected = None;
+            if tab == PanelTab::Progress && self.drawing.tool.places_points() {
+                self.drawing.tool = Tool::Select;
+            }
+        }
+    }
+
     fn takeoff_content(&mut self, ui: &mut Ui) {
-        ui.label(egui::RichText::new("Takeoff").font(theme::strong(tokens::FONT_HEADING)));
-        ui.add_space(tokens::SPACE_2);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for (icon, kind) in [

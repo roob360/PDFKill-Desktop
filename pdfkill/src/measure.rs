@@ -10,7 +10,7 @@ use crate::takeoff::{
     polyline_length,
 };
 use crate::theme::{self, color, palette, tokens};
-use crate::viewer::{Mode, Viewer};
+use crate::viewer::{Mode, PanelTab, Viewer};
 use crate::worker::Request;
 
 /// Warna garis dimensi (sama dengan aplikasi lama).
@@ -207,7 +207,7 @@ fn triangulate(p: &[Pos2]) -> Vec<[usize; 3]> {
     triangles
 }
 
-fn fill_polygon(painter: &Painter, points: &[Pos2], tint: Color32) {
+pub(crate) fn fill_polygon(painter: &Painter, points: &[Pos2], tint: Color32) {
     let mut mesh = Mesh::default();
     for &p in points {
         mesh.colored_vertex(p, tint);
@@ -218,7 +218,7 @@ fn fill_polygon(painter: &Painter, points: &[Pos2], tint: Color32) {
     painter.add(Shape::mesh(mesh));
 }
 
-fn chip(painter: &Painter, at: Pos2, text: &str) {
+pub(crate) fn chip(painter: &Painter, at: Pos2, text: &str) {
     let font = theme::body(tokens::FONT_LABEL);
     let galley = painter.layout_no_wrap(text.to_owned(), font, Color32::WHITE);
     let area = Rect::from_center_size(at, galley.size() + vec2(12.0, 6.0));
@@ -226,7 +226,7 @@ fn chip(painter: &Painter, at: Pos2, text: &str) {
     painter.galley(area.min + vec2(6.0, 3.0), galley, Color32::WHITE);
 }
 
-fn segment_distance(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+pub(crate) fn segment_distance(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     let d = b - a;
     let t = if d.length_sq() == 0.0 {
         0.0
@@ -236,7 +236,7 @@ fn segment_distance(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     p.distance(a + d * t)
 }
 
-fn contains(polygon: &[Pos2], p: Pos2) -> bool {
+pub(crate) fn contains(polygon: &[Pos2], p: Pos2) -> bool {
     let mut inside = false;
     for i in 0..polygon.len() {
         let (a, b) = (polygon[i], polygon[(i + 1) % polygon.len()]);
@@ -556,6 +556,11 @@ impl Viewer {
         if response.clicked()
             && let Some(pointer) = pointer
         {
+            if self.tab == PanelTab::Progress {
+                let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+                self.click_marker(view, pointer, add);
+                return false;
+            }
             self.drawing.selected = self.hit(view, pointer);
             if let Some(id) = self.drawing.selected
                 && let Some(project) = &mut self.project
@@ -585,14 +590,20 @@ impl Viewer {
         let hover = ui
             .input(|i| i.pointer.hover_pos())
             .filter(|_| response.hovered() || response.dragged());
+        let takeoff_tab = self.tab == PanelTab::Takeoff;
         let wants_snap = self.mode == Mode::Engineering
+            && takeoff_tab
             && (self.drawing.tool.places_points() || self.drawing.tool == Tool::Select);
         let aim = match hover {
             Some(pointer) if wants_snap => self.aim(ui, view, pointer),
             _ => None,
         };
 
+        if self.mode == Mode::Engineering && !takeoff_tab {
+            self.draw_markers(painter, view, pages.clone());
+        }
         if self.mode == Mode::Engineering
+            && takeoff_tab
             && let Some(project) = &self.project
         {
             let takeoff = &project.takeoff;
@@ -669,6 +680,7 @@ impl Viewer {
         }
 
         if self.mode == Mode::Engineering
+            && takeoff_tab
             && let Some(project) = &self.project
             && project.takeoff.dimensions_shown()
         {
@@ -833,6 +845,8 @@ impl Viewer {
         if pressed(Key::Escape) {
             if !self.drawing.points.is_empty() {
                 self.drawing.cancel();
+            } else if self.tab == PanelTab::Progress && !self.marks.selected.is_empty() {
+                self.marks.selected.clear();
             } else if self.drawing.selected.is_some() {
                 self.drawing.selected = None;
             } else if self.drawing.deduct {
@@ -848,6 +862,10 @@ impl Viewer {
     }
 
     pub(crate) fn set_tool(&mut self, tool: Tool) {
+        // Alat ukur milik Takeoff.
+        if tool.places_points() {
+            self.tab = PanelTab::Takeoff;
+        }
         if self.drawing.tool != tool {
             self.drawing.cancel();
             self.drawing.tool = tool;
