@@ -1,0 +1,4 @@
+# PDF uji bisa berisi data proyek; jangan ikut di-commit
+uji/
+/target
+*.key
