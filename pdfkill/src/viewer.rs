@@ -1,13 +1,17 @@
-//! Jendela uji render: gulir menerus, geser, zoom. Hanya bagian terlihat yang dirender.
+//! Jendela uji: gulir menerus, geser, zoom; hanya bagian terlihat yang dirender.
+//! Ctrl+F cari teks (Enter = berikutnya, Esc = tutup). F9 snap, tahan Alt untuk mematikan sesaat.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Color32, Pos2, Rect, Sense, Vec2, pos2, vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
+use hayro::kurbo;
 
 use crate::render::Region;
+use crate::snap::{Kind, SnapIndex};
 use crate::worker::{self, Job, Reply, Request};
 
 const GAP: f64 = 12.0;
@@ -16,6 +20,55 @@ const SETTLE: Duration = Duration::from_millis(150);
 /// Lebihan render di tiap sisi (piksel) agar geser kecil tidak kosong.
 const MARGIN: f64 = 256.0;
 const MAX_SIDE: f64 = 8192.0;
+/// Jarak tangkap snap dalam titik layar.
+const SNAP_RADIUS: f64 = 10.0;
+
+#[derive(Default)]
+struct Find {
+    open: bool,
+    focus: bool,
+    query: String,
+    /// Kata dari permintaan yang sedang berlaku.
+    searched: String,
+    id: u64,
+    page: usize,
+    rects: Vec<kurbo::Rect>,
+    current: usize,
+    message: String,
+}
+
+/// Bentuk dan warna penanda sesuai `desain/README.md`.
+fn marker(painter: &egui::Painter, at: Pos2, kind: Kind) {
+    let r = 6.0;
+    let p = |x: f32, y: f32| at + vec2(x, y);
+    let (color, lines) = match kind {
+        Kind::Vertex => (
+            Color32::from_rgb(0x30, 0xD1, 0x58),
+            vec![vec![p(-r, -r), p(r, -r), p(r, r), p(-r, r), p(-r, -r)]],
+        ),
+        Kind::Cross => (
+            Color32::from_rgb(0xFF, 0x45, 0x3A),
+            vec![vec![p(-r, -r), p(r, r)], vec![p(-r, r), p(r, -r)]],
+        ),
+        Kind::Mid => (
+            Color32::from_rgb(0x0A, 0x84, 0xFF),
+            vec![vec![p(0.0, -r), p(r, r), p(-r, r), p(0.0, -r)]],
+        ),
+        Kind::Edge => (
+            Color32::from_rgb(0xFF, 0x9F, 0x0A),
+            vec![vec![
+                p(0.0, -r),
+                p(r, 0.0),
+                p(0.0, r),
+                p(-r, 0.0),
+                p(0.0, -r),
+            ]],
+        ),
+    };
+    for line in lines {
+        painter.add(egui::Shape::line(line, Stroke::new(2.0, color)));
+    }
+}
 
 struct Tile {
     job: Job,
@@ -41,6 +94,11 @@ pub struct Viewer {
     opened_at: Option<Instant>,
     first_page: Option<Duration>,
     last_render: Option<Duration>,
+    document: u64,
+    snap_on: bool,
+    snaps: HashMap<usize, Arc<SnapIndex>>,
+    analyzing: Option<usize>,
+    find: Find,
 }
 
 impl Viewer {
@@ -62,6 +120,11 @@ impl Viewer {
             opened_at: None,
             first_page: None,
             last_render: None,
+            document: 0,
+            snap_on: true,
+            snaps: HashMap::new(),
+            analyzing: None,
+            find: Find::default(),
         };
         if let Some(file) = file {
             viewer.open(file);
@@ -83,7 +146,14 @@ impl Viewer {
         self.last_render = None;
         self.status = "Membuka...".into();
         self.opened_at = Some(Instant::now());
-        let _ = self.requests.send(Request::Open(path));
+        self.document += 1;
+        self.snaps.clear();
+        self.analyzing = None;
+        self.find = Find {
+            id: self.find.id + 1,
+            ..Find::default()
+        };
+        let _ = self.requests.send(Request::Open(path, self.document));
     }
 
     fn receive(&mut self, ctx: &egui::Context) {
@@ -105,6 +175,30 @@ impl Viewer {
                     self.fit_pending = true;
                 }
                 Reply::Failed(error) => self.status = format!("Gagal membuka: {error}"),
+                Reply::Analyzed {
+                    document,
+                    page,
+                    snap,
+                } => {
+                    if document == self.document {
+                        self.snaps.insert(page, snap);
+                        self.analyzing = None;
+                    }
+                }
+                Reply::Searching { id, page } => {
+                    if id == self.find.id {
+                        self.find.message = format!("mencari... hal {}", page + 1);
+                    }
+                }
+                Reply::Found { id, page, rects } => {
+                    if id != self.find.id {
+                        continue;
+                    }
+                    self.find.page = page;
+                    self.find.current = 0;
+                    self.find.rects = rects;
+                    self.show_hit();
+                }
                 Reply::Rendered {
                     job,
                     image,
@@ -163,6 +257,62 @@ impl Viewer {
         self.zoomed_at = Instant::now() - SETTLE;
     }
 
+    /// Bawa temuan sekarang ke tengah kanvas.
+    fn show_hit(&mut self) {
+        let Some(hit) = self.find.rects.get(self.find.current) else {
+            self.find.message = "tidak ditemukan".into();
+            return;
+        };
+        let page = self.find.page;
+        let Some(&(w, _)) = self.sizes.get(page) else {
+            return;
+        };
+        let middle = hit.center();
+        self.center = (middle.x - w as f64 / 2.0, self.tops[page] + middle.y);
+        self.find.message = format!(
+            "hal {} | {}/{}",
+            page + 1,
+            self.find.current + 1,
+            self.find.rects.len()
+        );
+    }
+
+    /// Enter: temuan berikutnya di halaman ini, kalau habis cari di halaman sesudahnya.
+    fn search_next(&mut self) {
+        if self.find.query.is_empty() || self.sizes.is_empty() {
+            return;
+        }
+        let same = self.find.query == self.find.searched;
+        if same && self.find.current + 1 < self.find.rects.len() {
+            self.find.current += 1;
+            self.show_hit();
+            return;
+        }
+        let from = if same && !self.find.rects.is_empty() {
+            (self.find.page + 1) % self.sizes.len()
+        } else {
+            self.page_at(self.center.1)
+        };
+        self.find.searched = self.find.query.clone();
+        self.find.id += 1;
+        self.find.rects.clear();
+        self.find.message = "mencari...".into();
+        let _ = self.requests.send(Request::Find {
+            id: self.find.id,
+            query: self.find.query.clone(),
+            from,
+        });
+    }
+
+    fn close_find(&mut self) {
+        let _ = self.requests.send(Request::StopFind);
+        self.find = Find {
+            id: self.find.id + 1,
+            query: std::mem::take(&mut self.find.query),
+            ..Find::default()
+        };
+    }
+
     fn input(&mut self, ui: &egui::Ui, response: &egui::Response, view: Rect) {
         let (zoom_delta, scroll, pointer) = ui.input(|i| {
             (
@@ -185,6 +335,10 @@ impl Viewer {
             self.center.1 -= drag.y as f64 / self.zoom;
         }
 
+        // Tombol pindah halaman tidak berlaku saat mengetik di kotak cari.
+        if ui.ctx().egui_wants_keyboard_input() {
+            return;
+        }
         let current = self.page_at(self.center.1);
         let last = self.sizes.len() - 1;
         let (previous, next, home, end, fit) = ui.input(|i| {
@@ -322,8 +476,46 @@ impl Viewer {
                     );
                 }
             }
+
+            if self.find.page == page {
+                for (i, hit) in self.find.rects.iter().enumerate() {
+                    let area = Rect::from_min_max(
+                        to_screen(origin.0 + hit.x0, origin.1 + hit.y0),
+                        to_screen(origin.0 + hit.x1, origin.1 + hit.y1),
+                    );
+                    let alpha = if i == self.find.current { 130 } else { 60 };
+                    painter.rect_filled(
+                        area.expand(1.0),
+                        1.0,
+                        Color32::from_rgba_unmultiplied(255, 176, 0, alpha),
+                    );
+                }
+            }
         }
 
+        // Penanda snap di halaman bawah kursor.
+        let (pointer, alt) = ui.input(|i| (i.pointer.hover_pos(), i.modifiers.alt));
+        if let Some(pointer) = pointer.filter(|_| self.snap_on && !alt && response.hovered()) {
+            let at = pointer - view.center();
+            let doc_x = self.center.0 + at.x as f64 / self.zoom;
+            let doc_y = self.center.1 + at.y as f64 / self.zoom;
+            let page = self.page_at(doc_y);
+            let (w, h) = self.sizes[page];
+            let p = kurbo::Point::new(doc_x + w as f64 / 2.0, doc_y - self.tops[page]);
+            if (0.0..=w as f64).contains(&p.x) && (0.0..=h as f64).contains(&p.y) {
+                if let Some(index) = self.snaps.get(&page) {
+                    if let Some((q, kind)) = index.nearest(p, SNAP_RADIUS / self.zoom) {
+                        let at = to_screen(q.x - w as f64 / 2.0, self.tops[page] + q.y);
+                        marker(&painter, at, kind);
+                    }
+                } else if self.analyzing != Some(page) {
+                    self.analyzing = Some(page);
+                    let _ = self.requests.send(Request::Analyze(page));
+                }
+            }
+        }
+
+        self.snaps.retain(|&page, _| (first..=last).contains(&page));
         self.tiles.retain(|&page, _| (first..=last).contains(&page));
 
         let waiting = SETTLE.saturating_sub(self.zoomed_at.elapsed());
@@ -345,6 +537,39 @@ impl Viewer {
             {
                 self.open(path);
             }
+            let (find_key, escape, snap_key) = ui.input(|i| {
+                (
+                    i.modifiers.command && i.key_pressed(egui::Key::F),
+                    i.key_pressed(egui::Key::Escape),
+                    i.key_pressed(egui::Key::F9),
+                )
+            });
+            if ui.selectable_label(self.snap_on, "Snap (F9)").clicked() || snap_key {
+                self.snap_on = !self.snap_on;
+            }
+            if ui.button("Cari").clicked() || find_key {
+                self.find.open = true;
+                self.find.focus = true;
+            }
+            if self.find.open {
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut self.find.query)
+                        .desired_width(180.0)
+                        .hint_text("teks, lalu Enter"),
+                );
+                if std::mem::take(&mut self.find.focus) {
+                    field.request_focus();
+                }
+                if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    self.search_next();
+                    self.find.focus = true;
+                }
+                ui.label(&self.find.message);
+                if escape {
+                    self.close_find();
+                }
+            }
+            ui.separator();
             ui.label(&self.name);
             ui.separator();
             ui.label(&self.status);

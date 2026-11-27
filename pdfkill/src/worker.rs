@@ -1,16 +1,20 @@
-//! Thread render. Dokumen dan cache hidup di sini agar UI tidak macet.
+//! Thread kerja: render, analisis snap, dan cari teks. Dokumen hidup di sini agar UI tidak macet.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 use hayro::RenderCache;
-use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_interpret::{InterpreterCache, InterpreterSettings};
 use hayro::hayro_syntax::Pdf;
+use hayro::kurbo::Rect;
 
+use crate::extract;
 use crate::render::{Region, render_region};
+use crate::snap::SnapIndex;
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Job {
@@ -20,9 +24,26 @@ pub struct Job {
 }
 
 pub enum Request {
-    Open(PathBuf),
+    /// Nomor dokumen dipakai untuk mengenali hasil analisis yang sudah usang.
+    Open(PathBuf, u64),
     /// Daftar pekerjaan terbaru; menggantikan daftar sebelumnya.
     Want(Vec<Job>),
+    /// Siapkan snap untuk satu halaman.
+    Analyze(usize),
+    /// Cari mulai halaman `from`, berputar sampai semua halaman.
+    Find {
+        id: u64,
+        query: String,
+        from: usize,
+    },
+    StopFind,
+}
+
+struct Search {
+    id: u64,
+    query: String,
+    page: usize,
+    left: usize,
 }
 
 pub enum Reply {
@@ -35,6 +56,21 @@ pub enum Reply {
         job: Job,
         image: Result<egui::ColorImage, String>,
         elapsed: Duration,
+    },
+    Analyzed {
+        document: u64,
+        page: usize,
+        snap: Arc<SnapIndex>,
+    },
+    Searching {
+        id: u64,
+        page: usize,
+    },
+    /// `rects` kosong berarti tidak ditemukan.
+    Found {
+        id: u64,
+        page: usize,
+        rects: Vec<Rect>,
     },
 }
 
@@ -53,11 +89,11 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
 
     let mut next_open = None;
     loop {
-        let path = match next_open.take() {
-            Some(path) => path,
+        let (path, document) = match next_open.take() {
+            Some(open) => open,
             None => match requests.recv() {
-                Ok(Request::Open(path)) => path,
-                Ok(Request::Want(_)) => continue,
+                Ok(Request::Open(path, document)) => (path, document),
+                Ok(_) => continue,
                 Err(_) => return,
             },
         };
@@ -84,10 +120,14 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
         let settings = InterpreterSettings::default();
         let mut queue: Vec<Job> = Vec::new();
         let mut done: Option<Job> = None;
+        let interpreter = InterpreterCache::new();
+        let mut analyze: Option<usize> = None;
+        let mut search: Option<Search> = None;
 
         'document: loop {
             // Tunggu bila antrean kosong, lalu ambil semua permintaan yang menumpuk.
-            let mut incoming = if queue.is_empty() {
+            let idle = queue.is_empty() && analyze.is_none() && search.is_none();
+            let mut incoming = if idle {
                 match requests.recv() {
                     Ok(request) => Some(request),
                     Err(_) => return,
@@ -105,8 +145,8 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                     },
                 };
                 match request {
-                    Request::Open(path) => {
-                        next_open = Some(path);
+                    Request::Open(path, document) => {
+                        next_open = Some((path, document));
                         break 'document;
                     }
                     Request::Want(jobs) => {
@@ -114,10 +154,54 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                         // Hasil yang sedang dikirim ke UI tidak perlu dirender ulang.
                         queue.retain(|job| Some(*job) != done);
                     }
+                    Request::Analyze(page) => analyze = Some(page),
+                    Request::Find { id, query, from } => {
+                        search = Some(Search {
+                            id,
+                            query,
+                            page: from,
+                            left: pages.len(),
+                        });
+                    }
+                    Request::StopFind => search = None,
                 }
             }
 
             if queue.is_empty() {
+                if let Some(number) = analyze.take() {
+                    if let Some(page) = pages.get(number) {
+                        let content = extract::page_content(page, &interpreter, &settings);
+                        let snap = Arc::new(SnapIndex::new(&content.verts, content.segs));
+                        send(Reply::Analyzed {
+                            document,
+                            page: number,
+                            snap,
+                        });
+                    }
+                } else if let Some(mut s) = search.take() {
+                    // Satu halaman per putaran agar permintaan lain tetap dilayani.
+                    let rects = pages.get(s.page).map_or_else(Vec::new, |page| {
+                        let content = extract::page_content(page, &interpreter, &settings);
+                        extract::find(&content.chars, &s.query)
+                    });
+                    s.left = s.left.saturating_sub(1);
+                    if !rects.is_empty() || s.left == 0 {
+                        send(Reply::Found {
+                            id: s.id,
+                            page: s.page,
+                            rects,
+                        });
+                    } else {
+                        if s.left % 50 == 0 {
+                            send(Reply::Searching {
+                                id: s.id,
+                                page: s.page,
+                            });
+                        }
+                        s.page = (s.page + 1) % pages.len();
+                        search = Some(s);
+                    }
+                }
                 continue;
             }
             let job = queue.remove(0);
