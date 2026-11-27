@@ -1,0 +1,376 @@
+//! Kerangka jendela sesuai desain: bar judul, menu logo, layar awal, pil bawah, kotak cari.
+
+use eframe::egui::{
+    self, Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Pos2, Rect, Sense, Stroke,
+    Ui, Vec2, pos2, vec2,
+};
+
+use crate::icons::{self, Icon};
+use crate::theme::{self, color, palette, tokens};
+use crate::viewer::{Mode, Viewer};
+
+const MENU_WIDTH: f32 = 240.0;
+
+fn floating(ui: &Ui) -> Frame {
+    let t = palette(ui.ctx());
+    Frame::new()
+        .fill(color(t.surface))
+        .stroke(Stroke::new(1.0, color(t.line)))
+        .corner_radius(CornerRadius::same(tokens::RADIUS_PILL as u8))
+        .shadow(theme::shadow())
+        .inner_margin(Margin::symmetric(8, 4))
+}
+
+/// Baris menu: ikon, nama, pintasan. Mengembalikan `true` bila diklik.
+fn menu_row(
+    ui: &mut Ui,
+    icon: Icon,
+    label: &str,
+    shortcut: &str,
+    selected: bool,
+    enabled: bool,
+) -> bool {
+    let t = palette(ui.ctx());
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(MENU_WIDTH, 32.0), sense);
+    let fill = if selected {
+        color(t.accent_soft)
+    } else if enabled && response.hovered() {
+        color(t.hover)
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, tokens::RADIUS_CONTROL, fill);
+    let fade = if enabled { 1.0 } else { 0.45 };
+    let text = color(t.text).gamma_multiply(fade);
+    let at = Rect::from_min_size(rect.min + vec2(10.0, 6.0), Vec2::splat(20.0));
+    icons::paint(ui, icon, at, 18.0, text);
+    ui.painter().text(
+        pos2(rect.min.x + 40.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        theme::body(tokens::FONT_BODY),
+        text,
+    );
+    ui.painter().text(
+        pos2(rect.max.x - 10.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        shortcut,
+        theme::body(tokens::FONT_CAPTION),
+        color(t.text_2).gamma_multiply(fade),
+    );
+    if !enabled {
+        response.on_hover_text("Belum tersedia di versi Rust");
+        return false;
+    }
+    response.clicked()
+}
+
+impl Viewer {
+    pub(crate) fn title_bar(&mut self, ui: &mut Ui) {
+        let t = palette(ui.ctx());
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = tokens::SPACE_2;
+            self.logo_menu(ui);
+            ui.add_space(tokens::SPACE_2);
+            if !self.name.is_empty() {
+                let mut close = false;
+                Frame::new()
+                    .fill(color(t.surface_2))
+                    .corner_radius(CornerRadius::same(tokens::RADIUS_CONTROL as u8))
+                    .inner_margin(Margin::symmetric(12, 5))
+                    .show(ui, |ui| {
+                        ui.add(egui::Label::new(&self.name).selectable(false));
+                        let x = egui::Button::new("×").frame(false);
+                        close = ui.add(x).on_hover_text("Tutup dokumen").clicked();
+                    });
+                if close {
+                    self.close();
+                }
+            }
+            if icons::button(ui, Icon::Plus, "Buka berkas (Ctrl+O)", false, true).clicked() {
+                self.choose_file();
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(tokens::SPACE_4);
+                icons::button(
+                    ui,
+                    Icon::PanelRight,
+                    "Panel kanan (belum ada)",
+                    false,
+                    false,
+                );
+                icons::button(
+                    ui,
+                    Icon::PanelLeft,
+                    "Panel lembar (belum ada)",
+                    false,
+                    false,
+                );
+                let has_document = !self.sizes.is_empty();
+                let open = self.find.open;
+                if icons::button(ui, Icon::Search, "Cari (Ctrl+F)", open, has_document).clicked() {
+                    self.open_find();
+                }
+            });
+        });
+    }
+
+    fn logo_menu(&mut self, ui: &mut Ui) {
+        let t = palette(ui.ctx());
+        ui.add_space(tokens::SPACE_2);
+        let (rect, response) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
+        if response.hovered() {
+            ui.painter()
+                .rect_filled(rect, tokens::RADIUS_CONTROL, color(t.accent_soft));
+        }
+        let mark = Rect::from_center_size(rect.center(), Vec2::splat(24.0));
+        ui.painter()
+            .rect_filled(mark, tokens::RADIUS_SM, color(t.accent));
+        ui.painter().text(
+            mark.center(),
+            Align2::CENTER_CENTER,
+            "P",
+            theme::strong(tokens::FONT_BODY),
+            color(t.on_accent),
+        );
+
+        egui::Popup::menu(&response).gap(6.0).show(|ui| {
+            ui.set_width(MENU_WIDTH);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for (mode, icon, label, key) in [
+                (Mode::Read, Icon::Look, "Baca", "Ctrl 1"),
+                (Mode::Edit, Icon::Pen, "Edit", "Ctrl 2"),
+                (Mode::Engineering, Icon::Scale, "Engineering", "Ctrl 3"),
+            ] {
+                if menu_row(ui, icon, label, key, self.mode == mode, true) {
+                    self.mode = mode;
+                }
+            }
+            ui.separator();
+            if menu_row(ui, Icon::Open, "Buka…", "Ctrl O", false, true) {
+                self.choose_file();
+            }
+            menu_row(ui, Icon::Save, "Simpan", "Ctrl S", false, false);
+            menu_row(ui, Icon::SaveAs, "Simpan sebagai…", "", false, false);
+            menu_row(ui, Icon::Print, "Cetak…", "Ctrl P", false, false);
+            ui.separator();
+            menu_row(ui, Icon::Gear, "Pengaturan", "Ctrl ,", false, false);
+            if menu_row(ui, Icon::Info, "Tentang", "", false, true) {
+                self.about = true;
+            }
+        });
+    }
+
+    /// Layar saat belum ada dokumen.
+    pub(crate) fn start_screen(&mut self, ui: &mut Ui) {
+        let t = palette(ui.ctx());
+        let area = ui.max_rect();
+        let width = 640.0_f32.min(area.width() - 48.0);
+        let column = Rect::from_min_size(
+            pos2(area.center().x - width / 2.0, area.top() + 108.0),
+            vec2(width, area.height() - 108.0),
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
+            ui.label(egui::RichText::new("Buka dokumen").font(theme::strong(tokens::FONT_DISPLAY)));
+            ui.label(
+                egui::RichText::new("Seret PDF ke mana saja di jendela ini.")
+                    .color(color(t.text_2)),
+            );
+            ui.add_space(tokens::SPACE_3);
+            ui.spacing_mut().button_padding = vec2(14.0, 6.0);
+            let button =
+                egui::Button::new(egui::RichText::new("Pilih berkas…").color(color(t.on_accent)))
+                    .fill(color(t.accent))
+                    .min_size(vec2(0.0, tokens::CONTROL_MD));
+            if ui.add(button).clicked() {
+                self.choose_file();
+            }
+            if let Some(error) = &self.error {
+                ui.add_space(tokens::SPACE_4);
+                ui.label(egui::RichText::new(error).color(color(t.accent)));
+            }
+        });
+    }
+
+    /// Pil halaman dan zoom di bawah, plus pil snap di kiri bawah pada mode Engineering.
+    pub(crate) fn bottom_pills(&mut self, ui: &mut Ui, canvas: Rect) {
+        let t = palette(ui.ctx());
+        let page = self.page_at(self.center.1) + 1;
+        let count = self.sizes.len();
+        let bottom = canvas.bottom() - tokens::SPACE_4;
+        let area = |id: &str, pivot: Align2, at: Pos2| {
+            egui::Area::new(egui::Id::unique(id))
+                .order(egui::Order::Foreground)
+                .pivot(pivot)
+                .fixed_pos(at)
+        };
+
+        area(
+            "pil-halaman",
+            Align2::CENTER_BOTTOM,
+            pos2(canvas.center().x, bottom),
+        )
+        .show(ui.ctx(), |ui| {
+            floating(ui).show(ui, |ui| {
+                // tinggi baris = tinggi tombol, agar teks ikut di tengah
+                ui.spacing_mut().interact_size.y = tokens::CONTROL_MD;
+                ui.horizontal(|ui| {
+                    ui.add_space(tokens::SPACE_2);
+                    ui.label(format!("{page} / {count}"));
+                    ui.add_space(tokens::SPACE_2);
+                    if icons::button(ui, Icon::Minus, "Perkecil (Ctrl -)", false, true).clicked() {
+                        self.zoom_around(Vec2::ZERO, 0.8);
+                    }
+                    let percent = format!("{:.0}%", self.zoom * 75.0);
+                    let fit = egui::Button::new(percent)
+                        .frame(false)
+                        .min_size(vec2(48.0, 0.0));
+                    if ui.add(fit).on_hover_text("Pas halaman (Ctrl+0)").clicked() {
+                        self.fit_pending = true;
+                    }
+                    if icons::button(ui, Icon::Plus, "Perbesar (Ctrl +)", false, true).clicked() {
+                        self.zoom_around(Vec2::ZERO, 1.25);
+                    }
+                });
+            });
+        });
+
+        if self.mode == Mode::Engineering {
+            let at = pos2(canvas.left() + tokens::SPACE_4, bottom);
+            area("pil-snap", Align2::LEFT_BOTTOM, at).show(ui.ctx(), |ui| {
+                floating(ui).show(ui, |ui| {
+                    if icons::button(ui, Icon::Snap, "Snap (F9)", self.snap_on, true).clicked() {
+                        self.snap_on = !self.snap_on;
+                    }
+                });
+            });
+        }
+
+        if self.diagnostics {
+            let text = format!(
+                "dibaca {} ms | halaman pertama {} ms | render terakhir {} ms | warna {:?}",
+                self.read_ms
+                    .map_or("-".into(), |d| d.as_millis().to_string()),
+                self.first_page
+                    .map_or("-".into(), |d| d.as_millis().to_string()),
+                self.last_render
+                    .map_or("-".into(), |d| d.as_millis().to_string()),
+                ui.ctx().theme(),
+            );
+            ui.painter().text(
+                canvas.left_top() + vec2(8.0, 8.0),
+                Align2::LEFT_TOP,
+                text,
+                theme::body(tokens::FONT_CAPTION),
+                color(t.text_2),
+            );
+        }
+    }
+
+    /// Kotak cari mengambang di kanan atas.
+    pub(crate) fn find_box(&mut self, ui: &mut Ui, canvas: Rect) {
+        if !self.find.open {
+            return;
+        }
+        let at = canvas.right_top() + vec2(-tokens::SPACE_4, tokens::SPACE_4);
+        egui::Area::new(egui::Id::unique("kotak-cari"))
+            .order(egui::Order::Foreground)
+            .pivot(Align2::RIGHT_TOP)
+            .fixed_pos(at)
+            .show(ui.ctx(), |ui| {
+                floating(ui).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let field = ui.add(
+                            egui::TextEdit::singleline(&mut self.find.query)
+                                .desired_width(200.0)
+                                .hint_text("Cari, lalu Enter"),
+                        );
+                        if std::mem::take(&mut self.find.focus) {
+                            field.request_focus();
+                        }
+                        if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            self.search_next();
+                            self.find.focus = true;
+                        }
+                        ui.label(&self.find.message);
+                        if icons::button(ui, Icon::Close, "Tutup (Esc)", false, true).clicked() {
+                            self.close_find();
+                        }
+                    });
+                });
+            });
+    }
+
+    pub(crate) fn about_dialog(&mut self, ctx: &egui::Context) {
+        if !self.about {
+            return;
+        }
+        let response = egui::Modal::new(egui::Id::unique("tentang")).show(ctx, |ui| {
+            ui.set_width(280.0);
+            ui.label(egui::RichText::new("PDFKill").font(theme::strong(tokens::FONT_TITLE)));
+            ui.label(format!(
+                "Versi Rust {} (prototipe)",
+                env!("CARGO_PKG_VERSION")
+            ));
+        });
+        if response.should_close() {
+            self.about = false;
+        }
+    }
+
+    pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::Key;
+        let pressed = |key| ctx.input(|i| i.modifiers.command && i.key_pressed(key));
+        for (key, mode) in [
+            (Key::Num1, Mode::Read),
+            (Key::Num2, Mode::Edit),
+            (Key::Num3, Mode::Engineering),
+        ] {
+            if pressed(key) {
+                self.mode = mode;
+            }
+        }
+        if pressed(Key::O) {
+            self.choose_file();
+        }
+        let has_document = !self.sizes.is_empty();
+        if has_document && pressed(Key::F) {
+            self.open_find();
+        }
+        if has_document && (pressed(Key::Plus) || pressed(Key::Equals)) {
+            self.zoom_around(Vec2::ZERO, 1.25);
+        }
+        if has_document && pressed(Key::Minus) {
+            self.zoom_around(Vec2::ZERO, 0.8);
+        }
+        let (escape, snap, diagnostics, dropped) = ctx.input(|i| {
+            (
+                i.key_pressed(Key::Escape),
+                i.key_pressed(Key::F9),
+                i.key_pressed(Key::F12),
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .map(|f| f.path().to_path_buf())
+                    .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))),
+            )
+        });
+        if escape && self.find.open {
+            self.close_find();
+        }
+        if snap && self.mode == Mode::Engineering {
+            self.snap_on = !self.snap_on;
+        }
+        if diagnostics {
+            self.diagnostics = !self.diagnostics;
+        }
+        if let Some(path) = dropped {
+            self.open(path);
+        }
+    }
+}

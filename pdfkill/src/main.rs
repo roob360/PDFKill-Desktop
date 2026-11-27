@@ -3,11 +3,14 @@
 mod bench;
 mod edit;
 mod extract;
+mod icons;
 mod merge;
 mod pkp;
 mod probe;
 mod render;
+mod shell;
 mod snap;
+mod theme;
 mod viewer;
 mod worker;
 
@@ -44,9 +47,13 @@ fn main() -> ExitCode {
             ..Default::default()
         };
         eframe::run_native(
-            "PDFKill (uji render)",
+            "PDFKill",
             options,
-            Box::new(|cc| Ok(Box::new(viewer::Viewer::new(cc.egui_ctx.clone(), first)))),
+            Box::new(|cc| {
+                theme::install(&cc.egui_ctx);
+                egui_extras::install_image_loaders(&cc.egui_ctx);
+                Ok(Box::new(viewer::Viewer::new(cc.egui_ctx.clone(), first)))
+            }),
         )
         .map_err(|e| e.to_string())
     };

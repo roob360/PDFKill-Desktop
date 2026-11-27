@@ -1,4 +1,4 @@
-//! Jendela uji: gulir menerus, geser, zoom; hanya bagian terlihat yang dirender.
+//! Kanvas: gulir menerus, geser, zoom; hanya bagian terlihat yang dirender.
 //! Ctrl+F cari teks (Enter = berikutnya, Esc = tutup). F9 snap, tahan Alt untuk mematikan sesaat.
 
 use std::collections::HashMap;
@@ -12,6 +12,7 @@ use hayro::kurbo;
 
 use crate::render::Region;
 use crate::snap::{Kind, SnapIndex};
+use crate::theme::{self, color, palette};
 use crate::worker::{self, Job, Reply, Request};
 
 const GAP: f64 = 12.0;
@@ -23,18 +24,25 @@ const MAX_SIDE: f64 = 8192.0;
 /// Jarak tangkap snap dalam titik layar.
 const SNAP_RADIUS: f64 = 10.0;
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode {
+    Read,
+    Edit,
+    Engineering,
+}
+
 #[derive(Default)]
-struct Find {
-    open: bool,
-    focus: bool,
-    query: String,
+pub(crate) struct Find {
+    pub(crate) open: bool,
+    pub(crate) focus: bool,
+    pub(crate) query: String,
     /// Kata dari permintaan yang sedang berlaku.
     searched: String,
     id: u64,
     page: usize,
     rects: Vec<kurbo::Rect>,
     current: usize,
-    message: String,
+    pub(crate) message: String,
 }
 
 /// Bentuk dan warna penanda sesuai `desain/README.md`.
@@ -79,26 +87,30 @@ struct Tile {
 pub struct Viewer {
     requests: Sender<Request>,
     replies: Receiver<Reply>,
-    name: String,
-    sizes: Vec<(f32, f32)>,
+    pub(crate) name: String,
+    pub(crate) sizes: Vec<(f32, f32)>,
     tops: Vec<f64>,
     tiles: HashMap<usize, Tile>,
     /// Titik dokumen yang ada di tengah kanvas.
-    center: (f64, f64),
+    pub(crate) center: (f64, f64),
     /// Titik layar per satuan PDF.
-    zoom: f64,
-    fit_pending: bool,
+    pub(crate) zoom: f64,
+    pub(crate) fit_pending: bool,
     zoomed_at: Instant,
     sent: Vec<Job>,
-    status: String,
+    pub(crate) error: Option<String>,
     opened_at: Option<Instant>,
-    first_page: Option<Duration>,
-    last_render: Option<Duration>,
+    pub(crate) read_ms: Option<Duration>,
+    pub(crate) first_page: Option<Duration>,
+    pub(crate) last_render: Option<Duration>,
+    pub(crate) mode: Mode,
+    pub(crate) about: bool,
+    pub(crate) diagnostics: bool,
     document: u64,
-    snap_on: bool,
+    pub(crate) snap_on: bool,
     snaps: HashMap<usize, Arc<SnapIndex>>,
     analyzing: Option<usize>,
-    find: Find,
+    pub(crate) find: Find,
 }
 
 impl Viewer {
@@ -116,8 +128,12 @@ impl Viewer {
             fit_pending: false,
             zoomed_at: Instant::now(),
             sent: Vec::new(),
-            status: "Buka PDF (Ctrl+O)".into(),
+            error: None,
             opened_at: None,
+            read_ms: None,
+            mode: Mode::Read,
+            about: false,
+            diagnostics: false,
             first_page: None,
             last_render: None,
             document: 0,
@@ -132,20 +148,27 @@ impl Viewer {
         viewer
     }
 
-    fn open(&mut self, path: PathBuf) {
-        self.name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
+    pub(crate) fn choose_file(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("PDF", &["pdf"])
+            .pick_file()
+        {
+            self.open(path);
+        }
+    }
+
+    /// Kosongkan semua yang menyangkut dokumen sekarang.
+    fn reset(&mut self) {
+        self.name.clear();
         self.sizes.clear();
         self.tops.clear();
         self.tiles.clear();
         self.sent.clear();
+        self.read_ms = None;
         self.first_page = None;
         self.last_render = None;
-        self.status = "Membuka...".into();
-        self.opened_at = Some(Instant::now());
+        self.error = None;
+        self.opened_at = None;
         self.document += 1;
         self.snaps.clear();
         self.analyzing = None;
@@ -153,7 +176,27 @@ impl Viewer {
             id: self.find.id + 1,
             ..Find::default()
         };
+    }
+
+    pub(crate) fn open(&mut self, path: PathBuf) {
+        self.reset();
+        self.name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        self.opened_at = Some(Instant::now());
         let _ = self.requests.send(Request::Open(path, self.document));
+    }
+
+    pub(crate) fn close(&mut self) {
+        self.reset();
+        let _ = self.requests.send(Request::Close);
+    }
+
+    pub(crate) fn open_find(&mut self) {
+        self.find.open = true;
+        self.find.focus = true;
     }
 
     fn receive(&mut self, ctx: &egui::Context) {
@@ -169,12 +212,18 @@ impl Viewer {
                             this
                         })
                         .collect();
-                    self.status =
-                        format!("{} halaman, dibaca {} ms", sizes.len(), elapsed.as_millis());
+                    // Balasan dari berkas yang sudah ditutup diabaikan.
+                    if self.name.is_empty() {
+                        continue;
+                    }
+                    self.read_ms = Some(elapsed);
                     self.sizes = sizes;
                     self.fit_pending = true;
                 }
-                Reply::Failed(error) => self.status = format!("Gagal membuka: {error}"),
+                Reply::Failed(error) => {
+                    self.reset();
+                    self.error = Some(format!("Gagal membuka: {error}"));
+                }
                 Reply::Analyzed {
                     document,
                     page,
@@ -236,7 +285,7 @@ impl Viewer {
         }
     }
 
-    fn zoom_around(&mut self, anchor: Vec2, factor: f64) {
+    pub(crate) fn zoom_around(&mut self, anchor: Vec2, factor: f64) {
         let new = (self.zoom * factor).clamp(0.02, 40.0);
         let shift = 1.0 / self.zoom - 1.0 / new;
         self.center.0 += anchor.x as f64 * shift;
@@ -246,7 +295,7 @@ impl Viewer {
     }
 
     /// Halaman yang menempati ketinggian `y` dokumen.
-    fn page_at(&self, y: f64) -> usize {
+    pub(crate) fn page_at(&self, y: f64) -> usize {
         self.tops.partition_point(|&top| top <= y).saturating_sub(1)
     }
 
@@ -278,7 +327,7 @@ impl Viewer {
     }
 
     /// Enter: temuan berikutnya di halaman ini, kalau habis cari di halaman sesudahnya.
-    fn search_next(&mut self) {
+    pub(crate) fn search_next(&mut self) {
         if self.find.query.is_empty() || self.sizes.is_empty() {
             return;
         }
@@ -304,7 +353,7 @@ impl Viewer {
         });
     }
 
-    fn close_find(&mut self) {
+    pub(crate) fn close_find(&mut self) {
         let _ = self.requests.send(Request::StopFind);
         self.find = Find {
             id: self.find.id + 1,
@@ -374,16 +423,15 @@ impl Viewer {
 
     fn canvas(&mut self, ui: &mut egui::Ui) {
         let (view, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-        if self.sizes.is_empty() {
-            return;
-        }
         if self.fit_pending {
             self.fit_pending = false;
-            self.fit(0, view.size());
+            let page = self.page_at(self.center.1);
+            self.fit(page, view.size());
         }
         self.input(ui, &response, view);
 
         let painter = ui.painter_at(view);
+        painter.rect_filled(view, 0.0, color(palette(ui.ctx()).canvas));
         let ppp = ui.ctx().pixels_per_point() as f64;
         let scale = (self.zoom * ppp) as f32;
         let to_screen = |x: f64, y: f64| -> Pos2 {
@@ -410,6 +458,7 @@ impl Viewer {
             if !visible.is_positive() {
                 continue;
             }
+            painter.add(theme::shadow().as_shape(rect, 0.0));
             painter.rect_filled(rect, 0.0, Color32::WHITE);
 
             // Bagian terlihat dalam piksel halaman pada skala sekarang.
@@ -495,7 +544,8 @@ impl Viewer {
 
         // Penanda snap di halaman bawah kursor.
         let (pointer, alt) = ui.input(|i| (i.pointer.hover_pos(), i.modifiers.alt));
-        if let Some(pointer) = pointer.filter(|_| self.snap_on && !alt && response.hovered()) {
+        let snapping = self.mode == Mode::Engineering && self.snap_on && !alt;
+        if let Some(pointer) = pointer.filter(|_| snapping && response.hovered()) {
             let at = pointer - view.center();
             let doc_x = self.center.0 + at.x as f64 / self.zoom;
             let doc_y = self.center.1 + at.y as f64 / self.zoom;
@@ -526,77 +576,40 @@ impl Viewer {
             self.sent = jobs;
         }
     }
-
-    fn bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let shortcut = ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::O));
-            if (ui.button("Buka").clicked() || shortcut)
-                && let Some(path) = rfd::FileDialog::new()
-                    .add_filter("PDF", &["pdf"])
-                    .pick_file()
-            {
-                self.open(path);
-            }
-            let (find_key, escape, snap_key) = ui.input(|i| {
-                (
-                    i.modifiers.command && i.key_pressed(egui::Key::F),
-                    i.key_pressed(egui::Key::Escape),
-                    i.key_pressed(egui::Key::F9),
-                )
-            });
-            if ui.selectable_label(self.snap_on, "Snap (F9)").clicked() || snap_key {
-                self.snap_on = !self.snap_on;
-            }
-            if ui.button("Cari").clicked() || find_key {
-                self.find.open = true;
-                self.find.focus = true;
-            }
-            if self.find.open {
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut self.find.query)
-                        .desired_width(180.0)
-                        .hint_text("teks, lalu Enter"),
-                );
-                if std::mem::take(&mut self.find.focus) {
-                    field.request_focus();
-                }
-                if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    self.search_next();
-                    self.find.focus = true;
-                }
-                ui.label(&self.find.message);
-                if escape {
-                    self.close_find();
-                }
-            }
-            ui.separator();
-            ui.label(&self.name);
-            ui.separator();
-            ui.label(&self.status);
-            if !self.sizes.is_empty() {
-                ui.separator();
-                ui.label(format!(
-                    "hal {} | {:.0}%",
-                    self.page_at(self.center.1) + 1,
-                    self.zoom * 75.0
-                ));
-            }
-            if let Some(t) = self.first_page {
-                ui.separator();
-                ui.label(format!("halaman pertama {} ms", t.as_millis()));
-            }
-            if let Some(t) = self.last_render {
-                ui.label(format!("render terakhir {} ms", t.as_millis()));
-            }
-        });
-    }
 }
 
 impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.receive(&ctx);
-        egui::Panel::top("bar").show(ui, |ui| self.bar(ui));
-        egui::CentralPanel::default().show(ui, |ui| self.canvas(ui));
+        self.shortcuts(&ctx);
+        let t = palette(&ctx);
+        let bar = egui::Frame::new().fill(color(t.surface));
+        egui::Panel::top("bar-judul")
+            .exact_size(theme::tokens::TITLEBAR)
+            .frame(bar)
+            // garis bawaan jatuh di luar latar bar sehingga tampak hitam
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                let area = ui.max_rect();
+                self.title_bar(ui);
+                let line = egui::Stroke::new(1.0, color(t.line));
+                ui.painter()
+                    .hline(area.x_range(), area.bottom() - 0.5, line);
+            });
+        let canvas = egui::Frame::new().fill(color(t.canvas));
+        egui::CentralPanel::default().frame(canvas).show(ui, |ui| {
+            let area = ui.max_rect();
+            if !self.sizes.is_empty() {
+                self.canvas(ui);
+                self.bottom_pills(ui, area);
+                self.find_box(ui, area);
+            } else if self.name.is_empty() {
+                self.start_screen(ui);
+            } else {
+                ui.centered_and_justified(|ui| ui.label("Membuka…"));
+            }
+        });
+        self.about_dialog(&ctx);
     }
 }

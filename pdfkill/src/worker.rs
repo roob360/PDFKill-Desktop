@@ -37,6 +37,8 @@ pub enum Request {
         from: usize,
     },
     StopFind,
+    /// Lepaskan dokumen dari memori.
+    Close,
 }
 
 struct Search {
@@ -164,6 +166,7 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                         });
                     }
                     Request::StopFind => search = None,
+                    Request::Close => break 'document,
                 }
             }
 
