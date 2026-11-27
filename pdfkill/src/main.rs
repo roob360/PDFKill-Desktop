@@ -1,7 +1,12 @@
-//! Prototipe Tahap 1: uji render `egui` + `hayro`.
+//! Prototipe uji `egui` + `hayro` (Tahap 1 dan 2).
 
 mod bench;
+mod edit;
+mod extract;
+mod pkp;
+mod probe;
 mod render;
+mod snap;
 mod viewer;
 mod worker;
 
@@ -14,10 +19,20 @@ fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).map(PathBuf::from);
     let first = args.next();
 
-    let result = if first.as_deref().is_some_and(|a| a.as_os_str() == "--bench") {
-        match (args.next(), args.next()) {
-            (Some(file), Some(out)) => bench::run(&file, &out),
-            _ => Err("pakai: pdfkill --bench berkas.pdf folder-hasil".into()),
+    let mode = first
+        .as_deref()
+        .and_then(|a| a.to_str())
+        .filter(|a| a.starts_with("--"));
+    let result = if let Some(mode) = mode {
+        match (mode, args.next(), args.next()) {
+            ("--bench", Some(file), Some(out)) => bench::run(&file, &out),
+            ("--vektor", Some(file), Some(out)) => probe::vectors(&file, &out),
+            ("--tulis", Some(file), Some(out)) => probe::write(&file, &out),
+            ("--pkp", Some(file), None) => probe::project(&file),
+            _ => Err(
+                "pakai: pdfkill [--bench|--vektor|--tulis berkas.pdf folder] [--pkp berkas.pkp]"
+                    .into(),
+            ),
         }
     } else {
         let options = eframe::NativeOptions {

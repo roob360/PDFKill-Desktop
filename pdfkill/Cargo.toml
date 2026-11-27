@@ -6,4 +6,6 @@ edition = "2024"
 [dependencies]
 eframe = "0.37"
 hayro = "0.9"
+lopdf = "0.47"
 rfd = "0.18"
+serde_json = { version = "1.0.154", features = ["preserve_order", "float_roundtrip"] }

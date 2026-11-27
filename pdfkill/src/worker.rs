@@ -26,9 +26,16 @@ pub enum Request {
 }
 
 pub enum Reply {
-    Opened { sizes: Vec<(f32, f32)>, elapsed: Duration },
+    Opened {
+        sizes: Vec<(f32, f32)>,
+        elapsed: Duration,
+    },
     Failed(String),
-    Rendered { job: Job, image: Result<egui::ColorImage, String>, elapsed: Duration },
+    Rendered {
+        job: Job,
+        image: Result<egui::ColorImage, String>,
+        elapsed: Duration,
+    },
 }
 
 pub fn spawn(ctx: egui::Context) -> (Sender<Request>, Receiver<Reply>) {
@@ -68,7 +75,10 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
         };
         let pages = pdf.pages();
         let sizes = pages.iter().map(|p| p.render_dimensions()).collect();
-        send(Reply::Opened { sizes, elapsed: start.elapsed() });
+        send(Reply::Opened {
+            sizes,
+            elapsed: start.elapsed(),
+        });
 
         let cache = RenderCache::new();
         let settings = InterpreterSettings::default();
@@ -111,16 +121,23 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                 continue;
             }
             let job = queue.remove(0);
-            let Some(page) = pages.get(job.page) else { continue };
+            let Some(page) = pages.get(job.page) else {
+                continue;
+            };
             let start = Instant::now();
-            let image = render_region(page, &cache, &settings, job.scale, job.region).map(|pixmap| {
-                egui::ColorImage::from_rgba_premultiplied(
-                    [job.region.w as usize, job.region.h as usize],
-                    pixmap.data_as_u8_slice(),
-                )
-            });
+            let image =
+                render_region(page, &cache, &settings, job.scale, job.region).map(|pixmap| {
+                    egui::ColorImage::from_rgba_premultiplied(
+                        [job.region.w as usize, job.region.h as usize],
+                        pixmap.data_as_u8_slice(),
+                    )
+                });
             done = Some(job);
-            send(Reply::Rendered { job, image, elapsed: start.elapsed() });
+            send(Reply::Rendered {
+                job,
+                image,
+                elapsed: start.elapsed(),
+            });
         }
     }
 }

@@ -1,6 +1,6 @@
 # PDFKill-Rust
 
-PDFKill versi **Rust murni** (tanpa Tauri, tanpa Electron, tanpa WebView). Status: **Tahap 1 (uji render) berjalan.** Prototipe di `pdfkill/`, angka di [hasil-uji.md](hasil-uji.md).
+PDFKill versi **Rust murni** (tanpa Tauri, tanpa Electron, tanpa WebView). Status: **Tahap 1 dan 2 (uji teknis) dikerjakan; belum dinilai.** Target: lebih baik dari aplikasi lama. Prototipe di `pdfkill/`, angka di [hasil-uji.md](hasil-uji.md).
 
 ## Mulai dari sini
 
@@ -30,4 +30,4 @@ Aplikasi lama ada di `..\PDFKill` dan **tidak diubah** oleh pekerjaan ini.
 
 Cukup tulis, misalnya:
 
-> Baca `Documents\Build\Aplikasi-Desktop\PDFKill-Rust\README.md` lalu lanjutkan Tahap 1.
+> Baca `Documents\Build\Aplikasi-Desktop\PDFKill-Rust\README.md` lalu lanjutkan sesuai catatan sesi terakhir.

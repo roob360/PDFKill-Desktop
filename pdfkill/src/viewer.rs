@@ -70,7 +70,11 @@ impl Viewer {
     }
 
     fn open(&mut self, path: PathBuf) {
-        self.name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         self.sizes.clear();
         self.tops.clear();
         self.tiles.clear();
@@ -95,12 +99,17 @@ impl Viewer {
                             this
                         })
                         .collect();
-                    self.status = format!("{} halaman, dibaca {} ms", sizes.len(), elapsed.as_millis());
+                    self.status =
+                        format!("{} halaman, dibaca {} ms", sizes.len(), elapsed.as_millis());
                     self.sizes = sizes;
                     self.fit_pending = true;
                 }
                 Reply::Failed(error) => self.status = format!("Gagal membuka: {error}"),
-                Reply::Rendered { job, image, elapsed } => {
+                Reply::Rendered {
+                    job,
+                    image,
+                    elapsed,
+                } => {
                     // Hasil dari dokumen sebelumnya tidak ada di daftar yang diminta.
                     if !self.sent.contains(&job) {
                         continue;
@@ -120,7 +129,14 @@ impl Viewer {
                         ),
                         Err(error) => (None, Some(error)),
                     };
-                    self.tiles.insert(job.page, Tile { job, texture, error });
+                    self.tiles.insert(
+                        job.page,
+                        Tile {
+                            job,
+                            texture,
+                            error,
+                        },
+                    );
                 }
             }
         }
@@ -149,7 +165,11 @@ impl Viewer {
 
     fn input(&mut self, ui: &egui::Ui, response: &egui::Response, view: Rect) {
         let (zoom_delta, scroll, pointer) = ui.input(|i| {
-            (i.zoom_delta(), i.smooth_scroll_delta(), i.pointer.hover_pos())
+            (
+                i.zoom_delta(),
+                i.smooth_scroll_delta(),
+                i.pointer.hover_pos(),
+            )
         });
         if response.hovered() {
             if zoom_delta != 1.0 {
@@ -243,8 +263,12 @@ impl Viewer {
             let page_h = (h as f64 * scale as f64).floor();
             let x0 = ((visible.min.x - rect.min.x) as f64 * ppp).floor().max(0.0);
             let y0 = ((visible.min.y - rect.min.y) as f64 * ppp).floor().max(0.0);
-            let x1 = ((visible.max.x - rect.min.x) as f64 * ppp).ceil().min(page_w);
-            let y1 = ((visible.max.y - rect.min.y) as f64 * ppp).ceil().min(page_h);
+            let x1 = ((visible.max.x - rect.min.x) as f64 * ppp)
+                .ceil()
+                .min(page_w);
+            let y1 = ((visible.max.y - rect.min.y) as f64 * ppp)
+                .ceil()
+                .min(page_h);
             if x1 <= x0 || y1 <= y0 {
                 continue;
             }
@@ -315,7 +339,9 @@ impl Viewer {
         ui.horizontal(|ui| {
             let shortcut = ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::O));
             if (ui.button("Buka").clicked() || shortcut)
-                && let Some(path) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file()
+                && let Some(path) = rfd::FileDialog::new()
+                    .add_filter("PDF", &["pdf"])
+                    .pick_file()
             {
                 self.open(path);
             }

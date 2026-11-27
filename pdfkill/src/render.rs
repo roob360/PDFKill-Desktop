@@ -33,7 +33,14 @@ pub fn render_region<'a>(
         let transform = Affine::translate((-(region.x as f64), -(region.y as f64)))
             * Affine::scale(scale as f64)
             * page.initial_transform(true).to_kurbo();
-        render_into(page, cache, settings, &RenderSettings::default(), &mut ctx, transform);
+        render_into(
+            page,
+            cache,
+            settings,
+            &RenderSettings::default(),
+            &mut ctx,
+            transform,
+        );
         ctx.flush();
 
         let mut pixmap = Pixmap::new(region.w, region.h);
