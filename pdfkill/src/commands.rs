@@ -165,6 +165,29 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        id: "progress.rename",
+        help: "Ganti nama penanda; nama kosong = otomatis. Banyak id diberi nomor berurutan",
+        params: &[
+            IDS,
+            (
+                "name",
+                "string",
+                true,
+                "Nama, atau awalan bila lebih dari satu",
+            ),
+            ("start", "integer", false, "Nomor pertama (bawaan 1)"),
+        ],
+    },
+    Command {
+        id: "progress.move_point",
+        help: "Pindahkan satu titik penanda",
+        params: &[
+            ("id", "integer", true, "Id penanda"),
+            ("index", "integer", true, "Urutan titik, mulai 0"),
+            ("point", "array", true, "[x, y] satuan PDF"),
+        ],
+    },
+    Command {
         id: "progress.remove",
         help: "Hapus penanda",
         params: &[IDS],
@@ -457,6 +480,38 @@ impl Viewer {
                 let changed = project
                     .progress
                     .set_date(&ids, date.as_deref(), stage.as_deref())?;
+                Ok(json!({ "changed": changed }))
+            }
+            "progress.rename" => {
+                let ids: BTreeSet<u64> = params.list("ids")?;
+                let name = params.need_text("name")?;
+                let start = params.0.get("start").and_then(Value::as_u64).unwrap_or(1);
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                if let Some(missing) = ids
+                    .iter()
+                    .find(|&&id| project.progress.marker(id).is_none())
+                {
+                    return Err(format!("Penanda {missing} tidak ada"));
+                }
+                let changed = match ids.first() {
+                    Some(&id) if ids.len() == 1 => project.progress.rename(&[(id, name)])?,
+                    _ => project.progress.name_in_order(&ids, &name, start)?,
+                };
+                Ok(json!({ "changed": changed }))
+            }
+            "progress.move_point" => {
+                let id: u64 = params.list("id")?;
+                let index: usize = params.list("index")?;
+                let point: Point = params.list("point")?;
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                let known = project
+                    .progress
+                    .marker(id)
+                    .is_some_and(|m| index < m.pts.len());
+                if !known {
+                    return Err("Penanda atau titik itu tidak ada".into());
+                }
+                let changed = project.progress.move_vertex(id, index, point);
                 Ok(json!({ "changed": changed }))
             }
             "progress.remove" => {

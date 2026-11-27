@@ -291,7 +291,7 @@ impl Viewer {
     }
 
     /// Titik di bawah kursor setelah snap dan ortho. Menyiapkan indeks snap bila belum ada.
-    fn aim(
+    pub(crate) fn aim(
         &mut self,
         ui: &Ui,
         view: &Projection,
@@ -646,6 +646,9 @@ impl Viewer {
         }
         if self.drawing.tool != Tool::Select || self.mode != Mode::Engineering {
             return false;
+        }
+        if self.tab == PanelTab::Progress && self.mark_drag(ui, response, view) {
+            return true;
         }
         if response.drag_started()
             && let Some(origin) = ui.input(|i| i.pointer.press_origin())
@@ -1004,9 +1007,15 @@ impl Viewer {
         if pressed(Key::Delete) {
             self.delete_selected();
         }
+        if pressed(Key::F2) && self.tab == PanelTab::Progress && !self.marks.selected.is_empty() {
+            self.right_panel = true;
+            self.marks.focus_name = true;
+        }
         // Esc bertahap: batal gambar, lepas pilihan, matikan Deduct, kembali ke Pilih.
         if pressed(Key::Escape) {
-            if !self.drawing.points.is_empty() {
+            if self.marks.drag.take().is_some() {
+                // Seretan dibatalkan.
+            } else if !self.drawing.points.is_empty() {
                 self.drawing.cancel();
             } else if self.marks.active.is_some() {
                 self.marks.active = None;

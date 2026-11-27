@@ -178,6 +178,7 @@ impl Sheet {
 
 pub const MAX_STAGES: usize = 20;
 const MAX_NAME: usize = 60;
+const MAX_LABEL: usize = 200;
 
 /// Warna yang berbeda satu sama lain dan terbaca di atas denah putih.
 pub const PALETTE: [&str; 12] = [
@@ -669,6 +670,70 @@ impl Progress {
             != Some(false)
     }
 
+    /// Ganti nama; nama kosong kembali ke nama otomatis. Satu langkah urungkan.
+    pub fn rename(&mut self, names: &[(u64, String)]) -> Result<bool, String> {
+        if names
+            .iter()
+            .any(|(_, n)| n.trim().chars().count() > MAX_LABEL)
+        {
+            return Err(format!("Nama maksimal {MAX_LABEL} huruf"));
+        }
+        Ok(self.change("ganti nama", |data| {
+            for (id, name) in names {
+                if let Some(m) = data.items.iter_mut().find(|m| m.id == *id) {
+                    let name = name.trim();
+                    m.label = (!name.is_empty()).then(|| name.to_owned());
+                }
+            }
+        }))
+    }
+
+    /// Nama berurutan menurut urutan pembuatan: awalan lalu nomor.
+    pub fn name_in_order(
+        &mut self,
+        ids: &BTreeSet<u64>,
+        prefix: &str,
+        start: u64,
+    ) -> Result<bool, String> {
+        let names: Vec<(u64, String)> = ids
+            .iter()
+            .zip(start..)
+            .map(|(&id, n)| (id, format!("{prefix}{n}")))
+            .collect();
+        self.rename(&names)
+    }
+
+    /// Pindahkan satu titik sebuah penanda.
+    pub fn move_vertex(&mut self, id: u64, index: usize, to: Point) -> bool {
+        if !to.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        self.change("geser titik", |data| {
+            let point = data
+                .items
+                .iter_mut()
+                .find(|m| m.id == id)
+                .and_then(|m| m.pts.get_mut(index));
+            if let Some(point) = point {
+                *point = to;
+            }
+        })
+    }
+
+    /// Geser seluruh penanda terpilih.
+    pub fn shift(&mut self, ids: &BTreeSet<u64>, dx: f64, dy: f64) -> bool {
+        if !(dx.is_finite() && dy.is_finite()) {
+            return false;
+        }
+        self.change("geser penanda", |data| {
+            for m in data.items.iter_mut().filter(|m| ids.contains(&m.id)) {
+                for p in &mut m.pts {
+                    *p = [p[0] + dx, p[1] + dy];
+                }
+            }
+        })
+    }
+
     pub fn remove(&mut self, ids: &BTreeSet<u64>) -> bool {
         self.change("hapus penanda", |data| {
             data.items.retain(|m| !ids.contains(&m.id));
@@ -938,6 +1003,35 @@ mod tests {
             .add(4, Shape::Point, vec![[2., 2.]], Map::new(), Some(&stamp))
             .unwrap();
         assert!(p.marker(c).unwrap().date.is_none());
+    }
+
+    #[test]
+    fn rename_and_move_are_single_steps() {
+        let mut p = Progress::default();
+        let a = plain(&mut p, 0, Shape::Line, &[[0., 0.], [10., 0.]]).unwrap();
+        let b = plain(&mut p, 0, Shape::Point, &[[5., 5.]]).unwrap();
+        assert!(p.name_in_order(&set(&[b, a]), "D-", 7).unwrap());
+        assert_eq!(
+            (p.marker(a).unwrap().name(), p.marker(b).unwrap().name()),
+            ("D-7".into(), "D-8".into())
+        );
+        p.undo();
+        assert!(p.marker(a).unwrap().label.is_none() && p.marker(b).unwrap().label.is_none());
+
+        p.rename(&[(a, "  Dinding utara ".into())]).unwrap();
+        assert_eq!(p.marker(a).unwrap().name(), "Dinding utara");
+        p.rename(&[(a, "".into())]).unwrap();
+        assert_eq!(p.marker(a).unwrap().name(), "Garis 1");
+        assert!(p.rename(&[(a, "x".repeat(201))]).is_err());
+
+        assert!(p.move_vertex(a, 1, [20., 3.]));
+        assert!(!p.move_vertex(a, 9, [1., 1.]) && !p.move_vertex(a, 0, [f64::NAN, 0.]));
+        assert!(p.shift(&set(&[a, b]), 1., 2.));
+        assert_eq!(p.marker(a).unwrap().pts, [[1., 2.], [21., 5.]]);
+        assert_eq!(p.marker(b).unwrap().pts, [[6., 7.]]);
+        assert_eq!(p.undo(), Some("geser penanda"));
+        assert_eq!(p.undo(), Some("geser titik"));
+        assert_eq!(p.marker(a).unwrap().pts, [[0., 0.], [10., 0.]]);
     }
 
     #[test]

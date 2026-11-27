@@ -663,7 +663,7 @@ impl Viewer {
             self.center.0 -= scroll.x as f64 / self.zoom;
             self.center.1 -= scroll.y as f64 / self.zoom;
         }
-        if response.dragged() && self.drawing.drag.is_none() {
+        if response.dragged() && self.drawing.drag.is_none() && self.marks.drag.is_none() {
             let drag = response.drag_delta();
             self.center.0 -= drag.x as f64 / self.zoom;
             self.center.1 -= drag.y as f64 / self.zoom;

@@ -16,6 +16,7 @@ use crate::pdf_export::{self, Item, Rgb};
 use crate::progress::{ColorMode, Marker, Progress, Shape as MarkShape, Sheet, is_iso_date};
 use crate::progress_dialog::{field_date, today};
 use crate::report::{Report, export_name};
+use crate::takeoff::Point;
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::{Mode, PanelTab, Viewer};
 
@@ -32,6 +33,19 @@ pub struct Active {
     /// Isian tanggal.
     pub date: String,
 }
+
+/// Penanda yang sedang diseret.
+#[derive(Clone, Debug)]
+pub struct MarkDrag {
+    pub page: usize,
+    /// `Some` = satu titik; `None` = seluruh penanda terpilih.
+    pub vertex: Option<(u64, usize)>,
+    pub from: Point,
+    pub to: Point,
+}
+
+/// Penanda dengan titik lebih banyak dari ini (lingkaran, coretan) hanya bisa digeser utuh.
+const MAX_HANDLES: usize = 40;
 
 /// Pilihan tampilan; tidak ikut tersimpan.
 pub struct ProgressView {
@@ -52,6 +66,13 @@ pub struct ProgressView {
     pub strip: Rect,
     /// Pindahkan kursor ke isian tanggal pada bingkai berikutnya.
     pub focus_date: bool,
+    pub drag: Option<MarkDrag>,
+    /// Isian nama, dan untuk siapa isian itu.
+    pub name: String,
+    pub name_for: Option<u64>,
+    pub focus_name: bool,
+    pub prefix: String,
+    pub start: String,
 }
 
 impl Default for ProgressView {
@@ -69,11 +90,39 @@ impl Default for ProgressView {
             stage: None,
             strip: Rect::NOTHING,
             focus_date: false,
+            drag: None,
+            name: String::new(),
+            name_for: None,
+            focus_name: false,
+            prefix: "D-".into(),
+            start: "1".into(),
         }
     }
 }
 
 impl ProgressView {
+    /// Titik penanda, termasuk seretan yang belum dilepas.
+    fn points_of(&self, m: &Marker) -> Vec<Point> {
+        let mut points = m.pts.clone();
+        if let Some(drag) = &self.drag {
+            match drag.vertex {
+                Some((id, index)) if id == m.id => {
+                    if let Some(p) = points.get_mut(index) {
+                        *p = drag.to;
+                    }
+                }
+                None if self.selected.contains(&m.id) => {
+                    let (dx, dy) = (drag.to[0] - drag.from[0], drag.to[1] - drag.from[1]);
+                    for p in &mut points {
+                        *p = [p[0] + dx, p[1] + dy];
+                    }
+                }
+                _ => {}
+            }
+        }
+        points
+    }
+
     /// Belum bertanggal selalu tampil.
     pub fn visible(&self, m: &Marker) -> bool {
         match (&self.until, &m.date) {
@@ -382,8 +431,9 @@ impl Viewer {
         if m.page >= self.sizes.len() || m.pts.len() < m.shape.min_points() {
             return None;
         }
-        let points = m
-            .pts
+        let points = self
+            .marks
+            .points_of(m)
             .iter()
             .map(|&p| self.to_screen(view, m.page, p))
             .collect();
@@ -429,6 +479,152 @@ impl Viewer {
             }
             None if !add => self.marks.selected.clear(),
             None => {}
+        }
+    }
+
+    /// Seret titik atau seluruh penanda terpilih. `true` bila seretan dipakai di sini.
+    pub(crate) fn mark_drag(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        view: &Projection,
+    ) -> bool {
+        if response.drag_started_by(egui::PointerButton::Primary)
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+        {
+            self.marks.drag = self.drag_from(view, origin);
+        }
+        let Some(mut drag) = self.marks.drag.clone() else {
+            return false;
+        };
+        if let Some(pointer) = response.interact_pointer_pos() {
+            // Satu titik ikut snap; menggeser utuh mengikuti tangan.
+            let target = if drag.vertex.is_some() {
+                self.aim(ui, view, pointer).map(|(page, p, _)| (page, p))
+            } else {
+                self.locate(view, pointer)
+            };
+            if let Some((page, p)) = target
+                && page == drag.page
+            {
+                drag.to = p;
+            }
+        }
+        if response.drag_stopped() {
+            self.marks.drag = None;
+            if let Some(project) = &mut self.project {
+                match drag.vertex {
+                    Some((id, index)) => {
+                        project.progress.move_vertex(id, index, drag.to);
+                    }
+                    None => {
+                        let (dx, dy) = (drag.to[0] - drag.from[0], drag.to[1] - drag.from[1]);
+                        project.progress.shift(&self.marks.selected, dx, dy);
+                    }
+                }
+            }
+        } else {
+            self.marks.drag = Some(drag);
+        }
+        true
+    }
+
+    /// Apa yang bisa diseret dari titik layar ini.
+    fn drag_from(&self, view: &Projection, origin: Pos2) -> Option<MarkDrag> {
+        let progress = &self.project.as_ref()?.progress;
+        let (page, from) = self.locate(view, origin)?;
+        let vertex = progress
+            .data
+            .items
+            .iter()
+            .rev()
+            .filter(|m| {
+                m.page == page && self.marks.selected.contains(&m.id) && self.marks.visible(m)
+            })
+            .filter(|m| m.shape != MarkShape::Point && m.pts.len() <= MAX_HANDLES)
+            .find_map(|m| {
+                m.pts
+                    .iter()
+                    .position(|&p| self.to_screen(view, page, p).distance(origin) <= 8.0)
+                    .map(|index| (m.id, index))
+            });
+        // Selain pegangan, hanya penanda yang sudah dipilih yang ikut tergeser; sisanya
+        // tetap menggeser gambar.
+        let on_selected = self
+            .marker_at(view, origin)
+            .is_some_and(|id| self.marks.selected.contains(&id));
+        (vertex.is_some() || on_selected).then_some(MarkDrag {
+            page,
+            vertex,
+            from,
+            to: from,
+        })
+    }
+
+    /// Isian nama di kaki panel: satu elemen diberi nama, banyak elemen dinomori.
+    fn name_box(&mut self, ui: &mut Ui) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        let ids = self.marks.selected.clone();
+        let single = (ids.len() == 1)
+            .then(|| ids.first().and_then(|&id| project.progress.marker(id)))
+            .flatten();
+        if let Some(m) = single {
+            let (id, current) = (m.id, m.label.clone().unwrap_or_default());
+            let hint = m.name();
+            let editing = ui.memory(|mem| mem.has_focus(egui::Id::unique("isian-nama")));
+            if self.marks.name_for != Some(id) || !editing {
+                self.marks.name_for = Some(id);
+                self.marks.name.clone_from(&current);
+            }
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.marks.name)
+                    .id(egui::Id::unique("isian-nama"))
+                    .hint_text(format!("Nama (otomatis: {hint})"))
+                    .desired_width(f32::INFINITY),
+            );
+            if std::mem::take(&mut self.marks.focus_name) {
+                field.request_focus();
+            }
+            if field.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                let name = self.marks.name.clone();
+                if name.trim() != current {
+                    self.apply_names(|p| p.rename(&[(id, name)]));
+                }
+            }
+            return;
+        }
+        let mut apply = false;
+        ui.horizontal(|ui| {
+            ui.label("Nama");
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.marks.prefix)
+                    .hint_text("Awalan")
+                    .desired_width(58.0),
+            );
+            if std::mem::take(&mut self.marks.focus_name) {
+                field.request_focus();
+            }
+            ui.label("mulai");
+            ui.add(egui::TextEdit::singleline(&mut self.marks.start).desired_width(36.0));
+            apply = ui.button("Beri nama").clicked();
+        });
+        if apply {
+            let (prefix, start) = (self.marks.prefix.clone(), self.marks.start.trim().parse());
+            let start = start.unwrap_or(1);
+            self.apply_names(|p| p.name_in_order(&ids, &prefix, start));
+        }
+    }
+
+    fn apply_names(&mut self, change: impl FnOnce(&mut Progress) -> Result<bool, String>) {
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        match change(&mut project.progress) {
+            Ok(true) => self.toast("Nama diubah".into(), true),
+            Ok(false) => {}
+            Err(error) => self.toast(error, false),
         }
     }
 
@@ -496,6 +692,12 @@ impl Viewer {
                     let mut closed = s.points.clone();
                     closed.push(s.points[0]);
                     outline(closed, 2.0);
+                }
+            }
+            // Pegangan pada titik penanda terpilih.
+            if selected && m.shape != MarkShape::Point && s.points.len() <= MAX_HANDLES {
+                for &at in &s.points {
+                    painter.circle(at, 4.5, Color32::WHITE, Stroke::new(2.0, tint));
                 }
             }
             let text = marker_text(
@@ -908,7 +1110,7 @@ impl Viewer {
         let empty = progress.data.items.is_empty();
         let chosen = self.marks.selected.len();
 
-        let footer = if chosen > 0 { 150.0 } else { 82.0 };
+        let footer = if chosen > 0 { 180.0 } else { 82.0 };
         let list = (ui.available_height() - footer).max(60.0);
         let mut clicked = None;
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -971,6 +1173,7 @@ impl Viewer {
         let mut remove = false;
         if chosen > 0 {
             ui.spacing_mut().item_spacing.y = 4.0;
+            self.name_box(ui);
             self.date_box(ui);
             ui.horizontal(|ui| {
                 note(ui, format!("{chosen} elemen dipilih"));

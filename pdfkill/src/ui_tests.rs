@@ -1338,3 +1338,82 @@ fn foto_aksen() {
         app.render().expect("render").save(file).unwrap();
     }
 }
+
+#[test]
+fn drag_marker_points_and_rename() {
+    use serde_json::json;
+    let mut app = app_with(progress_project());
+    let points = |app: &App, id: u64| {
+        let progress = &viewer(app).project.as_ref().unwrap().progress;
+        progress.marker(id).unwrap().pts.clone()
+    };
+    let close = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < 2.0 && (a[1] - b[1]).abs() < 2.0;
+    let left = egui::PointerButton::Primary;
+    viewer_mut(&mut app).snap_on = false;
+
+    let drag = |app: &mut App, from: [f64; 2], to: [f64; 2]| {
+        let (a, b) = (at(app, 0, from), at(app, 0, to));
+        app.event(egui::Event::PointerMoved(a));
+        app.step();
+        button(app, a, egui::PointerButton::Primary, true);
+        for k in 1..=4 {
+            app.event(egui::Event::PointerMoved(a + (b - a) * (k as f32 / 4.0)));
+            app.step();
+        }
+        button(app, b, egui::PointerButton::Primary, false);
+        app.run_steps(3);
+    };
+
+    // Penanda belum dipilih tidak ikut terseret.
+    drag(&mut app, [250.0, 200.0], [250.0, 230.0]);
+    assert_eq!(points(&app, 1), [[100.0, 200.0], [400.0, 200.0]]);
+    assert!(!viewer(&app).project.as_ref().unwrap().dirty());
+    press(&mut app, Modifiers::COMMAND, Key::Num0);
+
+    // Pilih garis lalu seret ujungnya.
+    click_at(&mut app, 0, [250.0, 200.0], left);
+    assert_eq!(viewer(&app).marks.selected.len(), 1);
+    drag(&mut app, [400.0, 200.0], [440.0, 240.0]);
+    let moved = points(&app, 1);
+    assert!(
+        close(moved[0], [100.0, 200.0]) && close(moved[1], [440.0, 240.0]),
+        "{moved:?}"
+    );
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(points(&app, 1), [[100.0, 200.0], [400.0, 200.0]]);
+
+    // Seret badan garis: seluruhnya bergeser.
+    click_at(&mut app, 0, [250.0, 200.0], left);
+    if viewer(&app).marks.selected.is_empty() {
+        click_at(&mut app, 0, [250.0, 200.0], left);
+    }
+    drag(&mut app, [250.0, 200.0], [250.0, 230.0]);
+    let moved = points(&app, 1);
+    assert!(
+        close(moved[0], [100.0, 230.0]) && close(moved[1], [400.0, 230.0]),
+        "{moved:?}"
+    );
+
+    // Nama: lewat perintah, banyak sekaligus diberi nomor.
+    let result =
+        viewer_mut(&mut app).execute("progress.rename", &json!({ "ids": [1], "name": "Utara" }));
+    assert_eq!(result.unwrap()["changed"], true);
+    app.run_steps(2);
+    app.get_by_label("Utara");
+    viewer_mut(&mut app).marks.selected = [1, 2, 3].into();
+    app.run_steps(2);
+    viewer_mut(&mut app).marks.start = "5".into();
+    click(&mut app, "Beri nama");
+    for name in ["D-5", "D-6", "D-7"] {
+        app.get_by_label(name);
+    }
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    app.get_by_label("Utara");
+
+    let bad = json!({ "id": 1, "index": 9, "point": [1, 1] });
+    assert!(
+        viewer_mut(&mut app)
+            .execute("progress.move_point", &bad)
+            .is_err()
+    );
+}
