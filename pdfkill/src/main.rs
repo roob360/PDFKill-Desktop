@@ -26,6 +26,7 @@ mod project;
 mod recovery;
 mod render;
 mod report;
+mod ribbon;
 mod shell;
 mod sidebar;
 mod snap;

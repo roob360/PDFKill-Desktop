@@ -124,6 +124,13 @@ impl Viewer {
                 if icons::button(ui, Icon::Search, "Cari (Ctrl+F)", open, has_document).clicked() {
                     self.open_find();
                 }
+                if self.ribbon_shown() && !self.ribbon.settings.quick_below {
+                    ui.add_space(tokens::SPACE_4);
+                    ui.scope(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        self.quick_access(ui, false);
+                    });
+                }
                 // Selalu tampak selama aplikasi bisa disuruh dari luar.
                 if let Some(server) = &self.control {
                     ui.label(

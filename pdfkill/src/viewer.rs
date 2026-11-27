@@ -18,6 +18,7 @@ use crate::progress_view::ProgressView;
 use crate::project::{self, Opened};
 use crate::recovery;
 use crate::render::Region;
+use crate::ribbon::Ribbon;
 use crate::sidebar::Sidebar;
 use crate::snap::{Kind, SnapIndex};
 use crate::theme::{self, color, palette};
@@ -112,6 +113,7 @@ pub struct Viewer {
     pub(crate) project: Option<Opened>,
     pub(crate) tab: PanelTab,
     pub(crate) marks: ProgressView,
+    pub(crate) ribbon: Ribbon,
     pub(crate) drawing: Drawing,
     pub(crate) dialogs: Dialogs,
     /// Server kendali luar; `None` bila tidak diminta.
@@ -179,6 +181,7 @@ impl Viewer {
             project: None,
             tab: PanelTab::default(),
             marks: ProgressView::default(),
+            ribbon: Ribbon::load(),
             drawing: Drawing::default(),
             dialogs: Dialogs::default(),
             control: None,
@@ -956,6 +959,13 @@ impl Viewer {
                 ui.painter()
                     .hline(area.x_range(), area.bottom() - 0.5, line);
             });
+        if self.ribbon_shown() {
+            egui::Panel::top("ribbon")
+                .exact_size(self.ribbon_height())
+                .frame(egui::Frame::new().fill(color(t.surface)))
+                .show_separator_line(false)
+                .show(ui, |ui| self.ribbon_panel(ui));
+        }
         let canvas = egui::Frame::new().fill(color(t.canvas));
         egui::CentralPanel::default().frame(canvas).show(ui, |ui| {
             let area = ui.max_rect();
@@ -964,10 +974,13 @@ impl Viewer {
                 self.sidebar_panel(ui, area);
                 self.takeoff_panel(ui, area);
                 self.tool_pill(ui, area);
-                self.mark_strip(ui, area);
+                self.active_pill(ui, area);
                 self.until_pill(ui, area);
                 self.toast_pill(ui, area);
-                self.dock(ui, area);
+                // Baca dan Edit belum punya desain ribbon.
+                if self.mode != Mode::Engineering {
+                    self.dock(ui, area);
+                }
                 self.bottom_pills(ui, area);
                 self.find_box(ui, area);
             } else if self.name.is_empty() {

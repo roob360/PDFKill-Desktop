@@ -190,6 +190,8 @@ impl Viewer {
     }
 
     pub(crate) fn show_tab(&mut self, tab: PanelTab) {
+        // Ribbon ikut ke tab yang sama.
+        self.ribbon.other = None;
         if self.tab != tab {
             self.tab = tab;
             self.drawing.cancel();
@@ -572,8 +574,11 @@ impl Viewer {
 
     /// Pil di atas kanvas: alat aktif, item tujuan, petunjuk, dan peringatan skala.
     pub(crate) fn tool_pill(&mut self, ui: &mut Ui, canvas: Rect) {
-        if !self.measuring() || matches!(self.drawing.tool, Tool::Mark(_)) || self.project.is_none()
-        {
+        if !self.measuring() || self.project.is_none() {
+            return;
+        }
+        // "Tahap aktif" sudah menempati tempat itu.
+        if self.mark_tool_selected() && self.marks.active.is_some() {
             return;
         }
         let t = palette(ui.ctx());
@@ -612,7 +617,10 @@ impl Viewer {
                         note(ui, tool.hint());
                         let needs_scale = !matches!(
                             tool,
-                            Tool::Count | Tool::Calibrate | Tool::Dimension(DimKind::Angle)
+                            Tool::Count
+                                | Tool::Calibrate
+                                | Tool::Dimension(DimKind::Angle)
+                                | Tool::Mark(_)
                         );
                         if needs_scale && project.takeoff.scale_of(page).is_none() {
                             ui.separator();

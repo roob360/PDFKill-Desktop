@@ -127,14 +127,14 @@ fn logo_menu_switches_mode_even_over_the_dock() {
 #[test]
 fn flyout_opens_pins_and_closes() {
     let mut app = app();
-    press(&mut app, Modifiers::COMMAND, Key::Num3);
-    click(&mut app, "Ukur");
-    assert_eq!(viewer(&app).flyout, Some(1));
+    press(&mut app, Modifiers::COMMAND, Key::Num2);
+    click(&mut app, "Halaman");
+    assert_eq!(viewer(&app).flyout, Some(0));
     let free = viewer(&app).left_inset();
 
     click(&mut app, "Sematkan");
     assert!(viewer(&app).pinned);
-    assert_eq!(viewer(&app).flyout, Some(1));
+    assert_eq!(viewer(&app).flyout, Some(0));
     assert!(
         viewer(&app).left_inset() > free,
         "kanvas bergeser saat disematkan"
@@ -142,7 +142,7 @@ fn flyout_opens_pins_and_closes() {
 
     // Esc tidak menutup flyout yang disematkan.
     press(&mut app, Modifiers::NONE, Key::Escape);
-    assert_eq!(viewer(&app).flyout, Some(1));
+    assert_eq!(viewer(&app).flyout, Some(0));
 
     click(&mut app, "Lepas sematan");
     assert!(!viewer(&app).pinned);
@@ -424,7 +424,12 @@ fn line_area_count_totals_undo_and_delete() {
     assert_eq!(viewer(&app).drawing.selected, Some(line.id));
     press(&mut app, Modifiers::NONE, Key::Delete);
     assert!(takeoff(&app).data.measures.iter().all(|m| m.id != line.id));
-    click(&mut app, "Urungkan");
+    // Tombol di toast (paling bawah); akses cepat juga bernama "Urungkan".
+    app.get_all_by_label("Urungkan")
+        .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("tombol toast")
+        .click();
+    app.run_steps(3);
     assert!(takeoff(&app).data.measures.iter().any(|m| m.id == line.id));
 
     let table = viewer(&app).table();
@@ -773,13 +778,18 @@ fn foto_bentuk() {
         .unwrap();
 }
 
-/// Dock juga punya tombol "Progres"; tab panel ada di paling kanan.
-fn progress_tab(app: &mut App) {
-    app.get_all_by_label("Progres")
+/// Label yang ada di ribbon dan di panel: ambil milik panel (paling kanan).
+fn panel_click(app: &mut App, label: &str) {
+    app.get_all_by_label(label)
         .max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
-        .expect("tab Progres")
+        .expect("tombol panel")
         .click();
     app.run_steps(3);
+}
+
+/// Ribbon juga punya tab "Progres"; tab panel ada di paling kanan.
+fn progress_tab(app: &mut App) {
+    panel_click(app, "Progres");
 }
 
 /// Proyek dengan satu lembar bertahap dan tiga penanda di halaman 1.
@@ -848,7 +858,7 @@ fn progress_tab_shows_summary_and_selects_markers() {
     press(&mut app, Modifiers::NONE, Key::Escape);
     assert!(viewer(&app).marks.selected.is_empty());
 
-    click(&mut app, "Takeoff");
+    panel_click(&mut app, "Takeoff");
     assert_eq!(viewer(&app).tab, PanelTab::Takeoff);
     app.get_by_label("Skala belum diatur");
     progress_tab(&mut app);
@@ -896,10 +906,28 @@ fn foto_progres() {
     app.get_by_label("Titik 3").click();
     app.run_steps(3);
     shot(&mut app, "progres-tanggal");
-    click(&mut app, "Atur lembar");
+    panel_click(&mut app, "Atur lembar");
     shot(&mut app, "progres-atur");
     click(&mut app, "Batal");
 
+    // Ribbon: ringkas dengan flyout, akses cepat di bawah, dan tab Takeoff.
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    press(&mut app, Modifiers::COMMAND, Key::F1);
+    click(&mut app, "Kelompok Tandai");
+    shot(&mut app, "ribbon-ringkas");
+    press(&mut app, Modifiers::COMMAND, Key::F1);
+    let settings = &mut viewer_mut(&mut app).ribbon.settings;
+    settings.quick_below = true;
+    settings.favorites = vec!["Progres/Garis".into(), "Progres/Rekap Excel".into()];
+    app.run_steps(2);
+    shot(&mut app, "ribbon-cepat-bawah");
+    viewer_mut(&mut app).ribbon.settings.quick_below = false;
+    press(&mut app, Modifiers::NONE, Key::L);
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    press(&mut app, Modifiers::NONE, Key::M);
+    app.ctx.set_theme(egui::Theme::Dark);
+    shot(&mut app, "ribbon-takeoff");
     if let Ok(project) = std::env::var("PDFKILL_FOTO_PKP") {
         let mut app = app_with(project.into());
         app.run_steps(3);
@@ -990,9 +1018,9 @@ fn mark_point_line_area_delete_and_undo() {
     // Esc kembali ke Pilih; pindah tab melepas alat tandai.
     press(&mut app, Modifiers::NONE, Key::Escape);
     assert_eq!(viewer(&app).drawing.tool, Tool::Select);
-    click(&mut app, "Garis penanda");
+    click(&mut app, "Garis");
     assert_eq!(viewer(&app).drawing.tool, Tool::Mark(MarkTool::Line));
-    click(&mut app, "Takeoff");
+    panel_click(&mut app, "Takeoff");
     assert_eq!(viewer(&app).drawing.tool, Tool::Select);
 }
 
@@ -1012,7 +1040,7 @@ fn date_selected_active_stage_until_and_sheet_setup() {
     app.run_steps(3);
     viewer_mut(&mut app).marks.date = "03-11-2026".into();
     app.run_steps(2);
-    click(&mut app, "Beri tanggal");
+    panel_click(&mut app, "Beri tanggal");
     assert_eq!(marker(&app, 3), (Some("2026-11-03".into()), 1));
     app.get_by_label("3 elemen · 67% selesai");
     press(&mut app, Modifiers::COMMAND, Key::Z);
@@ -1053,7 +1081,7 @@ fn date_selected_active_stage_until_and_sheet_setup() {
     assert_eq!(viewer(&app).marks.selected.len(), 1, "bertanggal 12/11");
 
     // Atur lembar: tahap baru ditambahkan, tanggal lama tetap.
-    click(&mut app, "Atur lembar");
+    panel_click(&mut app, "Atur lembar");
     app.get_by_label("Atur lembar 1");
     click(&mut app, "Tambah tahap");
     click(&mut app, "Simpan tahap");
@@ -1199,5 +1227,77 @@ fn export_marked_pdf() {
             .is_err()
     );
     app.run_steps(3);
-    app.get_by_label("Ekspor PDF");
+    assert_eq!(
+        app.get_all_by_label("Ekspor PDF").count(),
+        2,
+        "ribbon dan panel"
+    );
+}
+
+#[test]
+fn ribbon_tabs_collapse_flyout_and_quick_access() {
+    use crate::progress::MarkTool;
+    use crate::ribbon::Tab;
+    use crate::viewer::PanelTab;
+    let mut app = app_with(progress_project());
+    assert_eq!(viewer(&app).ribbon_tab(), Tab::Progress);
+    let full = viewer(&app).ribbon_height();
+
+    // Alat dipilih dari ribbon; pintasan memindahkan tab.
+    click(&mut app, "Persegi");
+    assert_eq!(viewer(&app).drawing.tool, Tool::Mark(MarkTool::Rect));
+    press(&mut app, Modifiers::NONE, Key::M);
+    assert_eq!(viewer(&app).ribbon_tab(), Tab::Takeoff);
+    assert_eq!(
+        app.get_all_by_label("Kalibrasi").count(),
+        2,
+        "ribbon dan panel"
+    );
+    click(&mut app, "Markup");
+    assert_eq!(viewer(&app).ribbon_tab(), Tab::Markup);
+    assert_eq!(
+        viewer(&app).tab,
+        PanelTab::Takeoff,
+        "panel tidak ikut berpindah"
+    );
+    app.get_by_label("Awan revisi");
+    progress_tab(&mut app);
+    assert_eq!(viewer(&app).ribbon_tab(), Tab::Progress);
+
+    // Diciutkan: tombol kelompok membuka flyout yang tertutup sesudah memilih.
+    press(&mut app, Modifiers::COMMAND, Key::F1);
+    assert!(viewer(&app).ribbon.settings.collapsed);
+    assert!(viewer(&app).ribbon_height() < full - 40.0);
+    click(&mut app, "Kelompok Tandai");
+    assert_eq!(viewer(&app).ribbon.open, Some(1));
+    click(&mut app, "Lingkaran");
+    assert_eq!(viewer(&app).drawing.tool, Tool::Mark(MarkTool::Circle));
+    assert_eq!(viewer(&app).ribbon.open, None);
+    // Disematkan: tetap terbuka.
+    click(&mut app, "Kelompok Tandai");
+    click(&mut app, "Sematkan");
+    click(&mut app, "Titik");
+    assert_eq!(viewer(&app).ribbon.open, Some(1));
+    click(&mut app, "Bentangkan ribbon");
+    assert!(!viewer(&app).ribbon.settings.collapsed);
+
+    // Akses cepat kosong sejak awal, diisi lewat panahnya.
+    assert!(viewer(&app).ribbon.settings.favorites.is_empty());
+    click(&mut app, "Sesuaikan akses cepat");
+    app.get_by_role_and_label(egui::Role::CheckBox, "Beri tanggal")
+        .click();
+    app.run_steps(3);
+    app.get_by_label("Tampilkan di bawah ribbon").click();
+    app.run_steps(3);
+    assert_eq!(
+        viewer(&app).ribbon.settings.favorites,
+        ["Progres/Beri tanggal"]
+    );
+    assert!(viewer(&app).ribbon.settings.quick_below);
+    assert!(viewer(&app).ribbon_height() > full);
+    app.get_by_label("Cepat: Beri tanggal");
+    assert!(
+        !viewer(&app).project.as_ref().unwrap().dirty(),
+        "pengaturan bukan isi proyek"
+    );
 }

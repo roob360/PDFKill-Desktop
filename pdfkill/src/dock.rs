@@ -40,6 +40,13 @@ pub enum Action {
     Mark(MarkTool),
     SheetSetup,
     Export,
+    ExcelTakeoff,
+    ExcelProgress,
+    ExportPdf,
+    CopyTable,
+    GiveDate,
+    ActiveStage,
+    Radius,
     Ratio,
     Project,
     Fullscreen,
@@ -402,6 +409,14 @@ impl Viewer {
     /// Lebar kiri kanvas yang tertutup dock (dan flyout yang disematkan);
     /// halaman dipusatkan di sisa ruangnya.
     pub(crate) fn left_inset(&self) -> f32 {
+        // Engineering memakai ribbon: yang menutupi kiri hanya panel lembar.
+        if self.mode == Mode::Engineering {
+            return if self.sidebar.shown {
+                self.dock_left()
+            } else {
+                tokens::SPACE_4
+            };
+        }
         let dock = self.dock_left() + DOCK_WIDTH + GAP;
         if self.pinned && self.flyout.is_some() {
             dock + PINNED_WIDTH + GAP
@@ -419,7 +434,7 @@ impl Viewer {
         }
     }
 
-    fn is_active(&self, action: Option<Action>) -> bool {
+    pub(crate) fn is_active(&self, action: Option<Action>) -> bool {
         let tool = self.drawing.tool;
         match action {
             Some(Action::Select) => tool == Active::Select,
@@ -435,13 +450,24 @@ impl Viewer {
             Some(Action::Dimension) => tool == Active::Dimension(DimKind::Distance),
             Some(Action::Calibrate) => tool == Active::Calibrate,
             Some(Action::Mark(mark)) => tool == Active::Mark(mark),
+            Some(Action::Radius) => tool == Active::Dimension(DimKind::Radius),
             Some(Action::Deduct) => self.drawing.deduct,
             _ => false,
         }
     }
 
-    fn run(&mut self, ctx: &egui::Context, action: Action) {
+    pub(crate) fn run(&mut self, ctx: &egui::Context, action: Action) {
         match action {
+            Action::ExcelTakeoff => self.ask_export(Report::Takeoff),
+            Action::ExcelProgress => self.ask_export(Report::Progress),
+            Action::ExportPdf => self.ask_export_pdf(),
+            Action::CopyTable => self.copy_takeoff_table(ctx),
+            Action::GiveDate => self.ask_date(),
+            Action::ActiveStage => {
+                self.show_tab(PanelTab::Progress);
+                self.toggle_active();
+            }
+            Action::Radius => self.set_tool(Active::Dimension(DimKind::Radius)),
             Action::Select => self.set_tool(Active::Select),
             Action::Hand => self.set_tool(Active::Hand),
             Action::Count => self.set_tool(Active::Count),

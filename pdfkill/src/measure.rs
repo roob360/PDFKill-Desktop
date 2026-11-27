@@ -1028,6 +1028,9 @@ impl Viewer {
 
     pub(crate) fn set_tool(&mut self, tool: Tool) {
         // Alat ukur milik Takeoff, alat tandai milik Progres.
+        if tool.places_points() {
+            self.ribbon.other = None;
+        }
         match tool {
             Tool::Mark(_) => {
                 self.tab = PanelTab::Progress;

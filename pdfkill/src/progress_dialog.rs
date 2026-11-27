@@ -319,11 +319,14 @@ impl Viewer {
         }
         let (mut give, mut clear) = (false, false);
         ui.horizontal(|ui| {
-            ui.add(
+            let field = ui.add(
                 egui::TextEdit::singleline(&mut self.marks.date)
                     .hint_text("hh-bb-tttt")
                     .desired_width(84.0),
             );
+            if std::mem::take(&mut self.marks.focus_date) {
+                field.request_focus();
+            }
             give = ui.button("Beri tanggal").clicked();
             let label = if stage.is_some() {
                 "Hapus tahap"

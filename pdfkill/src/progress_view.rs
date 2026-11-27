@@ -10,13 +10,10 @@ use eframe::egui::{
 
 use std::path::Path;
 
-use crate::icons::{self, Icon};
 use crate::labels::{Box2, Placer};
-use crate::measure::{Projection, Tool, chip, contains, fill_polygon, segment_distance, swatch};
+use crate::measure::{Projection, chip, contains, fill_polygon, segment_distance, swatch};
 use crate::pdf_export::{self, Item, Rgb};
-use crate::progress::{
-    ColorMode, MarkTool, Marker, Progress, Shape as MarkShape, Sheet, is_iso_date,
-};
+use crate::progress::{ColorMode, Marker, Progress, Shape as MarkShape, Sheet, is_iso_date};
 use crate::progress_dialog::{field_date, today};
 use crate::report::{Report, export_name};
 use crate::theme::{self, color, palette, tokens};
@@ -54,6 +51,8 @@ pub struct ProgressView {
     pub stage: Option<String>,
     /// Tempat strip alat di layar, agar legenda tidak tertindih.
     pub strip: Rect,
+    /// Pindahkan kursor ke isian tanggal pada bingkai berikutnya.
+    pub focus_date: bool,
 }
 
 impl Default for ProgressView {
@@ -70,6 +69,7 @@ impl Default for ProgressView {
             date: String::new(),
             stage: None,
             strip: Rect::NOTHING,
+            focus_date: false,
         }
     }
 }
@@ -608,70 +608,9 @@ impl Viewer {
         }
     }
 
-    /// Strip alat di atas kanvas selama tab Progres terbuka.
-    pub(crate) fn mark_strip(&mut self, ui: &mut Ui, canvas: Rect) {
-        if self.mode != Mode::Engineering
-            || self.tab != PanelTab::Progress
-            || self.project.is_none()
-        {
-            return;
-        }
-        let t = palette(ui.ctx());
-        let tool = self.drawing.tool;
-        let middle = self.focus_point(canvas).x;
-        let mut chosen = None;
-        let strip = egui::Area::new(egui::Id::unique("strip-progres"))
-            .order(egui::Order::Middle)
-            .pivot(Align2::CENTER_TOP)
-            .fixed_pos(pos2(middle, canvas.top() + tokens::SPACE_4))
-            .show(ui.ctx(), |ui| {
-                crate::shell::floating(ui).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    ui.horizontal(|ui| {
-                        for (icon, label, choice) in [
-                            (Icon::Select, "Pilih penanda", Tool::Select),
-                            (Icon::Count, "Titik", Tool::Mark(MarkTool::Point)),
-                            (Icon::Line, "Garis penanda", Tool::Mark(MarkTool::Line)),
-                            (Icon::Area, "Area penanda", Tool::Mark(MarkTool::Area)),
-                            (Icon::Arc, "Garis lengkung", Tool::Mark(MarkTool::Arc)),
-                            (Icon::Pen, "Garis bebas", Tool::Mark(MarkTool::Free)),
-                            (Icon::Rectangle, "Persegi", Tool::Mark(MarkTool::Rect)),
-                            (
-                                Icon::Circle,
-                                "Lingkaran penanda",
-                                Tool::Mark(MarkTool::Circle),
-                            ),
-                        ] {
-                            if icons::button(ui, icon, label, tool == choice, true).clicked() {
-                                chosen = Some(choice);
-                            }
-                        }
-                        ui.separator();
-                        self.active_toggle(ui);
-                        ui.menu_button("Tampilan", |ui| self.view_menu(ui));
-                    });
-                    self.active_band(ui);
-                    if let Tool::Mark(mark) = tool {
-                        ui.label(
-                            egui::RichText::new(format!("{} · {}", mark.label(), mark.hint()))
-                                .color(color(t.text_2))
-                                .size(tokens::FONT_CAPTION),
-                        );
-                    }
-                });
-            });
-        self.marks.strip = strip.response.rect;
-        if let Some(choice) = chosen {
-            self.set_tool(choice);
-        }
-    }
-
-    fn active_toggle(&mut self, ui: &mut Ui) {
-        let on = self.marks.active.is_some();
-        if !ui.selectable_label(on, "Tahap aktif").clicked() {
-            return;
-        }
-        if on {
+    /// Nyalakan atau matikan "Tahap aktif" untuk lembar yang sedang dilihat.
+    pub(crate) fn toggle_active(&mut self) {
+        if self.marks.active.is_some() {
             self.marks.active = None;
             return;
         }
@@ -695,7 +634,7 @@ impl Viewer {
     }
 
     /// Pita berwarna selama "Tahap aktif" menyala.
-    fn active_band(&mut self, ui: &mut Ui) {
+    pub(crate) fn active_band(&mut self, ui: &mut Ui) {
         let Some(active) = &mut self.marks.active else {
             return;
         };
@@ -746,7 +685,7 @@ impl Viewer {
             });
     }
 
-    fn view_menu(&mut self, ui: &mut Ui) {
+    pub(crate) fn view_menu(&mut self, ui: &mut Ui) {
         ui.label("Warna");
         for (mode, label) in ColorMode::ALL {
             ui.radio_value(&mut self.marks.mode, mode, label);
@@ -762,23 +701,42 @@ impl Viewer {
         }
     }
 
+    /// Tanggal-tanggal yang ada, untuk saringan "Sampai tanggal".
+    fn dates(&self) -> BTreeSet<String> {
+        self.project
+            .iter()
+            .flat_map(|p| &p.progress.data.items)
+            .filter_map(|m| m.date.clone())
+            .filter(|d| is_iso_date(d))
+            .collect()
+    }
+
+    pub(crate) fn until_menu(&mut self, ui: &mut Ui) {
+        let dates = self.dates();
+        if dates.is_empty() {
+            ui.label("Belum ada elemen bertanggal.");
+            return;
+        }
+        if ui
+            .selectable_label(self.marks.until.is_none(), "Semua tanggal")
+            .clicked()
+        {
+            self.marks.until = None;
+        }
+        for date in dates.iter().rev() {
+            let chosen = self.marks.until.as_ref() == Some(date);
+            if ui.selectable_label(chosen, field_date(date)).clicked() {
+                self.marks.until = Some(date.clone());
+            }
+        }
+    }
+
     /// "Sampai tanggal": hanya yang sudah dikerjakan pada tanggal itu.
     pub(crate) fn until_pill(&mut self, ui: &mut Ui, canvas: Rect) {
         if self.mode != Mode::Engineering || self.tab != PanelTab::Progress {
             return;
         }
-        let Some(project) = &self.project else {
-            return;
-        };
-        let dates: BTreeSet<&str> = project
-            .progress
-            .data
-            .items
-            .iter()
-            .filter_map(|m| m.date.as_deref())
-            .filter(|d| is_iso_date(d))
-            .collect();
-        if dates.is_empty() {
+        if self.dates().is_empty() {
             return;
         }
         let shown = self
@@ -786,7 +744,6 @@ impl Viewer {
             .until
             .as_deref()
             .map_or("semua".to_owned(), field_date);
-        let mut chosen = None;
         let middle = self.focus_point(canvas).x;
         egui::Area::new(egui::Id::unique("sampai-tanggal"))
             .order(egui::Order::Middle)
@@ -797,28 +754,13 @@ impl Viewer {
                     egui::ComboBox::from_id_salt("sampai")
                         .selected_text(format!("Sampai: {shown}"))
                         .width(150.0)
-                        .show_ui(ui, |ui| {
-                            if ui
-                                .selectable_label(shown == "semua", "Semua tanggal")
-                                .clicked()
-                            {
-                                chosen = Some(None);
-                            }
-                            for date in dates.iter().rev() {
-                                if ui.selectable_label(false, field_date(date)).clicked() {
-                                    chosen = Some(Some((*date).to_owned()));
-                                }
-                            }
-                        })
+                        .show_ui(ui, |ui| self.until_menu(ui))
                         .response
                         .widget_info(|| {
                             egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Sampai tanggal")
                         });
                 });
             });
-        if let Some(until) = chosen {
-            self.marks.until = until;
-        }
     }
 
     /// Salinan PDF dengan penanda bertanggal yang sedang tampil.
