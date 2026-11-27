@@ -8,13 +8,17 @@ use eframe::egui::{
     StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
+use std::path::Path;
+
 use crate::icons::{self, Icon};
+use crate::labels::{Box2, Placer};
 use crate::measure::{Projection, Tool, chip, contains, fill_polygon, segment_distance, swatch};
+use crate::pdf_export::{self, Item, Rgb};
 use crate::progress::{
     ColorMode, MarkTool, Marker, Progress, Shape as MarkShape, Sheet, is_iso_date,
 };
 use crate::progress_dialog::{field_date, today};
-use crate::report::Report;
+use crate::report::{Report, export_name};
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::{Mode, PanelTab, Viewer};
 
@@ -170,6 +174,203 @@ fn legend_rows(sheet: Option<&Sheet>, here: &[&Marker], mode: ColorMode) -> Vec<
     rows
 }
 
+/// Kotak pembatas penanda di layar.
+fn bounds(s: &OnScreen) -> Box2 {
+    let mut area = Rect::NOTHING;
+    for &p in &s.points {
+        area.extend_with(p);
+    }
+    if s.points.len() == 1 {
+        area = area.expand(s.size);
+    }
+    [area.min.x, area.min.y, area.max.x, area.max.y].map(f64::from)
+}
+
+/// Gambar satu halaman untuk ekspor PDF: hanya penanda bertanggal yang tampil, dan legenda.
+fn page_items(progress: &Progress, view: &ProgressView, page: usize) -> Vec<Item> {
+    let here: Vec<&Marker> = progress
+        .data
+        .items
+        .iter()
+        .filter(|m| m.page == page && view.visible(m))
+        .filter(|m| m.date.as_deref().is_some_and(is_iso_date))
+        .collect();
+    if here.is_empty() {
+        return Vec::new();
+    }
+    const SIZE: f64 = 10.0;
+    const BLUE: Rgb = [0x15, 0x30, 0xe8];
+    let number = |m: &Marker, key: &str| m.extra.get(key).and_then(|v| v.as_f64());
+    let box_of = |m: &Marker| -> Box2 {
+        let pad = if m.shape == MarkShape::Point {
+            number(m, "r").unwrap_or(DEFAULT_RADIUS)
+        } else {
+            0.0
+        };
+        m.pts
+            .iter()
+            .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| {
+                [
+                    b[0].min(p[0] - pad),
+                    b[1].min(p[1] - pad),
+                    b[2].max(p[0] + pad),
+                    b[3].max(p[1] + pad),
+                ]
+            })
+    };
+    let mut placer = Placer::new(SIZE);
+    for m in &here {
+        placer.block(box_of(m));
+    }
+    // Latar putih agar garis denah tidak mencoret tulisan.
+    let backing = |at: [f64; 2], width: f64| Item::Box {
+        rect: [
+            at[0] - 1.5,
+            at[1] - SIZE * 0.82,
+            at[0] + width + 1.5,
+            at[1] + SIZE * 0.22,
+        ],
+        fill: [255; 3],
+        border: None,
+    };
+    let centered = |at: [f64; 2], text: String, color: Rgb, halo: bool| Item::Text {
+        at: [
+            at[0] - pdf_export::text_width(&text, SIZE) / 2.0,
+            at[1] + SIZE * 0.35,
+        ],
+        text,
+        size: SIZE,
+        color,
+        halo,
+    };
+
+    let mut items = Vec::new();
+    let mut labels = Vec::new();
+    let mut points = Vec::new();
+    for m in &here {
+        let tint = marker_color(progress, m, view.mode).unwrap_or(PENDING);
+        let color = [tint.r(), tint.g(), tint.b()];
+        let b = box_of(m);
+        match m.shape {
+            MarkShape::Point => {
+                let Some(&at) = m.pts.first() else {
+                    continue;
+                };
+                items.push(Item::Point {
+                    at,
+                    radius: number(m, "r").unwrap_or(DEFAULT_RADIUS),
+                    square: m.extra.get("style").and_then(|v| v.as_str()) != Some("bulat"),
+                    color,
+                });
+            }
+            MarkShape::Line | MarkShape::Poly => items.push(Item::Path {
+                points: m.pts.clone(),
+                closed: m.shape == MarkShape::Poly,
+                color,
+                width: if m.shape == MarkShape::Line {
+                    number(m, "w").unwrap_or(3.0)
+                } else {
+                    1.5
+                },
+                fill: m.shape == MarkShape::Poly,
+            }),
+        }
+        let date = marker_text(
+            &Marker {
+                label: None,
+                ..(*m).clone()
+            },
+            progress.sheet(m.page),
+            true,
+            view.percent,
+        )
+        .replace(" · ", " ");
+        let middle = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+        let name = m.label.clone().filter(|l| !l.is_empty());
+        if m.shape == MarkShape::Point {
+            if let Some(name) = name {
+                labels.push(centered(middle, name, [255; 3], true));
+            }
+            points.push((b, date));
+        } else {
+            // Garis dan area: nama lalu tanggal di tengah.
+            let below = if name.is_some() { SIZE * 1.2 } else { 0.0 };
+            if let Some(name) = name {
+                labels.push(centered(middle, name, [0x11; 3], true));
+            }
+            let width = pdf_export::text_width(&date, SIZE);
+            let base = [middle[0] - width / 2.0, middle[1] + below + SIZE * 0.35];
+            labels.push(backing(base, width));
+            labels.push(centered([middle[0], middle[1] + below], date, BLUE, false));
+        }
+    }
+    points.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]).then(a.0[0].total_cmp(&b.0[0])));
+    for (mark, text) in points {
+        let width = pdf_export::text_width(&text, SIZE);
+        let place = placer.place(mark, width, SIZE * 1.1);
+        let at = [place[0], place[1] + SIZE * 0.85];
+        labels.push(backing(at, width));
+        labels.push(Item::Text {
+            at,
+            text,
+            size: SIZE,
+            color: BLUE,
+            halo: false,
+        });
+    }
+    items.extend(labels);
+
+    if progress.legend_shown() {
+        let sheet = progress.sheet(page);
+        let rows = legend_rows(sheet, &here, view.mode);
+        let title = sheet.map_or("Progres".to_owned(), |s| s.work.clone());
+        let legend = progress.data.extra.get("legend");
+        let scale = legend
+            .and_then(|l| l["scale"].as_f64())
+            .unwrap_or(1.0)
+            .clamp(0.5, 4.0);
+        let [x, y] = legend
+            .map(|l| &l["pos"][page.to_string()])
+            .and_then(|p| Some([p[0].as_f64()?, p[1].as_f64()?]))
+            .unwrap_or([12.0, 12.0]);
+        let (size, line, pad) = (11.0 * scale, 17.0 * scale, 8.0 * scale);
+        let widest = rows
+            .iter()
+            .map(|(_, text)| pdf_export::text_width(text, size) + 16.0 * scale)
+            .fold(pdf_export::text_width(&title, size), f64::max);
+        let height = (rows.len() as f64 + 1.0) * line + pad * 2.0;
+        items.push(Item::Box {
+            rect: [x, y, x + widest + pad * 2.0, y + height],
+            fill: [255; 3],
+            border: Some([0x99; 3]),
+        });
+        let text = |at: [f64; 2], text: String| Item::Text {
+            at,
+            text,
+            size,
+            color: [0x11; 3],
+            halo: false,
+        };
+        items.push(text([x + pad, y + pad + line * 0.72], title));
+        for (i, (tint, name)) in rows.into_iter().enumerate() {
+            let top = y + pad + line * (i as f64 + 1.0);
+            let key = [
+                x + pad,
+                top + line * 0.18,
+                x + pad + 10.0 * scale,
+                top + line * 0.18 + 10.0 * scale,
+            ];
+            items.push(Item::Box {
+                rect: key,
+                fill: [tint.r(), tint.g(), tint.b()],
+                border: None,
+            });
+            items.push(text([x + pad + 16.0 * scale, top + line * 0.72], name));
+        }
+    }
+    items
+}
+
 /// Penanda dalam koordinat layar.
 struct OnScreen {
     points: Vec<Pos2>,
@@ -245,6 +446,17 @@ impl Viewer {
         if !progress.data.show {
             return;
         }
+        // Penanda lebih dulu didaftarkan agar label titik menghindarinya.
+        let mut placer = Placer::new(18.0);
+        let mut points = Vec::new();
+        for m in &progress.data.items {
+            if !pages.contains(&m.page) || !self.marks.visible(m) {
+                continue;
+            }
+            if let Some(s) = self.marker_on_screen(view, m) {
+                placer.block(bounds(&s));
+            }
+        }
         for m in &progress.data.items {
             if !pages.contains(&m.page) || !self.marks.visible(m) {
                 continue;
@@ -293,11 +505,24 @@ impl Viewer {
                 self.marks.labels,
                 self.marks.percent,
             );
-            if !text.is_empty() {
+            if !text.is_empty() && m.shape == MarkShape::Point {
+                points.push((bounds(&s), text));
+            } else if !text.is_empty() {
                 let middle = s.points.iter().fold(Vec2::ZERO, |sum, p| sum + p.to_vec2())
                     / s.points.len() as f32;
                 chip(painter, middle.to_pos2() + vec2(0.0, -s.size - 13.0), &text);
             }
+        }
+        // Urut atas ke bawah, kiri ke kanan, seperti membaca.
+        points.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]).then(a.0[0].total_cmp(&b.0[0])));
+        for (mark, text) in points {
+            let width = painter
+                .layout_no_wrap(text.clone(), theme::body(12.0), Color32::WHITE)
+                .size()
+                .x;
+            let [x0, y0, x1, y1] = placer.place(mark, f64::from(width) + 12.0, 20.0);
+            let middle = pos2(((x0 + x1) / 2.0) as f32, ((y0 + y1) / 2.0) as f32);
+            chip(painter, middle, &text);
         }
         self.draw_legends(painter, view, pages);
     }
@@ -596,6 +821,41 @@ impl Viewer {
         }
     }
 
+    /// Salinan PDF dengan penanda bertanggal yang sedang tampil.
+    pub(crate) fn export_progress_pdf(&mut self, path: &Path) -> Result<usize, String> {
+        let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+        let pages: Vec<(usize, Vec<Item>)> = (0..self.sizes.len())
+            .map(|page| (page, page_items(&project.progress, &self.marks, page)))
+            .filter(|(_, items)| !items.is_empty())
+            .collect();
+        if pages.is_empty() {
+            return Err("Belum ada penanda bertanggal untuk diekspor".into());
+        }
+        // PDF sumber tidak boleh tertimpa.
+        if path.canonicalize().ok() == project.source_path.canonicalize().ok() && path.exists() {
+            return Err("Pilih nama lain; berkas asli tidak boleh ditimpa".into());
+        }
+        let bytes = pdf_export::burn(&project.pdf, &pages)?;
+        std::fs::write(path, bytes).map_err(|e| {
+            format!("Tidak bisa menulis (mungkin sedang terbuka di pembaca PDF): {e}")
+        })?;
+        Ok(pages.len())
+    }
+
+    pub(crate) fn ask_export_pdf(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("PDF", &["pdf"])
+            .set_file_name(export_name(&self.name, "progres", "pdf"))
+            .save_file()
+        else {
+            return;
+        };
+        match self.export_progress_pdf(&path) {
+            Ok(pages) => self.toast(format!("Peta progres disimpan ({pages} halaman)"), false),
+            Err(error) => self.toast(error, false),
+        }
+    }
+
     pub(crate) fn progress_content(&mut self, ui: &mut Ui) {
         let t = palette(ui.ctx());
         let page = self.page_at(self.center.1);
@@ -707,7 +967,7 @@ impl Viewer {
         let empty = progress.data.items.is_empty();
         let chosen = self.marks.selected.len();
 
-        let footer = if chosen > 0 { 142.0 } else { 70.0 };
+        let footer = if chosen > 0 { 150.0 } else { 82.0 };
         let list = (ui.available_height() - footer).max(60.0);
         let mut clicked = None;
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -786,10 +1046,16 @@ impl Viewer {
             );
         }
 
-        let mut export = false;
-        let button = egui::Button::new("Rekap ke Excel")
-            .min_size(vec2(ui.available_width(), tokens::CONTROL_MD));
-        export |= ui.add_enabled(!empty, button).clicked();
+        let (mut export, mut print) = (false, false);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = tokens::SPACE_2;
+            let half = (ui.available_width() - tokens::SPACE_2) / 2.0;
+            let size = vec2(half, tokens::CONTROL_MD);
+            let button = egui::Button::new("Rekap ke Excel").min_size(size);
+            export = ui.add_enabled(!empty, button).clicked();
+            let button = egui::Button::new("Ekspor PDF").min_size(size);
+            print = ui.add_enabled(!empty, button).clicked();
+        });
 
         self.marks.pending_only = pending_only;
         self.marks.all_sheets = all_sheets;
@@ -804,6 +1070,9 @@ impl Viewer {
         }
         if export {
             self.ask_export(Report::Progress);
+        }
+        if print {
+            self.ask_export_pdf();
         }
         if let Some((id, page, picked)) = clicked {
             self.marks.toggle(id);

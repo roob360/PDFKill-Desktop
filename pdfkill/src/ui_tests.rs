@@ -909,6 +909,13 @@ fn foto_progres() {
         let page = viewer(&app).project.as_ref().unwrap().progress.data.items[0].page;
         viewer_mut(&mut app).go_to(page);
         shot(&mut app, "progres-asli");
+        // Hasil Ekspor PDF dibuka sebagai PDF biasa.
+        let marked = folder.join("bertanda.pdf");
+        let _ = std::fs::remove_file(&marked);
+        viewer_mut(&mut app).export_progress_pdf(&marked).unwrap();
+        let mut app = app_with(marked);
+        app.run_steps(3);
+        shot(&mut app, "ekspor-pdf");
     }
 }
 
@@ -1149,7 +1156,10 @@ fn export_report_command() {
     let viewer = viewer_mut(&mut app);
     let params = json!({ "kind": "progress", "path": target });
     viewer.execute("report.excel", &params).unwrap();
-    assert!(std::fs::read(&target).unwrap().starts_with(b"PK"));
+    let bytes = std::fs::read(&target).unwrap();
+    assert!(bytes.starts_with(b"PK"));
+    // ZIP tanpa kompresi: garis kisi mati terbaca langsung.
+    assert!(String::from_utf8_lossy(&bytes).contains(r#"showGridLines="0""#));
     assert!(
         viewer
             .execute("report.excel", &params)
@@ -1163,4 +1173,31 @@ fn export_report_command() {
     );
     app.run_steps(3);
     app.get_by_label("Rekap ke Excel");
+}
+
+#[test]
+fn export_marked_pdf() {
+    use serde_json::json;
+    let mut app = app_with(progress_project());
+    let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/uji-bertanda.pdf");
+    let _ = std::fs::remove_file(&target);
+    let viewer = viewer_mut(&mut app);
+    let result = viewer
+        .execute("report.pdf", &json!({ "path": target }))
+        .unwrap();
+    assert_eq!(result["pages"], 1);
+    let out = lopdf::Document::load(&target).unwrap();
+    assert_eq!(out.get_pages().len(), 2, "semua halaman tetap ada");
+    let page = out.get_pages()[&1];
+    let content = String::from_utf8_lossy(&out.get_page_content(page)).into_owned();
+    // "D-01" dalam heksadesimal; penanda belum bertanggal tidak ikut.
+    assert!(content.contains("<442D3031>"), "nama elemen");
+    assert!(content.contains("<32302F3131>"), "tanggal 20/11");
+    assert!(
+        viewer
+            .execute("report.pdf", &json!({ "path": target }))
+            .is_err()
+    );
+    app.run_steps(3);
+    app.get_by_label("Ekspor PDF");
 }

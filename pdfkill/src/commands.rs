@@ -68,6 +68,19 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        id: "report.pdf",
+        help: "Salinan PDF dengan penanda progres bertanggal",
+        params: &[
+            ("path", "string", true, "Path lengkap berkas .pdf baru"),
+            (
+                "overwrite",
+                "boolean",
+                false,
+                "Izinkan menimpa berkas yang sudah ada",
+            ),
+        ],
+    },
+    Command {
         id: "view.page",
         help: "Tampilkan halaman",
         params: &[PAGE],
@@ -168,6 +181,7 @@ fn changes(id: &str) -> bool {
             | "progress.list"
             | "view.page"
             | "report.excel"
+            | "report.pdf"
     )
 }
 
@@ -266,6 +280,20 @@ impl Viewer {
                 }
                 self.export_report(report, &path)?;
                 Ok(json!({ "saved": path.display().to_string() }))
+            }
+            "report.pdf" => {
+                let path = PathBuf::from(params.need_text("path")?);
+                if !path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+                {
+                    return Err("Nama berkas harus berakhiran .pdf".into());
+                }
+                if path.exists() && !params.flag("overwrite") {
+                    return Err("Berkas sudah ada; pakai overwrite=true untuk menimpa".into());
+                }
+                let pages = self.export_progress_pdf(&path)?;
+                Ok(json!({ "saved": path.display().to_string(), "pages": pages }))
             }
             "view.page" => {
                 let page = self.page_param(&params)?;

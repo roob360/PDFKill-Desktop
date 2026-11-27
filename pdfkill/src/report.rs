@@ -491,6 +491,19 @@ pub fn takeoff_sheets(takeoff: &Takeoff) -> Vec<Sheet> {
     vec![recap, list]
 }
 
+/// Nama bawaan berkas ekspor: "<nama>-<jenis>", tanpa mengulang jenis yang sudah ada di ujung.
+pub fn export_name(document: &str, kind: &str, extension: &str) -> String {
+    let stem = Path::new(document)
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy();
+    if stem.to_lowercase().ends_with(kind) {
+        format!("{stem}.{extension}")
+    } else {
+        format!("{stem}-{kind}.{extension}")
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Report {
     Takeoff,
@@ -517,18 +530,13 @@ impl Viewer {
 
     /// Tanya tempat simpan lalu ekspor.
     pub(crate) fn ask_export(&mut self, report: Report) {
-        let stem = Path::new(&self.name)
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
         let suffix = match report {
             Report::Takeoff => "takeoff",
             Report::Progress => "progres",
         };
         let Some(path) = rfd::FileDialog::new()
             .add_filter("Excel", &["xlsx"])
-            .set_file_name(format!("{stem}-{suffix}.xlsx"))
+            .set_file_name(export_name(&self.name, suffix, "xlsx"))
             .save_file()
         else {
             return;
@@ -543,6 +551,18 @@ impl Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_names_do_not_repeat() {
+        assert_eq!(
+            export_name("denah.pkp", "progres", "xlsx"),
+            "denah-progres.xlsx"
+        );
+        assert_eq!(
+            export_name("coba-Progres.pkp", "progres", "pdf"),
+            "coba-Progres.pdf"
+        );
+    }
 
     #[test]
     fn serial_and_sheet_names() {

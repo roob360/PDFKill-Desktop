@@ -2,7 +2,8 @@
 //!
 //! Sama dengan `PDFKill/src/estimating/xlsx.js`: Calibri 11, kepala abu-abu berbingkai hitam,
 //! data berbingkai abu-abu, tanpa warna biru, rumus hidup dengan nilai hasil ikut disimpan,
-//! baris kepala beku dan berfilter, cetak A4 lanskap selebar satu halaman.
+//! baris kepala beku dan berfilter, cetak A4 lanskap selebar satu halaman. Garis kisi dimatikan
+//! agar garis hanya ada di sekeliling tabel.
 
 use serde::Serialize;
 
@@ -221,7 +222,7 @@ fn sheet_xml(sheet: &Sheet, first: bool) -> String {
         format!(r#"<autoFilter ref="{}"/>"#, sheet.filter)
     };
     format!(
-        r#"{HEADER}<worksheet xmlns="{MAIN}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:{}{}"/><sheetViews><sheetView workbookViewId="0"{selected}>{pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>{columns}</cols><sheetData>{data}</sheetData>{filter}<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>"#,
+        r#"{HEADER}<worksheet xmlns="{MAIN}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:{}{}"/><sheetViews><sheetView showGridLines="0" workbookViewId="0"{selected}>{pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>{columns}</cols><sheetData>{data}</sheetData>{filter}<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>"#,
         column(last),
         sheet.rows.len().max(1)
     )
