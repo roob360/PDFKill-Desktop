@@ -1,6 +1,6 @@
 # PDFKill-Rust
 
-PDFKill versi **Rust murni** (tanpa Tauri, tanpa Electron, tanpa WebView). Status: **rencana dan desain, belum ada kode.**
+PDFKill versi **Rust murni** (tanpa Tauri, tanpa Electron, tanpa WebView). Status: **Tahap 1 (uji render) berjalan.** Prototipe di `pdfkill/`, angka di [hasil-uji.md](hasil-uji.md).
 
 ## Mulai dari sini
 
@@ -16,6 +16,9 @@ PDFKill versi **Rust murni** (tanpa Tauri, tanpa Electron, tanpa WebView). Statu
 | `desain/tokens.rs` | warna, jarak, radius, ukuran huruf |
 | `desain/icons/` | 116 ikon SVG |
 | `desain/cursors/` | 10 kursor SVG |
+| `pdfkill/` | prototipe `egui` + `hayro` |
+| `alat-uji/` | skrip ukur dan banding render |
+| `uji/` | PDF uji, tidak di-commit |
 
 File desain yang diedit: `C:\Users\robig\Documents\FigCraft\PDFKill-Rust-UI.figcraft`. Folder `desain/` di sini adalah salinan; bila beda, yang di `Documents\FigCraft` lebih baru.
 
@@ -27,4 +30,4 @@ Aplikasi lama ada di `..\PDFKill` dan **tidak diubah** oleh pekerjaan ini.
 
 Cukup tulis, misalnya:
 
-> Baca `Documents\Build\Aplikasi-Desktop\PDFKill-Rust\README.md` lalu lanjutkan Tahap 0.
+> Baca `Documents\Build\Aplikasi-Desktop\PDFKill-Rust\README.md` lalu lanjutkan Tahap 1.
