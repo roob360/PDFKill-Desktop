@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bench;
+mod brush;
 mod commands;
 mod control;
 mod dock;
@@ -14,6 +15,7 @@ mod labels;
 mod measure;
 mod merge;
 mod outline;
+mod pages;
 mod panel;
 mod pdf_export;
 mod pkp;

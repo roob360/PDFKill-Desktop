@@ -145,11 +145,12 @@ impl Viewer {
     fn set_mode(&mut self, mode: Mode) {
         if self.mode != mode {
             self.mode = mode;
-            // Daftar kelompok berbeda tiap mode.
-            self.flyout = None;
+            // Tab dan flyout ribbon berbeda tiap mode.
+            self.ribbon.other = None;
+            self.ribbon.open = None;
             // Alat ukur hanya ada di Engineering.
             self.drawing.cancel();
-            self.marks.active = None;
+            self.stop_brush();
             if mode != Mode::Engineering && self.drawing.tool.places_points() {
                 self.drawing.tool = Tool::Select;
             }
@@ -202,46 +203,11 @@ impl Viewer {
             }
             menu_row(ui, Icon::Print, "Cetak…", "Ctrl P", false, false);
             ui.separator();
-            self.accent_row(ui);
             menu_row(ui, Icon::Gear, "Pengaturan", "Ctrl ,", false, false);
             if menu_row(ui, Icon::Info, "Tentang", "", false, true) {
                 self.about = true;
             }
         });
-    }
-
-    /// Deretan pilihan warna aksen di menu logo.
-    fn accent_row(&mut self, ui: &mut Ui) {
-        let current = theme::accent_name(ui.ctx());
-        ui.label(
-            egui::RichText::new(format!("Warna aksen: {current}"))
-                .color(color(palette(ui.ctx()).text_2)),
-        );
-        let mut chosen = None;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            for name in theme::accent_names() {
-                let (rect, response) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
-                let label = format!("Aksen {name}");
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::Button, true, name == current, &label)
-                });
-                let tint = theme::accent_swatch(ui.ctx(), name);
-                ui.painter().circle_filled(rect.center(), 9.0, tint);
-                if name == current {
-                    let ring = egui::Stroke::new(1.5, color(palette(ui.ctx()).text));
-                    ui.painter().circle_stroke(rect.center(), 12.0, ring);
-                }
-                if response.on_hover_text(name).clicked() {
-                    chosen = Some(name);
-                }
-            }
-        });
-        ui.separator();
-        if let Some(name) = chosen {
-            theme::set_accent(ui.ctx(), name);
-            self.ribbon.set_accent(name);
-        }
     }
 
     /// Layar saat belum ada dokumen.
@@ -446,9 +412,9 @@ impl Viewer {
                     }),
             )
         });
-        // Esc bertahap: tutup flyout dulu, baru kotak cari.
-        if escape && !escape_used && self.flyout.is_some() && !self.pinned {
-            self.flyout = None;
+        // Esc bertahap: tutup flyout ribbon dulu, baru kotak cari.
+        if escape && !escape_used && self.ribbon.open.is_some() && !self.ribbon.pinned {
+            self.ribbon.open = None;
         } else if escape && !escape_used && self.find.open {
             self.close_find();
         }

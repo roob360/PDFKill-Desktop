@@ -9,6 +9,7 @@ use eframe::egui::{
 
 use crate::icons::{self, Icon};
 use crate::measure::{Tool, swatch};
+use crate::pages::PageForm;
 use crate::progress_dialog::SheetForm;
 use crate::report::Report;
 use crate::takeoff::{
@@ -33,6 +34,7 @@ pub struct Dialogs {
     pub calibrating: bool,
     pub unsaved: bool,
     pub sheet: Option<SheetForm>,
+    pub pages: Option<PageForm>,
 }
 
 impl Dialogs {
@@ -40,6 +42,7 @@ impl Dialogs {
         self.ratio.is_some()
             || self.properties.is_some()
             || self.sheet.is_some()
+            || self.pages.is_some()
             || self.calibrating
             || self.unsaved
     }
@@ -680,6 +683,7 @@ impl Viewer {
         self.calibration_dialog(ctx);
         self.ratio_dialog(ctx);
         self.sheet_dialog(ctx);
+        self.page_dialog(ctx);
         self.properties_dialog(ctx);
         self.unsaved_dialog(ctx);
         self.recovery_dialog(ctx);

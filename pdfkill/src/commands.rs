@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 
+use crate::pages::PageOp;
 use crate::progress::{self, Shape, StageInput, Stamp};
 use crate::report::Report;
 use crate::takeoff::{Kind, M_PER_PAPER_PT, Point};
@@ -72,6 +73,51 @@ pub const COMMANDS: &[Command] = &[
         help: "Salinan PDF dengan penanda progres bertanggal",
         params: &[
             ("path", "string", true, "Path lengkap berkas .pdf baru"),
+            (
+                "overwrite",
+                "boolean",
+                false,
+                "Izinkan menimpa berkas yang sudah ada",
+            ),
+        ],
+    },
+    Command {
+        id: "page.edit",
+        help: "Buat PDF baru: rotate, delete, extract, atau duplicate halaman terpilih",
+        params: &[
+            (
+                "op",
+                "string",
+                true,
+                "rotate, delete, extract, atau duplicate",
+            ),
+            ("pages", "string", true, "Nomor halaman, mis. 1-3,5"),
+            ("path", "string", true, "Berkas .pdf hasil"),
+            (
+                "degrees",
+                "integer",
+                false,
+                "Untuk rotate: 90 (bawaan), -90, atau 180",
+            ),
+            (
+                "overwrite",
+                "boolean",
+                false,
+                "Izinkan menimpa berkas yang sudah ada",
+            ),
+        ],
+    },
+    Command {
+        id: "page.merge",
+        help: "Buat PDF baru: dokumen terbuka digabung dengan berkas lain",
+        params: &[
+            (
+                "files",
+                "array",
+                true,
+                "Path PDF yang ditambahkan, berurutan",
+            ),
+            ("path", "string", true, "Berkas .pdf hasil"),
             (
                 "overwrite",
                 "boolean",
@@ -205,6 +251,8 @@ fn changes(id: &str) -> bool {
             | "view.page"
             | "report.excel"
             | "report.pdf"
+            | "page.edit"
+            | "page.merge"
     )
 }
 
@@ -318,6 +366,37 @@ impl Viewer {
                 let pages = self.export_progress_pdf(&path)?;
                 Ok(json!({ "saved": path.display().to_string(), "pages": pages }))
             }
+            "page.edit" | "page.merge" => {
+                let path = PathBuf::from(params.need_text("path")?);
+                if !path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+                {
+                    return Err("Nama berkas harus berakhiran .pdf".into());
+                }
+                if path.exists() && !params.flag("overwrite") {
+                    return Err("Berkas sudah ada; pakai overwrite=true untuk menimpa".into());
+                }
+                if id == "page.merge" {
+                    let files: Vec<PathBuf> = params.list("files")?;
+                    self.write_pages(PageOp::Merge, "", 0, &files, &path)?;
+                } else {
+                    let op = match params.need_text("op")?.as_str() {
+                        "rotate" => PageOp::Rotate,
+                        "delete" => PageOp::Delete,
+                        "extract" => PageOp::Extract,
+                        "duplicate" => PageOp::Duplicate,
+                        _ => return Err("op harus rotate, delete, extract, atau duplicate".into()),
+                    };
+                    let degrees = params
+                        .0
+                        .get("degrees")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(90);
+                    self.write_pages(op, &params.need_text("pages")?, degrees, &[], &path)?;
+                }
+                Ok(json!({ "saved": path.display().to_string() }))
+            }
             "view.page" => {
                 let page = self.page_param(&params)?;
                 self.go_to(page);
@@ -427,8 +506,7 @@ impl Viewer {
                     None => None,
                 };
                 project.progress.set_sheet(page, sheet);
-                self.marks.active = None;
-                self.marks.stage = None;
+                self.stop_brush();
                 let sheet = self.project.as_ref().and_then(|p| p.progress.sheet(page));
                 Ok(json!({ "sheet": sheet }))
             }

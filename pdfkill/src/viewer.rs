@@ -159,9 +159,6 @@ pub struct Viewer {
     pub(crate) first_page: Option<Duration>,
     pub(crate) last_render: Option<Duration>,
     pub(crate) mode: Mode,
-    /// Kelompok dock yang flyout-nya terbuka.
-    pub(crate) flyout: Option<usize>,
-    pub(crate) pinned: bool,
     pub(crate) about: bool,
     pub(crate) diagnostics: bool,
     document: u64,
@@ -215,8 +212,6 @@ impl Viewer {
             opened_at: None,
             read_ms: None,
             mode: Mode::Read,
-            flyout: None,
-            pinned: false,
             about: false,
             diagnostics: false,
             first_page: None,
@@ -663,7 +658,11 @@ impl Viewer {
             self.center.0 -= scroll.x as f64 / self.zoom;
             self.center.1 -= scroll.y as f64 / self.zoom;
         }
-        if response.dragged() && self.drawing.drag.is_none() && self.marks.drag.is_none() {
+        if response.dragged()
+            && self.drawing.drag.is_none()
+            && self.marks.drag.is_none()
+            && self.marks.sweep.is_none()
+        {
             let drag = response.drag_delta();
             self.center.0 -= drag.x as f64 / self.zoom;
             self.center.1 -= drag.y as f64 / self.zoom;
@@ -976,13 +975,9 @@ impl Viewer {
                 self.sidebar_panel(ui, area);
                 self.takeoff_panel(ui, area);
                 self.tool_pill(ui, area);
-                self.active_pill(ui, area);
+                self.brush_bar(ui, area);
                 self.until_pill(ui, area);
                 self.toast_pill(ui, area);
-                // Baca dan Edit belum punya desain ribbon.
-                if self.mode != Mode::Engineering {
-                    self.dock(ui, area);
-                }
                 self.bottom_pills(ui, area);
                 self.find_box(ui, area);
             } else if self.name.is_empty() {

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::dock::{self, Action};
 use crate::icons::{self, Icon};
 use crate::measure::Tool;
+use crate::pages::PageOp;
 use crate::progress::MarkTool;
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::{Mode, PanelTab, Viewer};
@@ -28,17 +29,35 @@ pub enum Tab {
     Markup,
     Report,
     View,
+    Pages,
+    Insert,
+    Annotate,
+    Document,
 }
 
-const TABS: [(Tab, &str); 7] = [
-    (Tab::Home, "Beranda"),
-    (Tab::Takeoff, "Takeoff"),
-    (Tab::Progress, "Progres"),
-    (Tab::Auto, "Otomatis"),
-    (Tab::Markup, "Markup"),
-    (Tab::Report, "Laporan"),
-    (Tab::View, "Tampilan"),
-];
+/// Tab tiap mode, urut kiri ke kanan.
+pub fn tabs(mode: Mode) -> &'static [(Tab, &'static str)] {
+    match mode {
+        Mode::Read => &[(Tab::Home, "Beranda"), (Tab::View, "Tampilan")],
+        Mode::Edit => &[
+            (Tab::Home, "Beranda"),
+            (Tab::Pages, "Halaman"),
+            (Tab::Insert, "Sisipkan"),
+            (Tab::Annotate, "Anotasi"),
+            (Tab::Document, "Dokumen"),
+            (Tab::View, "Tampilan"),
+        ],
+        Mode::Engineering => &[
+            (Tab::Home, "Beranda"),
+            (Tab::Takeoff, "Takeoff"),
+            (Tab::Progress, "Progres"),
+            (Tab::Auto, "Otomatis"),
+            (Tab::Markup, "Markup"),
+            (Tab::Report, "Laporan"),
+            (Tab::View, "Tampilan"),
+        ],
+    }
+}
 
 /// Apa yang dilakukan sebuah tombol.
 #[derive(Clone, Copy, PartialEq)]
@@ -48,6 +67,8 @@ pub enum Act {
     Until,
     /// Warna, label, persen, dan legenda.
     Display,
+    /// Daftar warna aksen.
+    Accent,
     /// Belum diporting.
     Soon,
 }
@@ -112,8 +133,8 @@ fn pointer_group() -> Group {
 }
 
 /// Kelompok dock yang belum punya desain ribbon sendiri: semua alatnya kecil.
-fn from_dock(title: &'static str) -> Vec<Group> {
-    dock::groups(Mode::Engineering)
+fn from_dock(mode: Mode, title: &'static str) -> Vec<Group> {
+    dock::groups(mode)
         .iter()
         .filter(|g| g.label == title)
         .map(|g| {
@@ -127,7 +148,206 @@ fn from_dock(title: &'static str) -> Vec<Group> {
         .collect()
 }
 
-pub fn groups(tab: Tab) -> Vec<Group> {
+/// Tab Tampilan: alat dock ditambah pilihan warna.
+fn view_tab(mode: Mode) -> Vec<Group> {
+    let mut list = from_dock(mode, "Tampilan");
+    list.push(group(
+        "Warna",
+        Icon::Swatch,
+        vec![other(Icon::Swatch, "Warna aksen", Act::Accent)],
+        Vec::new(),
+    ));
+    list
+}
+
+fn read_home() -> Vec<Group> {
+    vec![
+        pointer_group(),
+        group(
+            "Teks",
+            Icon::Text,
+            vec![
+                soon(Icon::Text, "Pilih teks"),
+                item(Icon::Search, "Cari", Action::Find),
+            ],
+            Vec::new(),
+        ),
+        group(
+            "Baca",
+            Icon::Speaker,
+            vec![soon(Icon::Speaker, "Baca nyaring")],
+            Vec::new(),
+        ),
+        group(
+            "Zoom",
+            Icon::ZoomArea,
+            vec![soon(Icon::ZoomArea, "Zoom area")],
+            vec![
+                soon(Icon::Extents, "Mode fokus"),
+                item(Icon::Fullscreen, "Layar penuh", Action::Fullscreen),
+            ],
+        ),
+        group(
+            "Halaman",
+            Icon::RotateRight,
+            vec![
+                soon(Icon::RotateRight, "Putar tampilan"),
+                soon(Icon::Layers, "Layer PDF"),
+            ],
+            Vec::new(),
+        ),
+        group(
+            "Salin",
+            Icon::ImageCopy,
+            vec![soon(Icon::ImageCopy, "Salin area")],
+            Vec::new(),
+        ),
+    ]
+}
+
+fn edit_groups(tab: Tab) -> Vec<Group> {
+    match tab {
+        Tab::Pages => vec![
+            pointer_group(),
+            group(
+                "Susun",
+                Icon::Duplicate,
+                vec![
+                    item(Icon::Merge, "Gabung", Action::Page(PageOp::Merge)),
+                    item(Icon::Extract, "Ekstrak", Action::Page(PageOp::Extract)),
+                ],
+                vec![
+                    item(Icon::Duplicate, "Duplikat", Action::Page(PageOp::Duplicate)),
+                    item(Icon::Delete, "Hapus halaman", Action::Page(PageOp::Delete)),
+                    item(Icon::RotateRight, "Putar", Action::Page(PageOp::Rotate)),
+                    soon(Icon::Blank, "Halaman kosong"),
+                    soon(Icon::InsertPdf, "Sisipkan dari PDF"),
+                    soon(Icon::CropPage, "Potong jadi halaman"),
+                ],
+            ),
+            group(
+                "Rapikan",
+                Icon::Crop,
+                vec![soon(Icon::Crop, "Pangkas")],
+                vec![
+                    soon(Icon::Deskew, "Luruskan dan ratakan"),
+                    soon(Icon::Compare, "Cermin kiri-kanan"),
+                    soon(Icon::Compare, "Cermin atas-bawah"),
+                ],
+            ),
+            group(
+                "Konversi",
+                Icon::Image,
+                vec![
+                    soon(Icon::ImageSave, "PDF ke gambar"),
+                    soon(Icon::Image, "Gambar ke PDF"),
+                ],
+                Vec::new(),
+            ),
+        ],
+        Tab::Insert => vec![
+            pointer_group(),
+            group(
+                "Sisipkan",
+                Icon::InsertImage,
+                vec![soon(Icon::Text, "Teks"), soon(Icon::InsertImage, "Gambar")],
+                vec![soon(Icon::Bookmark, "Tautan")],
+            ),
+            group(
+                "Tiap halaman",
+                Icon::Header,
+                vec![
+                    soon(Icon::PageNumber, "Nomor halaman"),
+                    soon(Icon::Header, "Header dan footer"),
+                    soon(Icon::Watermark, "Watermark"),
+                ],
+                Vec::new(),
+            ),
+        ],
+        Tab::Annotate => vec![
+            pointer_group(),
+            group(
+                "Sorot",
+                Icon::Highlight,
+                vec![soon(Icon::Highlight, "Sorot")],
+                vec![
+                    soon(Icon::Underline, "Garis bawah"),
+                    soon(Icon::Strike, "Coret"),
+                ],
+            ),
+            group(
+                "Gambar",
+                Icon::Pen,
+                vec![soon(Icon::Pen, "Pena"), soon(Icon::Note, "Catatan")],
+                Vec::new(),
+            ),
+            group(
+                "Tanda tangan",
+                Icon::Sign,
+                vec![soon(Icon::Sign, "Tanda tangan")],
+                Vec::new(),
+            ),
+        ],
+        Tab::Document => vec![
+            pointer_group(),
+            group(
+                "Formulir",
+                Icon::Form,
+                vec![soon(Icon::Form, "Isi formulir")],
+                Vec::new(),
+            ),
+            group(
+                "Berkas",
+                Icon::Lock,
+                vec![
+                    soon(Icon::Compress, "Kompres"),
+                    soon(Icon::Lock, "Kata sandi"),
+                ],
+                Vec::new(),
+            ),
+            group(
+                "Teks pindaian",
+                Icon::Ocr,
+                vec![soon(Icon::Ocr, "OCR"), soon(Icon::Verify, "Tinjau OCR")],
+                Vec::new(),
+            ),
+            group(
+                "Navigasi",
+                Icon::Bookmark,
+                vec![soon(Icon::Bookmark, "Bookmark lembar")],
+                Vec::new(),
+            ),
+        ],
+        Tab::View => view_tab(Mode::Edit),
+        // Beranda: alat yang paling sering dipakai.
+        _ => vec![
+            pointer_group(),
+            group(
+                "Sering dipakai",
+                Icon::Pen,
+                vec![
+                    item(Icon::Merge, "Gabung", Action::Page(PageOp::Merge)),
+                    soon(Icon::Crop, "Pangkas"),
+                    soon(Icon::Highlight, "Sorot"),
+                    soon(Icon::Sign, "Tanda tangan"),
+                ],
+                Vec::new(),
+            ),
+        ],
+    }
+}
+
+pub fn groups_for(mode: Mode, tab: Tab) -> Vec<Group> {
+    match mode {
+        Mode::Read if tab == Tab::View => view_tab(Mode::Read),
+        Mode::Read => read_home(),
+        Mode::Edit => edit_groups(tab),
+        Mode::Engineering => groups(tab),
+    }
+}
+
+/// Tab mode Engineering.
+fn groups(tab: Tab) -> Vec<Group> {
     use MarkTool::{Arc, Area, Circle, Free, Line, Point, Rect};
     match tab {
         Tab::Takeoff => vec![
@@ -199,10 +419,7 @@ pub fn groups(tab: Tab) -> Vec<Group> {
             group(
                 "Tanggal",
                 Icon::CalendarEdit,
-                vec![
-                    item(Icon::CalendarEdit, "Beri tanggal", Action::GiveDate),
-                    item(Icon::Calendar, "Tahap aktif", Action::ActiveStage),
-                ],
+                vec![item(Icon::Highlight, "Kuas", Action::ActiveStage)],
                 vec![
                     item(Icon::Gear, "Atur lembar", Action::SheetSetup),
                     other(Icon::CalendarFilter, "Sampai tanggal", Act::Until),
@@ -226,12 +443,13 @@ pub fn groups(tab: Tab) -> Vec<Group> {
             ),
         ],
         Tab::Home => std::iter::once(pointer_group())
-            .chain(from_dock("Siapkan"))
+            .chain(from_dock(Mode::Engineering, "Siapkan"))
             .collect(),
-        Tab::Auto => from_dock("Otomatis"),
-        Tab::Markup => from_dock("Markup"),
-        Tab::Report => from_dock("Laporan"),
-        Tab::View => from_dock("Tampilan"),
+        Tab::Auto => from_dock(Mode::Engineering, "Otomatis"),
+        Tab::Markup => from_dock(Mode::Engineering, "Markup"),
+        Tab::Report => from_dock(Mode::Engineering, "Laporan"),
+        Tab::View => view_tab(Mode::Engineering),
+        Tab::Pages | Tab::Insert | Tab::Annotate | Tab::Document => Vec::new(),
     }
 }
 
@@ -262,6 +480,8 @@ fn shortcut(action: Action) -> &'static str {
 #[serde(default)]
 pub struct Settings {
     pub collapsed: bool,
+    /// Mode Baca diciutkan sebagai bawaan; ini dinyalakan bila pengguna membentangkannya.
+    pub read_expanded: bool,
     pub quick_below: bool,
     /// Nama warna aksen; kosong = bawaan.
     pub accent: String,
@@ -320,8 +540,20 @@ impl Ribbon {
         self.save();
     }
 
-    pub fn toggle_collapsed(&mut self) {
-        self.settings.collapsed = !self.settings.collapsed;
+    pub fn collapsed(&self, mode: Mode) -> bool {
+        if mode == Mode::Read {
+            !self.settings.read_expanded
+        } else {
+            self.settings.collapsed
+        }
+    }
+
+    pub fn toggle_collapsed(&mut self, mode: Mode) {
+        if mode == Mode::Read {
+            self.settings.read_expanded = !self.settings.read_expanded;
+        } else {
+            self.settings.collapsed = !self.settings.collapsed;
+        }
         self.open = None;
         self.save();
     }
@@ -338,18 +570,32 @@ impl Ribbon {
     }
 }
 
-fn tab_name(tab: Tab) -> &'static str {
-    TABS.iter().find(|t| t.0 == tab).map_or("", |t| t.1)
+fn tab_name(mode: Mode, tab: Tab) -> &'static str {
+    tabs(mode).iter().find(|t| t.0 == tab).map_or("", |t| t.1)
 }
 
-fn favorite_key(tab: Tab, item: &Item) -> String {
-    format!("{}/{}", tab_name(tab), item.label)
+/// Awalan kunci favorit; Engineering tanpa awalan.
+fn prefix(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Read => "Baca:",
+        Mode::Edit => "Edit:",
+        Mode::Engineering => "",
+    }
 }
 
-fn find_favorite(key: &str) -> Option<Item> {
+fn favorite_key(mode: Mode, tab: Tab, item: &Item) -> String {
+    format!("{}{}/{}", prefix(mode), tab_name(mode, tab), item.label)
+}
+
+/// Alat untuk sebuah kunci favorit; `None` bila milik mode lain atau tidak dikenal.
+fn find_favorite(mode: Mode, key: &str) -> Option<Item> {
+    let key = match prefix(mode) {
+        "" => key,
+        prefix => key.strip_prefix(prefix)?,
+    };
     let (tab, label) = key.split_once('/')?;
-    let tab = TABS.iter().find(|t| t.1 == tab)?.0;
-    groups(tab)
+    let tab = tabs(mode).iter().find(|t| t.1 == tab)?.0;
+    groups_for(mode, tab)
         .iter()
         .flat_map(Group::items)
         .find(|i| i.label == label)
@@ -460,18 +706,22 @@ fn big_button(ui: &mut Ui, rect: Rect, item: &Item, active: bool, enabled: bool)
 
 impl Viewer {
     pub(crate) fn ribbon_shown(&self) -> bool {
-        self.mode == Mode::Engineering && self.project.is_some() && !self.sizes.is_empty()
+        self.project.is_some() && !self.sizes.is_empty()
     }
 
     pub(crate) fn ribbon_tab(&self) -> Tab {
-        self.ribbon.other.unwrap_or(match self.tab {
-            PanelTab::Takeoff => Tab::Takeoff,
-            PanelTab::Progress => Tab::Progress,
+        self.ribbon.other.unwrap_or(match self.mode {
+            Mode::Read => Tab::Home,
+            Mode::Edit => Tab::Pages,
+            Mode::Engineering => match self.tab {
+                PanelTab::Takeoff => Tab::Takeoff,
+                PanelTab::Progress => Tab::Progress,
+            },
         })
     }
 
     pub(crate) fn ribbon_height(&self) -> f32 {
-        let body = if self.ribbon.settings.collapsed {
+        let body = if self.ribbon.collapsed(self.mode) {
             COMPACT_HEIGHT
         } else {
             BODY_HEIGHT
@@ -499,7 +749,7 @@ impl Viewer {
             Act::Do(Action::ActiveStage) => self.marks.active.is_some(),
             Act::Do(action) => self.is_active(Some(action)),
             Act::Until => self.marks.until.is_some(),
-            Act::Display | Act::Soon => false,
+            Act::Display | Act::Accent | Act::Soon => false,
         }
     }
 
@@ -521,6 +771,9 @@ impl Viewer {
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show(|ui| self.view_menu(ui));
             }
+            Act::Accent => {
+                egui::Popup::menu(response).show(|ui| self.accent_menu(ui));
+            }
             Act::Soon => {
                 response
                     .clone()
@@ -530,12 +783,44 @@ impl Viewer {
         false
     }
 
+    fn accent_menu(&mut self, ui: &mut Ui) {
+        ui.set_width(160.0);
+        let current = theme::accent_name(ui.ctx());
+        let mut chosen = None;
+        for name in theme::accent_names() {
+            let (rect, response) = ui.allocate_exact_size(vec2(160.0, 28.0), Sense::click());
+            let label = format!("Aksen {name}");
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, true, name == current, &label)
+            });
+            let tint = surface(ui, rect, &response, name == current, true);
+            let dot = pos2(rect.left() + 14.0, rect.center().y);
+            ui.painter()
+                .circle_filled(dot, 7.0, theme::accent_swatch(ui.ctx(), name));
+            ui.painter().text(
+                pos2(rect.left() + 30.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                name,
+                theme::body(12.0),
+                tint,
+            );
+            if response.clicked() {
+                chosen = Some(name);
+            }
+        }
+        if let Some(name) = chosen {
+            theme::set_accent(ui.ctx(), name);
+            self.ribbon.set_accent(name);
+            ui.close();
+        }
+    }
+
     /// Klik kanan: tambah atau buang dari akses cepat.
     fn favorite_menu(&mut self, response: &Response, tab: Tab, item: &Item) {
         if !matches!(item.act, Act::Do(_)) {
             return;
         }
-        let key = favorite_key(tab, item);
+        let key = favorite_key(self.mode, tab, item);
         let known = self.ribbon.settings.favorites.contains(&key);
         response.context_menu(|ui| {
             let text = if known {
@@ -552,7 +837,7 @@ impl Viewer {
 
     pub(crate) fn ribbon_panel(&mut self, ui: &mut Ui) {
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F1)) {
-            self.ribbon.toggle_collapsed();
+            self.ribbon.toggle_collapsed(self.mode);
         }
         let t = palette(ui.ctx());
         let area = ui.max_rect();
@@ -560,7 +845,7 @@ impl Viewer {
             ui,
             Rect::from_min_size(area.min, vec2(area.width(), TABS_HEIGHT)),
         );
-        let collapsed = self.ribbon.settings.collapsed;
+        let collapsed = self.ribbon.collapsed(self.mode);
         let height = if collapsed {
             COMPACT_HEIGHT
         } else {
@@ -601,7 +886,7 @@ impl Viewer {
         let current = self.ribbon_tab();
         let mut x = area.left() + tokens::SPACE_3;
         let (mut chosen, mut toggle) = (None, false);
-        for (tab, name) in TABS {
+        for &(tab, name) in tabs(self.mode) {
             let width = text_width(ui, name, 12.5) + 18.0;
             let rect = Rect::from_min_size(pos2(x, area.top()), vec2(width, area.height()));
             let response = ui.interact(
@@ -648,7 +933,7 @@ impl Viewer {
             pos2(area.right() - 24.0, area.center().y),
             Vec2::splat(24.0),
         );
-        let hint = if self.ribbon.settings.collapsed {
+        let hint = if self.ribbon.collapsed(self.mode) {
             "Bentangkan ribbon"
         } else {
             "Ciutkan ribbon"
@@ -657,7 +942,7 @@ impl Viewer {
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, hint));
         let tint = surface(ui, side, &response, false, true);
         // Panah ke atas saat terbentang, ke bawah saat ringkas.
-        let angle = if self.ribbon.settings.collapsed {
+        let angle = if self.ribbon.collapsed(self.mode) {
             0.0
         } else {
             std::f32::consts::PI
@@ -670,7 +955,7 @@ impl Viewer {
             self.select_ribbon_tab(tab);
         }
         if toggle {
-            self.ribbon.toggle_collapsed();
+            self.ribbon.toggle_collapsed(self.mode);
         }
     }
 
@@ -685,7 +970,7 @@ impl Viewer {
             .show(&mut inner, |ui| {
                 let origin = ui.cursor().min;
                 let mut x = origin.x + 4.0;
-                for group in groups(tab) {
+                for group in groups_for(self.mode, tab) {
                     let start = x;
                     x += 6.0;
                     for item in &group.big {
@@ -740,7 +1025,7 @@ impl Viewer {
         let tab = self.ribbon_tab();
         ui.painter()
             .hline(area.x_range(), area.top(), Stroke::new(1.0, color(t.line)));
-        let list = groups(tab);
+        let list = groups_for(self.mode, tab);
         let mut x = area.left() + tokens::SPACE_3;
         let mut anchors = Vec::new();
         for (index, group) in list.iter().enumerate() {
@@ -897,7 +1182,7 @@ impl Viewer {
             (Icon::Redo, "Ulangi".to_owned(), None, redo),
         ];
         for key in &self.ribbon.settings.favorites {
-            if let Some(item) = find_favorite(key) {
+            if let Some(item) = find_favorite(self.mode, key) {
                 let enabled = item.act != Act::Soon;
                 entries.push((item.icon, item.label.to_owned(), Some(item), enabled));
             }
@@ -988,26 +1273,30 @@ impl Viewer {
                     .max_height(360.0)
                     .show(ui, |ui| {
                         // Alat tab yang sedang dibuka lebih dulu.
-                        let order = if self.ribbon_tab() == Tab::Progress {
-                            [Tab::Progress, Tab::Takeoff]
-                        } else {
-                            [Tab::Takeoff, Tab::Progress]
+                        let mode = self.mode;
+                        let current = self.ribbon_tab();
+                        let mut order: Vec<Tab> = match mode {
+                            Mode::Engineering => vec![Tab::Takeoff, Tab::Progress],
+                            _ => tabs(mode).iter().map(|t| t.0).collect(),
                         };
+                        order.sort_by_key(|&t| t != current);
+                        let mut listed = std::collections::BTreeSet::new();
                         for tab in order {
                             ui.label(
-                                egui::RichText::new(tab_name(tab))
+                                egui::RichText::new(tab_name(mode, tab))
                                     .color(color(palette(ui.ctx()).text_2)),
                             );
-                            for group in groups(tab) {
+                            for group in groups_for(mode, tab) {
                                 // Pilih dan Geser tidak perlu dijadikan favorit.
                                 if group.title == "Pilih" {
                                     continue;
                                 }
                                 for item in group.items() {
-                                    if !matches!(item.act, Act::Do(_)) {
+                                    if !matches!(item.act, Act::Do(_)) || !listed.insert(item.label)
+                                    {
                                         continue;
                                     }
-                                    let key = favorite_key(tab, item);
+                                    let key = favorite_key(mode, tab, item);
                                     let mut on = self.ribbon.settings.favorites.contains(&key);
                                     if ui.checkbox(&mut on, item.label).changed() {
                                         self.ribbon.toggle_favorite(&key);
@@ -1033,37 +1322,6 @@ impl Viewer {
             });
     }
 
-    /// "Tahap aktif" tampil sebagai pil di bawah ribbon.
-    pub(crate) fn active_pill(&mut self, ui: &mut Ui, canvas: Rect) {
-        if !self.ribbon_shown() || self.tab != PanelTab::Progress || self.marks.active.is_none() {
-            self.marks.strip = Rect::NOTHING;
-            return;
-        }
-        let middle = self.focus_point(canvas).x;
-        let pill = egui::Area::new(egui::Id::unique("pil-tahap-aktif"))
-            .order(egui::Order::Middle)
-            .pivot(Align2::CENTER_TOP)
-            .fixed_pos(pos2(middle, canvas.top() + tokens::SPACE_3))
-            .show(ui.ctx(), |ui| {
-                crate::shell::floating(ui).show(ui, |ui| self.active_band(ui));
-            });
-        self.marks.strip = pill.response.rect;
-    }
-
-    /// Dipakai tombol ribbon yang bergantung pada pilihan.
-    pub(crate) fn ask_date(&mut self) {
-        self.show_tab(PanelTab::Progress);
-        self.right_panel = true;
-        if self.marks.selected.is_empty() {
-            self.toast(
-                "Pilih elemen dulu, lalu isi tanggal di kaki panel".into(),
-                false,
-            );
-        } else {
-            self.marks.focus_date = true;
-        }
-    }
-
     pub(crate) fn copy_takeoff_table(&mut self, ctx: &egui::Context) {
         let has_items = self
             .project
@@ -1086,30 +1344,51 @@ impl Viewer {
 mod tests {
     use super::*;
 
+    const MODES: [Mode; 3] = [Mode::Read, Mode::Edit, Mode::Engineering];
+
     #[test]
     fn favorites_start_empty_and_keys_resolve() {
         assert!(Settings::default().favorites.is_empty());
-        for (tab, _) in TABS {
-            for group in groups(tab) {
-                for item in group.items() {
-                    let found = find_favorite(&favorite_key(tab, item)).expect(item.label);
-                    assert_eq!(found.label, item.label);
+        for mode in MODES {
+            for &(tab, _) in tabs(mode) {
+                for group in groups_for(mode, tab) {
+                    for item in group.items() {
+                        let key = favorite_key(mode, tab, item);
+                        let found = find_favorite(mode, &key).expect(item.label);
+                        assert_eq!(found.label, item.label);
+                    }
                 }
             }
         }
-        assert!(find_favorite("Takeoff/Tidak ada").is_none());
+        assert!(find_favorite(Mode::Engineering, "Takeoff/Tidak ada").is_none());
+        assert!(find_favorite(Mode::Read, "Takeoff/Garis").is_none());
+        assert!(find_favorite(Mode::Engineering, "Edit:Beranda/Gabung").is_none());
     }
 
     #[test]
     fn labels_are_unique_inside_a_tab() {
-        for (tab, name) in TABS {
-            let mut seen = std::collections::BTreeSet::new();
-            for group in groups(tab) {
-                for item in group.items() {
-                    // Dua alat cermin di dock berbeda labelnya; tidak boleh ada yang kembar.
-                    assert!(seen.insert(item.label), "{name}: {}", item.label);
+        for mode in MODES {
+            for &(tab, name) in tabs(mode) {
+                let groups = groups_for(mode, tab);
+                assert!(!groups.is_empty(), "{name} kosong");
+                let mut seen = std::collections::BTreeSet::new();
+                for group in &groups {
+                    for item in group.items() {
+                        assert!(seen.insert(item.label), "{name}: {}", item.label);
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn read_mode_starts_collapsed() {
+        let mut ribbon = Ribbon::default();
+        assert!(ribbon.collapsed(Mode::Read) && !ribbon.collapsed(Mode::Engineering));
+        ribbon.toggle_collapsed(Mode::Read);
+        assert!(!ribbon.collapsed(Mode::Read) && !ribbon.collapsed(Mode::Edit));
+        ribbon.toggle_collapsed(Mode::Edit);
+        assert!(ribbon.collapsed(Mode::Edit) && ribbon.collapsed(Mode::Engineering));
+        assert!(!ribbon.collapsed(Mode::Read), "pilihan mode Baca terpisah");
     }
 }

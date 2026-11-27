@@ -413,7 +413,7 @@ impl Viewer {
             .progress
             .add(page, shape, points, Default::default(), stamp.as_ref());
         if let Some(id) = id {
-            self.marks.selected = [id].into();
+            self.select_new_mark(id);
         }
     }
 
@@ -438,7 +438,7 @@ impl Viewer {
             .progress
             .add(page, progress::Shape::Point, vec![p], extra, stamp.as_ref());
         if let Some(id) = id {
-            self.marks.selected = [id].into();
+            self.select_new_mark(id);
         }
     }
 
@@ -647,8 +647,15 @@ impl Viewer {
         if self.drawing.tool != Tool::Select || self.mode != Mode::Engineering {
             return false;
         }
-        if self.tab == PanelTab::Progress && self.mark_drag(ui, response, view) {
-            return true;
+        if self.tab == PanelTab::Progress {
+            let used = if self.brush().is_some() {
+                self.brush_sweep(ui, response, view)
+            } else {
+                self.mark_drag(ui, response, view)
+            };
+            if used {
+                return true;
+            }
         }
         if response.drag_started()
             && let Some(origin) = ui.input(|i| i.pointer.press_origin())
@@ -683,6 +690,10 @@ impl Viewer {
         if response.clicked()
             && let Some(pointer) = pointer
         {
+            if self.tab == PanelTab::Progress && self.brush().is_some() {
+                self.brush_click(view, pointer);
+                return false;
+            }
             if self.tab == PanelTab::Progress {
                 let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
                 self.click_marker(view, pointer, add);
@@ -729,6 +740,7 @@ impl Viewer {
 
         if self.mode == Mode::Engineering && !takeoff_tab {
             self.draw_markers(painter, view, pages.clone());
+            self.draw_sweep(painter, view);
         }
         if self.mode == Mode::Engineering
             && takeoff_tab
@@ -1007,6 +1019,27 @@ impl Viewer {
         if pressed(Key::Delete) {
             self.delete_selected();
         }
+        // Angka memilih tahap kuas.
+        if self.tab == PanelTab::Progress && self.brush().is_some() {
+            for (i, key) in [
+                Key::Num1,
+                Key::Num2,
+                Key::Num3,
+                Key::Num4,
+                Key::Num5,
+                Key::Num6,
+                Key::Num7,
+                Key::Num8,
+                Key::Num9,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if pressed(key) {
+                    self.brush_stage(i);
+                }
+            }
+        }
         if pressed(Key::F2) && self.tab == PanelTab::Progress && !self.marks.selected.is_empty() {
             self.right_panel = true;
             self.marks.focus_name = true;
@@ -1017,8 +1050,10 @@ impl Viewer {
                 // Seretan dibatalkan.
             } else if !self.drawing.points.is_empty() {
                 self.drawing.cancel();
+            } else if self.marks.sweep.take().is_some() {
+                // Kotak dibatalkan.
             } else if self.marks.active.is_some() {
-                self.marks.active = None;
+                self.stop_brush();
             } else if self.tab == PanelTab::Progress && !self.marks.selected.is_empty() {
                 self.marks.selected.clear();
             } else if self.drawing.selected.is_some() {

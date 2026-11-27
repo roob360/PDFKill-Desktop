@@ -1,10 +1,10 @@
 //! Dialog "Atur lembar dan tahap", pemberian tanggal, dan tanggal hari ini.
 
-use eframe::egui::{self, Sense, Ui, Vec2};
+use eframe::egui::{self, Sense, Vec2};
 
 use crate::measure::swatch;
 use crate::presets::GROUPS;
-use crate::progress::{self, MAX_STAGES, PALETTE, Sheet, StageInput, parse_date};
+use crate::progress::{self, MAX_STAGES, PALETTE, Sheet, StageInput};
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::Viewer;
 
@@ -247,131 +247,14 @@ impl Viewer {
         if let Some(project) = &mut self.project {
             project.progress.set_sheet(form.page, sheet);
         }
-        self.marks.active = None;
-        self.marks.stage = None;
-    }
-
-    /// Kotak beri tanggal untuk penanda terpilih, di kaki panel.
-    pub(crate) fn date_box(&mut self, ui: &mut Ui) {
-        let t = palette(ui.ctx());
-        let Some(project) = &self.project else {
-            return;
-        };
-        let ids = self.marks.selected.clone();
-        let mut pages: Vec<usize> = ids
-            .iter()
-            .filter_map(|&id| project.progress.marker(id).map(|m| m.page))
-            .collect();
-        pages.sort_unstable();
-        pages.dedup();
-        let &[page] = &pages[..] else {
-            ui.label(
-                egui::RichText::new("Pilih elemen dari satu lembar untuk memberi tanggal.")
-                    .color(color(t.text_2)),
-            );
-            return;
-        };
-        let sheet = project.progress.sheet(page).cloned();
-        // Tahap yang ditawarkan: pilihan pengguna, atau tahap pertama yang belum lengkap.
-        let stage = sheet.as_ref().and_then(|sheet| {
-            let chosen = self
-                .marks
-                .stage
-                .as_ref()
-                .and_then(|id| sheet.stages.iter().find(|s| &s.id == id));
-            let open = sheet.stages.iter().find(|s| {
-                ids.iter()
-                    .filter_map(|&id| project.progress.marker(id))
-                    .any(|m| !m.st.contains_key(&s.id))
-            });
-            chosen.or(open).or(sheet.stages.last()).cloned()
-        });
-
-        if let (Some(sheet), Some(current)) = (&sheet, &stage) {
-            let done = ids
-                .iter()
-                .filter_map(|&id| project.progress.marker(id))
-                .filter(|m| m.st.contains_key(&current.id))
-                .count();
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt("tahap-tanggal")
-                    .selected_text(&current.name)
-                    .width(170.0)
-                    .show_ui(ui, |ui| {
-                        for s in &sheet.stages {
-                            if ui.selectable_label(s.id == current.id, &s.name).clicked() {
-                                self.marks.stage = Some(s.id.clone());
-                            }
-                        }
-                    })
-                    .response
-                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Tahap"));
-                ui.label(
-                    egui::RichText::new(format!("{done} dari {} sudah", ids.len()))
-                        .color(color(t.text_2))
-                        .size(tokens::FONT_CAPTION),
-                );
-            });
-        }
-
-        if self.marks.date.is_empty() {
-            self.marks.date = field_date(&today());
-        }
-        let (mut give, mut clear) = (false, false);
-        ui.horizontal(|ui| {
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut self.marks.date)
-                    .hint_text("hh-bb-tttt")
-                    .desired_width(84.0),
-            );
-            if std::mem::take(&mut self.marks.focus_date) {
-                field.request_focus();
-            }
-            give = ui.button("Beri tanggal").clicked();
-            let label = if stage.is_some() {
-                "Hapus tahap"
-            } else {
-                "Hapus tanggal"
-            };
-            clear = ui.button(label).clicked();
-        });
-        if !give && !clear {
-            return;
-        }
-        let date = if give {
-            let Some(date) = parse_date(&self.marks.date) else {
-                self.toast("Tanggal tidak dikenali. Contoh: 20-11-2026".into(), false);
-                return;
-            };
-            Some(date)
-        } else {
-            None
-        };
-        let Some(project) = &mut self.project else {
-            return;
-        };
-        let stage = stage.map(|s| s.id);
-        match project
-            .progress
-            .set_date(&ids, date.as_deref(), stage.as_deref())
-        {
-            Ok(true) => {
-                let what = if give {
-                    "Tanggal diberikan"
-                } else {
-                    "Tanggal dihapus"
-                };
-                self.toast(what.into(), true);
-            }
-            Ok(false) => {}
-            Err(error) => self.toast(error, false),
-        }
+        self.stop_brush();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::progress::parse_date;
 
     #[test]
     fn today_and_field_format() {

@@ -125,47 +125,37 @@ fn logo_menu_switches_mode_even_over_the_dock() {
 }
 
 #[test]
-fn flyout_opens_pins_and_closes() {
+fn read_and_edit_modes_use_the_ribbon() {
+    use crate::ribbon::Tab;
+    use crate::viewer::Mode;
     let mut app = app();
-    press(&mut app, Modifiers::COMMAND, Key::Num2);
-    click(&mut app, "Halaman");
-    assert_eq!(viewer(&app).flyout, Some(0));
-    let free = viewer(&app).left_inset();
-
-    click(&mut app, "Sematkan");
-    assert!(viewer(&app).pinned);
-    assert_eq!(viewer(&app).flyout, Some(0));
-    assert!(
-        viewer(&app).left_inset() > free,
-        "kanvas bergeser saat disematkan"
-    );
-
-    // Esc tidak menutup flyout yang disematkan.
+    // Mode Baca: diciutkan sebagai bawaan.
+    assert_eq!(viewer(&app).mode, Mode::Read);
+    let compact = viewer(&app).ribbon_height();
+    click(&mut app, "Kelompok Teks");
+    click(&mut app, "Cari");
+    assert!(viewer(&app).find.open);
     press(&mut app, Modifiers::NONE, Key::Escape);
-    assert_eq!(viewer(&app).flyout, Some(0));
+    click(&mut app, "Bentangkan ribbon");
+    assert!(viewer(&app).ribbon_height() > compact + 40.0);
 
-    click(&mut app, "Lepas sematan");
-    assert!(!viewer(&app).pinned);
-    press(&mut app, Modifiers::NONE, Key::Escape);
-    assert_eq!(viewer(&app).flyout, None);
-}
-
-#[test]
-fn group_button_toggles_and_mode_change_closes_flyout() {
-    let mut app = app();
     press(&mut app, Modifiers::COMMAND, Key::Num2);
-    click(&mut app, "Halaman");
-    assert_eq!(viewer(&app).flyout, Some(0));
-    click(&mut app, "Halaman");
-    assert_eq!(viewer(&app).flyout, None);
-    click(&mut app, "Sisipkan");
+    assert_eq!(viewer(&app).ribbon_tab(), Tab::Pages);
+    app.get_by_label("Potong jadi halaman");
+    click(&mut app, "Anotasi");
+    app.get_by_label("Garis bawah");
+
+    // Pindah mode kembali ke tab bawaan dan menutup flyout.
     press(&mut app, Modifiers::COMMAND, Key::Num1);
-    assert_eq!(viewer(&app).flyout, None);
+    assert_eq!(viewer(&app).ribbon_tab(), Tab::Home);
+    assert_eq!(viewer(&app).ribbon.open, None);
 }
 
 #[test]
 fn hand_tool_snap_find_and_close() {
     let mut app = app();
+    // Mode Baca diciutkan sebagai bawaan.
+    click(&mut app, "Bentangkan ribbon");
     click(&mut app, "Geser");
     assert_eq!(viewer(&app).drawing.tool, Tool::Hand);
     click(&mut app, "Pilih");
@@ -899,11 +889,14 @@ fn foto_progres() {
     shot(&mut app, "progres-contoh");
     // Tahap aktif, alat titik, dan Sampai tanggal.
     press(&mut app, Modifiers::NONE, Key::Escape);
-    click(&mut app, "Tahap aktif");
+    click(&mut app, "Kuas");
     press(&mut app, Modifiers::NONE, Key::C);
     click_at(&mut app, 0, [200.0, 520.0], egui::PointerButton::Primary);
     shot(&mut app, "progres-aktif");
-    app.get_by_label("Titik 3").click();
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    app.get_by_label("D-01").click();
     app.run_steps(3);
     shot(&mut app, "progres-tanggal");
     panel_click(&mut app, "Atur lembar");
@@ -1025,7 +1018,7 @@ fn mark_point_line_area_delete_and_undo() {
 }
 
 #[test]
-fn date_selected_active_stage_until_and_sheet_setup() {
+fn stage_steps_brush_until_and_sheet_setup() {
     use crate::progress::MarkTool;
     let mut app = app_with(progress_project());
     let left = egui::PointerButton::Primary;
@@ -1034,31 +1027,65 @@ fn date_selected_active_stage_until_and_sheet_setup() {
         let m = progress.marker(id).expect("penanda");
         (m.date.clone(), m.st.len())
     };
+    let stage = |app: &mut App, name: &str| {
+        app.get_by_role_and_label(egui::Role::CheckBox, name)
+            .click();
+        app.run_steps(3);
+    };
 
-    // Pilih titik lalu beri tanggal tahap yang belum selesai (tahap pertama).
+    // Pilih titik lalu centang tahap pertama: tanggal terakhir dipakai.
     app.get_by_label("Titik 3").click();
     app.run_steps(3);
     viewer_mut(&mut app).marks.date = "03-11-2026".into();
-    app.run_steps(2);
-    panel_click(&mut app, "Beri tanggal");
+    stage(&mut app, "Tahap Pasang bata");
     assert_eq!(marker(&app, 3), (Some("2026-11-03".into()), 1));
-    app.get_by_label("3 elemen · 67% selesai");
+    stage(&mut app, "Tahap Pasang bata");
+    assert_eq!(marker(&app, 3), (None, 0));
+    // Tahap kedua saja: yang pertama ditandai terlompati.
+    stage(&mut app, "Tahap Plester");
+    app.get_by_label("terlompati");
     press(&mut app, Modifiers::COMMAND, Key::Z);
     assert_eq!(marker(&app, 3), (None, 0));
     press(&mut app, Modifiers::NONE, Key::Escape);
 
-    // Tahap aktif: penanda baru langsung bertanggal; Esc mematikannya.
-    click(&mut app, "Tahap aktif");
-    viewer_mut(&mut app)
-        .marks
-        .active
-        .as_mut()
-        .expect("aktif")
-        .date = "07-11-2026".into();
+    // Kuas: klik mengisi, klik lagi membatalkan, angka mengganti tahap.
+    click(&mut app, "Kuas");
+    assert!(viewer(&app).brush().is_some());
+    viewer_mut(&mut app).marks.active.as_mut().unwrap().date = "07-11-2026".into();
+    app.run_steps(2);
+    click_at(&mut app, 0, [400.0, 360.0], left);
+    assert_eq!(marker(&app, 3), (Some("2026-11-07".into()), 1));
+    assert_eq!(viewer(&app).marks.recent, [3]);
+    click_at(&mut app, 0, [400.0, 360.0], left);
+    assert_eq!(marker(&app, 3), (None, 0));
+    press(&mut app, Modifiers::NONE, Key::Num2);
+    assert_eq!(viewer(&app).brush().unwrap().2, 1);
+
+    // Seret kotak: hanya yang seluruhnya di dalam dan belum bertahap itu.
+    let (from, to) = (at(&app, 0, [60.0, 280.0]), at(&app, 0, [450.0, 450.0]));
+    app.event(egui::Event::PointerMoved(from));
+    app.step();
+    button(&mut app, from, left, true);
+    for k in 1..=4 {
+        app.event(egui::Event::PointerMoved(
+            from + (to - from) * (k as f32 / 4.0),
+        ));
+        app.step();
+    }
+    button(&mut app, to, left, false);
+    app.run_steps(3);
+    assert_eq!(marker(&app, 2).1, 2, "area di dalam kotak");
+    assert_eq!(marker(&app, 3).1, 1, "titik di dalam kotak");
+    assert_eq!(marker(&app, 1).1, 2, "garis di luar kotak tidak berubah");
+    assert_eq!(viewer(&app).marks.recent.len(), 2);
+
+    // Penanda baru saat kuas menyala langsung bertahap.
     press(&mut app, Modifiers::NONE, Key::C);
     assert_eq!(viewer(&app).drawing.tool, Tool::Mark(MarkTool::Point));
     click_at(&mut app, 0, [200.0, 520.0], left);
     assert_eq!(marker(&app, 4), (Some("2026-11-07".into()), 1));
+    assert!(viewer(&app).marks.selected.is_empty());
+    assert_eq!(viewer(&app).marks.recent.first(), Some(&4));
     press(&mut app, Modifiers::NONE, Key::Escape);
     assert!(viewer(&app).marks.active.is_none());
 
@@ -1077,10 +1104,8 @@ fn date_selected_active_stage_until_and_sheet_setup() {
     assert_eq!(viewer(&app).drawing.tool, Tool::Select);
     click_at(&mut app, 0, [250.0, 200.0], left);
     assert!(viewer(&app).marks.selected.is_empty(), "bertanggal 20/11");
-    click_at(&mut app, 0, [170.0, 360.0], left);
-    assert_eq!(viewer(&app).marks.selected.len(), 1, "bertanggal 12/11");
 
-    // Atur lembar: tahap baru ditambahkan, tanggal lama tetap.
+    // Atur lembar: tahap tanpa nama ditolak, batal tidak mengubah apa pun.
     panel_click(&mut app, "Atur lembar");
     app.get_by_label("Atur lembar 1");
     click(&mut app, "Tambah tahap");
@@ -1284,18 +1309,15 @@ fn ribbon_tabs_collapse_flyout_and_quick_access() {
     // Akses cepat kosong sejak awal, diisi lewat panahnya.
     assert!(viewer(&app).ribbon.settings.favorites.is_empty());
     click(&mut app, "Sesuaikan akses cepat");
-    app.get_by_role_and_label(egui::Role::CheckBox, "Beri tanggal")
+    app.get_by_role_and_label(egui::Role::CheckBox, "Kuas")
         .click();
     app.run_steps(3);
     app.get_by_label("Tampilkan di bawah ribbon").click();
     app.run_steps(3);
-    assert_eq!(
-        viewer(&app).ribbon.settings.favorites,
-        ["Progres/Beri tanggal"]
-    );
+    assert_eq!(viewer(&app).ribbon.settings.favorites, ["Progres/Kuas"]);
     assert!(viewer(&app).ribbon.settings.quick_below);
     assert!(viewer(&app).ribbon_height() > full);
-    app.get_by_label("Cepat: Beri tanggal");
+    app.get_by_label("Cepat: Kuas");
     assert!(
         !viewer(&app).project.as_ref().unwrap().dirty(),
         "pengaturan bukan isi proyek"
@@ -1303,10 +1325,11 @@ fn ribbon_tabs_collapse_flyout_and_quick_access() {
 }
 
 #[test]
-fn accent_color_is_chosen_from_the_logo_menu() {
+fn accent_color_is_chosen_from_the_view_tab() {
     let mut app = app_with(progress_project());
     assert_eq!(crate::theme::accent_name(&app.ctx), "Merah");
-    click(&mut app, "Menu aplikasi");
+    click(&mut app, "Tampilan");
+    click(&mut app, "Warna aksen");
     click(&mut app, "Aksen Toska");
     assert_eq!(crate::theme::accent_name(&app.ctx), "Toska");
     assert_eq!(viewer(&app).ribbon.settings.accent, "Toska");
@@ -1328,7 +1351,8 @@ fn foto_aksen() {
         app.run_steps(2);
         click_at(&mut app, 0, [170.0, 360.0], egui::PointerButton::Primary);
         if name == "Grafit" {
-            click(&mut app, "Menu aplikasi");
+            click(&mut app, "Tampilan");
+            click(&mut app, "Warna aksen");
         }
         for _ in 0..60 {
             std::thread::sleep(Duration::from_millis(30));
@@ -1416,4 +1440,71 @@ fn drag_marker_points_and_rename() {
             .execute("progress.move_point", &bad)
             .is_err()
     );
+}
+
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_baca_edit() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let shot = |app: &mut App, name: &str| {
+        for _ in 0..60 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        let file = folder.join(format!("{name}.png"));
+        app.render().expect("render").save(file).unwrap();
+    };
+    let mut app = app();
+    app.ctx.set_theme(egui::Theme::Light);
+    shot(&mut app, "baca-ringkas");
+    press(&mut app, Modifiers::COMMAND, Key::Num2);
+    shot(&mut app, "edit-halaman");
+    click(&mut app, "Putar");
+    shot(&mut app, "edit-dialog");
+}
+
+#[test]
+fn page_tools_write_new_files_only() {
+    use serde_json::json;
+    let mut app = app();
+    press(&mut app, Modifiers::COMMAND, Key::Num2);
+    let before = std::fs::read(sample()).unwrap();
+
+    click(&mut app, "Hapus halaman");
+    app.get_by_label("Hasilnya berkas PDF baru; berkas asli tidak diubah.");
+    click(&mut app, "Batal");
+    assert!(!viewer(&app).dialogs.any_open());
+
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    let out = folder.join("uji-halaman.pdf");
+    let _ = std::fs::remove_file(&out);
+    let viewer = viewer_mut(&mut app);
+    let params = json!({ "op": "duplicate", "pages": "1", "path": out });
+    viewer.execute("page.edit", &params).unwrap();
+    assert_eq!(lopdf::Document::load(&out).unwrap().get_pages().len(), 3);
+    assert!(
+        viewer
+            .execute("page.edit", &params)
+            .unwrap_err()
+            .contains("sudah ada")
+    );
+    // Berkas sumber tidak boleh tertimpa, sekalipun diminta.
+    let over = json!({ "op": "extract", "pages": "1", "path": sample(), "overwrite": true });
+    assert!(
+        viewer
+            .execute("page.edit", &over)
+            .unwrap_err()
+            .contains("sumber")
+    );
+    assert_eq!(std::fs::read(sample()).unwrap(), before);
+    assert!(!viewer.project.as_ref().unwrap().dirty());
+    let bad = json!({ "op": "delete", "pages": "9", "path": folder.join("uji-x.pdf") });
+    assert!(viewer.execute("page.edit", &bad).is_err());
+
+    let merged = folder.join("uji-gabungan.pdf");
+    let _ = std::fs::remove_file(&merged);
+    let params = json!({ "files": [out], "path": merged });
+    viewer.execute("page.merge", &params).unwrap();
+    assert_eq!(lopdf::Document::load(&merged).unwrap().get_pages().len(), 5);
 }
