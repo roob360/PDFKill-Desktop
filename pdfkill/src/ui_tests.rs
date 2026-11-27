@@ -1301,3 +1301,40 @@ fn ribbon_tabs_collapse_flyout_and_quick_access() {
         "pengaturan bukan isi proyek"
     );
 }
+
+#[test]
+fn accent_color_is_chosen_from_the_logo_menu() {
+    let mut app = app_with(progress_project());
+    assert_eq!(crate::theme::accent_name(&app.ctx), "Merah");
+    click(&mut app, "Menu aplikasi");
+    click(&mut app, "Aksen Toska");
+    assert_eq!(crate::theme::accent_name(&app.ctx), "Toska");
+    assert_eq!(viewer(&app).ribbon.settings.accent, "Toska");
+    assert!(
+        !viewer(&app).project.as_ref().unwrap().dirty(),
+        "bukan isi proyek"
+    );
+}
+
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_aksen() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut app = app_with(progress_project());
+    for (name, theme) in [("Biru", egui::Theme::Light), ("Grafit", egui::Theme::Dark)] {
+        app.ctx.set_theme(theme);
+        crate::theme::set_accent(&app.ctx, name);
+        app.run_steps(2);
+        click_at(&mut app, 0, [170.0, 360.0], egui::PointerButton::Primary);
+        if name == "Grafit" {
+            click(&mut app, "Menu aplikasi");
+        }
+        for _ in 0..60 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        let file = folder.join(format!("aksen-{name}.png"));
+        app.render().expect("render").save(file).unwrap();
+    }
+}

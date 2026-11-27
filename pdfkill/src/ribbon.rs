@@ -263,6 +263,8 @@ fn shortcut(action: Action) -> &'static str {
 pub struct Settings {
     pub collapsed: bool,
     pub quick_below: bool,
+    /// Nama warna aksen; kosong = bawaan.
+    pub accent: String,
     /// Alat di akses cepat, sebagai "Tab/Label". Bawaan kosong.
     pub favorites: Vec<String>,
 }
@@ -311,6 +313,11 @@ impl Ribbon {
             // Pengaturan hilang bukan masalah besar; tidak perlu mengganggu pengguna.
             let _ = std::fs::write(file, text);
         }
+    }
+
+    pub fn set_accent(&mut self, name: &str) {
+        self.settings.accent = name.to_owned();
+        self.save();
     }
 
     pub fn toggle_collapsed(&mut self) {

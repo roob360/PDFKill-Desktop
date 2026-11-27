@@ -21,7 +21,6 @@ use crate::viewer::{Mode, PanelTab, Viewer};
 
 /// Belum bertanggal: garis putus kuning.
 const PENDING: Color32 = Color32::from_rgb(0xf5, 0xa6, 0x23);
-const SELECTED: Color32 = Color32::from_rgb(0x0a, 0x84, 0xff);
 /// Jari-jari bawaan penanda titik, satuan PDF.
 const DEFAULT_RADIUS: f64 = 9.0;
 const ROW: f32 = 28.0;
@@ -467,7 +466,7 @@ impl Viewer {
             let selected = self.marks.selected.contains(&m.id);
             let own = marker_color(progress, m, self.marks.mode);
             let tint = if selected {
-                SELECTED
+                theme::selection(painter.ctx())
             } else {
                 own.unwrap_or(PENDING)
             };

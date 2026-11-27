@@ -3,6 +3,7 @@
 
 pub type Rgba = [u8; 4];
 
+#[derive(Clone, Copy)]
 pub struct Theme {
     pub canvas: Rgba,
     pub surface: Rgba,

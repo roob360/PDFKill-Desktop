@@ -202,11 +202,46 @@ impl Viewer {
             }
             menu_row(ui, Icon::Print, "Cetak…", "Ctrl P", false, false);
             ui.separator();
+            self.accent_row(ui);
             menu_row(ui, Icon::Gear, "Pengaturan", "Ctrl ,", false, false);
             if menu_row(ui, Icon::Info, "Tentang", "", false, true) {
                 self.about = true;
             }
         });
+    }
+
+    /// Deretan pilihan warna aksen di menu logo.
+    fn accent_row(&mut self, ui: &mut Ui) {
+        let current = theme::accent_name(ui.ctx());
+        ui.label(
+            egui::RichText::new(format!("Warna aksen: {current}"))
+                .color(color(palette(ui.ctx()).text_2)),
+        );
+        let mut chosen = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for name in theme::accent_names() {
+                let (rect, response) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
+                let label = format!("Aksen {name}");
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Button, true, name == current, &label)
+                });
+                let tint = theme::accent_swatch(ui.ctx(), name);
+                ui.painter().circle_filled(rect.center(), 9.0, tint);
+                if name == current {
+                    let ring = egui::Stroke::new(1.5, color(palette(ui.ctx()).text));
+                    ui.painter().circle_stroke(rect.center(), 12.0, ring);
+                }
+                if response.on_hover_text(name).clicked() {
+                    chosen = Some(name);
+                }
+            }
+        });
+        ui.separator();
+        if let Some(name) = chosen {
+            theme::set_accent(ui.ctx(), name);
+            self.ribbon.set_accent(name);
+        }
     }
 
     /// Layar saat belum ada dokumen.

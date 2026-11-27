@@ -173,6 +173,8 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(ctx: egui::Context, file: Option<PathBuf>) -> Self {
+        let ribbon = Ribbon::load();
+        theme::set_accent(&ctx, &ribbon.settings.accent);
         let (requests, replies) = worker::spawn(ctx);
         let mut viewer = Self {
             requests,
@@ -181,7 +183,7 @@ impl Viewer {
             project: None,
             tab: PanelTab::default(),
             marks: ProgressView::default(),
-            ribbon: Ribbon::load(),
+            ribbon,
             drawing: Drawing::default(),
             dialogs: Dialogs::default(),
             control: None,
