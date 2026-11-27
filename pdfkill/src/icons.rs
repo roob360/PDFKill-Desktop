@@ -26,22 +26,102 @@ macro_rules! icons {
 }
 
 icons! {
+    Angle = "angle",
+    Arc = "arc",
+    Area = "area",
+    Blank = "blank",
+    Bookmark = "bookmark",
+    Calendar = "calendar",
+    CalendarEdit = "calendaredit",
+    CalendarFilter = "calfilter",
+    Circle = "circle",
+    Cloud = "cloud",
+    Compare = "compare",
+    Compress = "compress",
+    CopyTable = "copytable",
+    Count = "count",
+    Crop = "crop",
+    CropPage = "croppage",
+    Crosshair = "crosshair",
+    Csv = "csv",
+    CutFill = "cutfill",
+    Deduct = "deduct",
+    Delete = "delete",
+    Deskew = "deskew",
+    Diameter = "diameter",
+    Dimension = "dimension",
+    Duplicate = "duplicate",
+    Estimate = "estimate",
+    Excel = "excel",
+    Extents = "extents",
+    Extract = "extract",
+    Eye = "eye",
+    EyeOff = "eyeoff",
+    Form = "form",
+    Fullscreen = "fullscreen",
     Gear = "gear",
+    Grid = "grid",
+    Hand = "hand",
+    Header = "header",
+    Highlight = "highlight",
+    Image = "image",
+    ImageCopy = "imagecopy",
+    ImageSave = "imagesave",
     Info = "info",
+    InsertImage = "insertimage",
+    InsertPdf = "insertpdf",
+    Layers = "layers",
+    Library = "library",
+    Line = "line",
+    Linear = "linear",
+    Lock = "lock",
     Look = "look",
+    Merge = "merge",
     Minus = "minus",
+    Note = "note",
+    Ocr = "ocr",
+    OcrAll = "ocrall",
     Open = "open",
+    Overlay = "overlaydisc",
+    PageNumber = "pagenum",
     PanelLeft = "panelleft",
     PanelRight = "panelright",
+    Pattern = "pattern",
+    PdfMarkup = "pdfmarkup",
     Pen = "pen",
+    Perspective = "perspective",
+    Pin = "pin",
     Plus = "plus",
     Print = "print",
+    RasterLayer = "rasterlayer",
+    Ratio = "ratio",
+    Rectangle = "rect",
+    Redo = "redo",
+    Report = "report",
+    RotateRight = "rotr",
+    Ruler = "ruler",
     Save = "save",
     SaveAs = "saveas",
+    SaveBox = "savebox",
     Scale = "scale",
     Search = "search",
+    Segment = "segment",
+    Select = "select",
+    Sign = "sign",
+    Slope = "slope",
     Snap = "snap",
+    Speaker = "speaker",
+    SplitTag = "splittag",
+    Stamp = "stamp",
+    Tag = "tag",
+    TagDistance = "tagdist",
+    Text = "text",
     Close = "tabclose",
+    Undo = "undo",
+    Vectorize = "vectorize",
+    Verify = "verify",
+    Watermark = "watermark",
+    ZoomArea = "zoomarea",
 }
 
 fn white(svg: &str) -> Vec<u8> {
@@ -58,13 +138,23 @@ pub fn paint(ui: &Ui, icon: Icon, rect: Rect, size: f32, tint: Color32) {
 
 /// Tombol ikon 32x32. `enabled = false` untuk fitur yang belum ada.
 pub fn button(ui: &mut Ui, icon: Icon, hint: &str, active: bool, enabled: bool) -> egui::Response {
+    sized_button(ui, tokens::CONTROL_MD, icon, hint, active, enabled)
+}
+
+pub fn sized_button(
+    ui: &mut Ui,
+    side: f32,
+    icon: Icon,
+    hint: &str,
+    active: bool,
+    enabled: bool,
+) -> egui::Response {
     let t = palette(ui.ctx());
     let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let side = tokens::CONTROL_MD;
     let (rect, response) = ui.allocate_exact_size(vec2(side, side), sense);
     let (fill, tint) = if !enabled {
         (Color32::TRANSPARENT, color(t.text_2).gamma_multiply(0.45))
@@ -75,6 +165,7 @@ pub fn button(ui: &mut Ui, icon: Icon, hint: &str, active: bool, enabled: bool) 
     } else {
         (Color32::TRANSPARENT, color(t.text))
     };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, hint));
     ui.painter().rect_filled(rect, tokens::RADIUS_CONTROL, fill);
     paint(ui, icon, rect, 18.0, tint);
     response.on_hover_text(hint)

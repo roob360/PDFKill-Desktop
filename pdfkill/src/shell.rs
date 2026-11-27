@@ -44,6 +44,7 @@ fn menu_row(
     } else {
         Color32::TRANSPARENT
     };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     ui.painter().rect_filled(rect, tokens::RADIUS_CONTROL, fill);
     let fade = if enabled { 1.0 } else { 0.45 };
     let text = color(t.text).gamma_multiply(fade);
@@ -120,10 +121,20 @@ impl Viewer {
         });
     }
 
+    fn set_mode(&mut self, mode: Mode) {
+        if self.mode != mode {
+            self.mode = mode;
+            // Daftar kelompok berbeda tiap mode.
+            self.flyout = None;
+        }
+    }
+
     fn logo_menu(&mut self, ui: &mut Ui) {
         let t = palette(ui.ctx());
         ui.add_space(tokens::SPACE_2);
         let (rect, response) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Menu aplikasi"));
         if response.hovered() {
             ui.painter()
                 .rect_filled(rect, tokens::RADIUS_CONTROL, color(t.accent_soft));
@@ -148,7 +159,7 @@ impl Viewer {
                 (Mode::Engineering, Icon::Scale, "Engineering", "Ctrl 3"),
             ] {
                 if menu_row(ui, icon, label, key, self.mode == mode, true) {
-                    self.mode = mode;
+                    self.set_mode(mode);
                 }
             }
             ui.separator();
@@ -205,17 +216,13 @@ impl Viewer {
         let bottom = canvas.bottom() - tokens::SPACE_4;
         let area = |id: &str, pivot: Align2, at: Pos2| {
             egui::Area::new(egui::Id::unique(id))
-                .order(egui::Order::Foreground)
+                .order(egui::Order::Middle)
                 .pivot(pivot)
                 .fixed_pos(at)
         };
 
-        area(
-            "pil-halaman",
-            Align2::CENTER_BOTTOM,
-            pos2(canvas.center().x, bottom),
-        )
-        .show(ui.ctx(), |ui| {
+        let middle = self.focus_point(canvas).x;
+        area("pil-halaman", Align2::CENTER_BOTTOM, pos2(middle, bottom)).show(ui.ctx(), |ui| {
             floating(ui).show(ui, |ui| {
                 // tinggi baris = tinggi tombol, agar teks ikut di tengah
                 ui.spacing_mut().interact_size.y = tokens::CONTROL_MD;
@@ -241,7 +248,7 @@ impl Viewer {
         });
 
         if self.mode == Mode::Engineering {
-            let at = pos2(canvas.left() + tokens::SPACE_4, bottom);
+            let at = pos2(canvas.left() + self.left_inset(), bottom);
             area("pil-snap", Align2::LEFT_BOTTOM, at).show(ui.ctx(), |ui| {
                 floating(ui).show(ui, |ui| {
                     if icons::button(ui, Icon::Snap, "Snap (F9)", self.snap_on, true).clicked() {
@@ -263,7 +270,7 @@ impl Viewer {
                 ui.ctx().theme(),
             );
             ui.painter().text(
-                canvas.left_top() + vec2(8.0, 8.0),
+                canvas.left_top() + vec2(self.left_inset(), 8.0),
                 Align2::LEFT_TOP,
                 text,
                 theme::body(tokens::FONT_CAPTION),
@@ -279,7 +286,7 @@ impl Viewer {
         }
         let at = canvas.right_top() + vec2(-tokens::SPACE_4, tokens::SPACE_4);
         egui::Area::new(egui::Id::unique("kotak-cari"))
-            .order(egui::Order::Foreground)
+            .order(egui::Order::Middle)
             .pivot(Align2::RIGHT_TOP)
             .fixed_pos(at)
             .show(ui.ctx(), |ui| {
@@ -332,7 +339,7 @@ impl Viewer {
             (Key::Num3, Mode::Engineering),
         ] {
             if pressed(key) {
-                self.mode = mode;
+                self.set_mode(mode);
             }
         }
         if pressed(Key::O) {
@@ -360,7 +367,10 @@ impl Viewer {
                     .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))),
             )
         });
-        if escape && self.find.open {
+        // Esc bertahap: tutup flyout dulu, baru kotak cari.
+        if escape && self.flyout.is_some() && !self.pinned {
+            self.flyout = None;
+        } else if escape && self.find.open {
             self.close_find();
         }
         if snap && self.mode == Mode::Engineering {

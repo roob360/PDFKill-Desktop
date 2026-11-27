@@ -104,6 +104,11 @@ pub struct Viewer {
     pub(crate) first_page: Option<Duration>,
     pub(crate) last_render: Option<Duration>,
     pub(crate) mode: Mode,
+    /// Alat Geser aktif (selain itu Pilih).
+    pub(crate) hand: bool,
+    /// Kelompok dock yang flyout-nya terbuka.
+    pub(crate) flyout: Option<usize>,
+    pub(crate) pinned: bool,
     pub(crate) about: bool,
     pub(crate) diagnostics: bool,
     document: u64,
@@ -132,6 +137,9 @@ impl Viewer {
             opened_at: None,
             read_ms: None,
             mode: Mode::Read,
+            hand: false,
+            flyout: None,
+            pinned: false,
             about: false,
             diagnostics: false,
             first_page: None,
@@ -301,7 +309,8 @@ impl Viewer {
 
     fn fit(&mut self, page: usize, view: Vec2) {
         let (w, h) = self.sizes[page];
-        self.zoom = ((view.x as f64 / w as f64).min(view.y as f64 / h as f64) * 0.96).max(0.02);
+        let width = (view.x - self.left_inset()).max(100.0);
+        self.zoom = ((width as f64 / w as f64).min(view.y as f64 / h as f64) * 0.96).max(0.02);
         self.center = (0.0, self.tops[page] + h as f64 / 2.0);
         self.zoomed_at = Instant::now() - SETTLE;
     }
@@ -362,6 +371,11 @@ impl Viewer {
         };
     }
 
+    /// Titik layar yang menampilkan `center`: tengah ruang di kanan dock.
+    pub(crate) fn focus_point(&self, view: Rect) -> Pos2 {
+        view.center() + vec2(self.left_inset().min(view.width() - 100.0) / 2.0, 0.0)
+    }
+
     fn input(&mut self, ui: &egui::Ui, response: &egui::Response, view: Rect) {
         let (zoom_delta, scroll, pointer) = ui.input(|i| {
             (
@@ -372,7 +386,8 @@ impl Viewer {
         });
         if response.hovered() {
             if zoom_delta != 1.0 {
-                let anchor = pointer.unwrap_or(view.center()) - view.center();
+                let focus = self.focus_point(view);
+                let anchor = pointer.unwrap_or(focus) - focus;
                 self.zoom_around(anchor, zoom_delta as f64);
             }
             self.center.0 -= scroll.x as f64 / self.zoom;
@@ -434,8 +449,16 @@ impl Viewer {
         painter.rect_filled(view, 0.0, color(palette(ui.ctx()).canvas));
         let ppp = ui.ctx().pixels_per_point() as f64;
         let scale = (self.zoom * ppp) as f32;
+        let focus = self.focus_point(view);
+        if response.hovered() && self.hand {
+            ui.ctx().set_cursor_icon(if response.dragged() {
+                egui::CursorIcon::Grabbing
+            } else {
+                egui::CursorIcon::Grab
+            });
+        }
         let to_screen = |x: f64, y: f64| -> Pos2 {
-            view.center()
+            focus
                 + vec2(
                     ((x - self.center.0) * self.zoom) as f32,
                     ((y - self.center.1) * self.zoom) as f32,
@@ -546,7 +569,7 @@ impl Viewer {
         let (pointer, alt) = ui.input(|i| (i.pointer.hover_pos(), i.modifiers.alt));
         let snapping = self.mode == Mode::Engineering && self.snap_on && !alt;
         if let Some(pointer) = pointer.filter(|_| snapping && response.hovered()) {
-            let at = pointer - view.center();
+            let at = pointer - focus;
             let doc_x = self.center.0 + at.x as f64 / self.zoom;
             let doc_y = self.center.1 + at.y as f64 / self.zoom;
             let page = self.page_at(doc_y);
@@ -580,6 +603,13 @@ impl Viewer {
 
 impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.show(ui);
+    }
+}
+
+impl Viewer {
+    /// Satu bingkai antarmuka. Terpisah dari `eframe::App` agar bisa diuji tanpa jendela.
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.receive(&ctx);
         self.shortcuts(&ctx);
@@ -602,6 +632,7 @@ impl eframe::App for Viewer {
             let area = ui.max_rect();
             if !self.sizes.is_empty() {
                 self.canvas(ui);
+                self.dock(ui, area);
                 self.bottom_pills(ui, area);
                 self.find_box(ui, area);
             } else if self.name.is_empty() {

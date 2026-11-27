@@ -1,6 +1,7 @@
 //! Prototipe uji `egui` + `hayro` (Tahap 1 dan 2).
 
 mod bench;
+mod dock;
 mod edit;
 mod extract;
 mod icons;
@@ -11,6 +12,8 @@ mod render;
 mod shell;
 mod snap;
 mod theme;
+#[cfg(test)]
+mod ui_tests;
 mod viewer;
 mod worker;
 
