@@ -3,10 +3,11 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align, Align2, CornerRadius, Frame, Key, Layout, Margin, Rect, Sense, Stroke, Ui, Vec2,
-    pos2, vec2,
+    self, Align, Align2, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, Vec2, pos2,
+    vec2,
 };
 
+use crate::dialog::{self, Kind as Button, Size};
 use crate::icons::{self, Icon};
 use crate::measure::{Tool, swatch};
 use crate::pages::PageForm;
@@ -50,6 +51,7 @@ impl Dialogs {
 
 struct Properties {
     id: u64,
+    title: String,
     name: String,
     height: String,
     thickness: String,
@@ -79,16 +81,6 @@ fn parse_field(text: &str) -> Result<Option<f64>, String> {
         Ok(v) if v.is_finite() && v >= 0.0 => Ok(Some(v)),
         _ => Err(format!("\"{text}\" bukan angka yang sah")),
     }
-}
-
-fn primary(ui: &mut Ui, label: &str) -> egui::Response {
-    let t = palette(ui.ctx());
-    let text = egui::RichText::new(label).color(color(t.on_accent));
-    ui.add(
-        egui::Button::new(text)
-            .fill(color(t.accent))
-            .min_size(vec2(0.0, tokens::CONTROL_MD)),
-    )
 }
 
 fn note(ui: &mut Ui, text: &str) {
@@ -492,6 +484,7 @@ impl Viewer {
             if icons::button(ui, Icon::Gear, "Properti item", false, true).clicked() {
                 self.dialogs.properties = Some(Properties {
                     id: item.id,
+                    title: format!("Properti: {}", item.name),
                     name: item.name.clone(),
                     height: number_field(item.height),
                     thickness: number_field(item.thickness),
@@ -693,30 +686,39 @@ impl Viewer {
         let Some(entry) = &self.recoverable else {
             return;
         };
-        let when = entry
-            .written
-            .get(..16)
-            .unwrap_or(&entry.written)
-            .replace('T', " ");
-        let count = entry.takeoff.measures.len();
+        let when = crate::progress_dialog::local_time(&entry.written);
+        let mut counts = Vec::new();
+        let measures = entry.takeoff.measures.len();
+        if measures > 0 {
+            counts.push(format!("{measures} ukuran takeoff"));
+        }
+        let marks = entry.progress.items.len();
+        if marks > 0 {
+            counts.push(format!("{marks} penanda progres"));
+        }
+        let mut body = format!("“{}” punya perubahan yang belum disimpan", self.name);
+        if !counts.is_empty() {
+            body = format!("{body}: {}", counts.join(" dan "));
+        }
+        body.push('.');
         let (mut restore, mut discard) = (false, false);
         // Harus dijawab: Esc atau klik di luar tidak menutup, agar salinan tidak tertimpa.
-        egui::Modal::new(egui::Id::unique("pemulihan")).show(ctx, |ui| {
-            ui.set_width(400.0);
-            ui.label(
-                egui::RichText::new("Pulihkan takeoff?").font(theme::strong(tokens::FONT_TITLE)),
-            );
-            ui.label(format!(
-                "Ada perubahan yang belum disimpan ({count} ukuran, {when} UTC)."
-            ));
-            ui.add_space(tokens::SPACE_3);
-            ui.horizontal(|ui| {
-                discard = ui.button("Buang salinan").clicked();
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    restore = primary(ui, "Pulihkan").clicked();
-                });
-            });
-        });
+        dialog::show(
+            ctx,
+            "pemulihan",
+            Size::Medium,
+            "Pulihkan perubahan?",
+            |ui| {
+                dialog::text(ui, &body);
+                dialog::caption(ui, &format!("Salinan dibuat {when}."));
+                dialog::footer(
+                    ui,
+                    |ui| discard = dialog::button(ui, Button::Danger, "Buang salinan").clicked(),
+                    |ui| restore = dialog::button(ui, Button::Primary, "Pulihkan").clicked(),
+                );
+                restore |= !discard && dialog::enter(ui);
+            },
+        );
         if restore || discard {
             self.answer_recovery(restore);
         }
@@ -734,25 +736,21 @@ impl Viewer {
             .as_ref()
             .is_some_and(|p| p.takeoff.data.apply_all);
         let before = all;
-        let response = egui::Modal::new(egui::Id::unique("kalibrasi")).show(ctx, |ui| {
-            ui.set_width(380.0);
-            ui.label(
-                egui::RichText::new("Kalibrasi skala").font(theme::strong(tokens::FONT_TITLE)),
+        let response = dialog::show(ctx, "kalibrasi", Size::Small, "Kalibrasi skala", |ui| {
+            dialog::text(ui, "Jarak sebenarnya antara dua titik yang diklik.");
+            let field = dialog::wide_field(ui, &mut self.dialogs.length, "mis. 12 m, 250 cm");
+            apply |= dialog::enter(ui);
+            dialog::autofocus(ui, &field);
+            dialog::check(ui, &mut all, "Terapkan ke semua halaman");
+            dialog::error(ui, &self.dialogs.error);
+            dialog::footer(
+                ui,
+                |_| {},
+                |ui| {
+                    apply |= dialog::button(ui, Button::Primary, "Terapkan").clicked();
+                    cancel = dialog::button(ui, Button::Text, "Batal").clicked();
+                },
             );
-            note(ui, "Jarak sebenarnya antara dua titik yang diklik.");
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut self.dialogs.length)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("mis. 12 m, 250 cm"),
-            );
-            field.request_focus();
-            apply |= ui.input(|i| i.key_pressed(Key::Enter));
-            ui.checkbox(&mut all, "Terapkan ke semua halaman");
-            ui.colored_label(color(palette(ui.ctx()).accent), &self.dialogs.error);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                apply |= primary(ui, "Terapkan").clicked();
-                cancel = ui.button("Batal").clicked();
-            });
         });
         if all != before
             && let Some(project) = &mut self.project
@@ -785,24 +783,22 @@ impl Viewer {
         let count = self.sizes.len();
         let mut apply = false;
         let mut cancel = false;
-        let response = egui::Modal::new(egui::Id::unique("skala")).show(ctx, |ui| {
-            ui.set_width(320.0);
-            ui.label(egui::RichText::new("Skala 1:n").font(theme::strong(tokens::FONT_TITLE)));
-            note(ui, "Skala cetak yang tertulis di gambar.");
+        let response = dialog::show(ctx, "skala", Size::Small, "Skala 1:n", |ui| {
+            dialog::text(ui, "Skala cetak yang tertulis di gambar.");
             if let Some(text) = &mut self.dialogs.ratio {
-                let field = ui.add(
-                    egui::TextEdit::singleline(text)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("1:100"),
-                );
-                field.request_focus();
+                let field = dialog::wide_field(ui, text, "1:100");
+                apply |= dialog::enter(ui);
+                dialog::autofocus(ui, &field);
             }
-            apply |= ui.input(|i| i.key_pressed(Key::Enter));
-            ui.colored_label(color(palette(ui.ctx()).accent), &self.dialogs.error);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                apply |= primary(ui, "Terapkan").clicked();
-                cancel = ui.button("Batal").clicked();
-            });
+            dialog::error(ui, &self.dialogs.error);
+            dialog::footer(
+                ui,
+                |_| {},
+                |ui| {
+                    apply |= dialog::button(ui, Button::Primary, "Terapkan").clicked();
+                    cancel = dialog::button(ui, Button::Text, "Batal").clicked();
+                },
+            );
         });
         if cancel || response.should_close() {
             self.dialogs.ratio = None;
@@ -825,11 +821,10 @@ impl Viewer {
             return;
         };
         let error = self.dialogs.error.clone();
+        let title = form.title.clone();
         let mut apply = false;
         let mut cancel = false;
-        let response = egui::Modal::new(egui::Id::unique("properti")).show(ctx, |ui| {
-            ui.set_width(340.0);
-            ui.label(egui::RichText::new("Properti item").font(theme::strong(tokens::FONT_TITLE)));
+        let response = dialog::show(ctx, "properti", Size::Medium, &title, |ui| {
             for (label, value) in [
                 ("Nama", &mut form.name),
                 ("Tinggi (m)", &mut form.height),
@@ -837,16 +832,18 @@ impl Viewer {
                 ("Sisa (%)", &mut form.waste),
                 ("Pengali", &mut form.multiplier),
             ] {
-                note(ui, label);
-                let field = ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY));
-                field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, label));
+                dialog::form_row(ui, label, value);
             }
-            apply |= ui.input(|i| i.key_pressed(Key::Enter));
-            ui.colored_label(color(palette(ui.ctx()).accent), error);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                apply |= primary(ui, "Simpan perubahan").clicked();
-                cancel = ui.button("Batal").clicked();
-            });
+            apply |= dialog::enter(ui);
+            dialog::error(ui, &error);
+            dialog::footer(
+                ui,
+                |_| {},
+                |ui| {
+                    apply |= dialog::button(ui, Button::Primary, "Simpan").clicked();
+                    cancel = dialog::button(ui, Button::Text, "Batal").clicked();
+                },
+            );
         });
         if cancel || response.should_close() {
             self.dialogs.properties = None;
@@ -890,21 +887,23 @@ impl Viewer {
         if !self.dialogs.unsaved {
             return;
         }
+        let body = format!(
+            "Perubahan pada “{}” akan hilang jika tidak disimpan.",
+            self.name
+        );
         let (mut save, mut discard, mut cancel) = (false, false, false);
-        let response = egui::Modal::new(egui::Id::unique("belum-disimpan")).show(ctx, |ui| {
-            ui.set_width(380.0);
-            ui.label(
-                egui::RichText::new("Simpan perubahan?").font(theme::strong(tokens::FONT_TITLE)),
+        let title = "Simpan perubahan?";
+        let response = dialog::show(ctx, "belum-disimpan", Size::Medium, title, |ui| {
+            dialog::text(ui, &body);
+            dialog::footer(
+                ui,
+                |ui| discard = dialog::button(ui, Button::Danger, "Jangan simpan").clicked(),
+                |ui| {
+                    save = dialog::button(ui, Button::Primary, "Simpan").clicked();
+                    cancel = dialog::button(ui, Button::Text, "Batal").clicked();
+                },
             );
-            ui.label("Takeoff berubah dan belum disimpan ke berkas .pkp.");
-            ui.add_space(tokens::SPACE_3);
-            ui.horizontal(|ui| {
-                discard = ui.button("Jangan simpan").clicked();
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    save = primary(ui, "Simpan").clicked();
-                    cancel = ui.button("Batal").clicked();
-                });
-            });
+            save |= !discard && !cancel && dialog::enter(ui);
         });
         if cancel || response.should_close() {
             self.dialogs.unsaved = false;

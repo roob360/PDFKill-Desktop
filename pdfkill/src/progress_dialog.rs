@@ -2,31 +2,41 @@
 
 use eframe::egui::{self, Sense, Vec2};
 
+use crate::dialog::{self, Kind as Button, Size};
 use crate::measure::swatch;
 use crate::presets::GROUPS;
 use crate::progress::{self, MAX_STAGES, PALETTE, Sheet, StageInput};
-use crate::theme::{self, color, palette, tokens};
+use crate::theme::{self, tokens};
 use crate::viewer::Viewer;
+
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Default)]
+struct SystemTime {
+    year: u16,
+    month: u16,
+    day_of_week: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    milliseconds: u16,
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetLocalTime(time: *mut SystemTime);
+    fn SystemTimeToTzSpecificLocalTime(
+        zone: *const std::ffi::c_void,
+        utc: *const SystemTime,
+        local: *mut SystemTime,
+    ) -> i32;
+}
 
 /// Tanggal hari ini menurut zona waktu komputer, `YYYY-MM-DD`.
 #[cfg(windows)]
 pub fn today() -> String {
-    #[repr(C)]
-    #[derive(Default)]
-    struct SystemTime {
-        year: u16,
-        month: u16,
-        day_of_week: u16,
-        day: u16,
-        hour: u16,
-        minute: u16,
-        second: u16,
-        milliseconds: u16,
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetLocalTime(time: *mut SystemTime);
-    }
     let mut now = SystemTime::default();
     // SAFETY: `now` seukuran SYSTEMTIME dan hanya diisi oleh panggilan ini.
     unsafe { GetLocalTime(&mut now) };
@@ -36,6 +46,39 @@ pub fn today() -> String {
 #[cfg(not(windows))]
 pub fn today() -> String {
     crate::project::iso_time(std::time::SystemTime::now())[..10].to_owned()
+}
+
+#[cfg(windows)]
+fn to_local(iso: &str) -> Option<String> {
+    let number = |from: usize, to: usize| iso.get(from..to)?.parse::<u16>().ok();
+    let utc = SystemTime {
+        year: number(0, 4)?,
+        month: number(5, 7)?,
+        day: number(8, 10)?,
+        hour: number(11, 13)?,
+        minute: number(14, 16)?,
+        ..SystemTime::default()
+    };
+    let mut local = SystemTime::default();
+    // SAFETY: kedua penunjuk seukuran SYSTEMTIME; zona kosong berarti zona komputer ini.
+    let done = unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) };
+    (done != 0).then(|| {
+        format!(
+            "{:02}/{:02}/{:04} pukul {:02}.{:02}",
+            local.day, local.month, local.year, local.hour, local.minute
+        )
+    })
+}
+
+#[cfg(not(windows))]
+fn to_local(_: &str) -> Option<String> {
+    None
+}
+
+/// Waktu UTC (ISO 8601) untuk dibaca pengguna, menurut zona komputer.
+/// Yang tidak terbaca ditampilkan apa adanya.
+pub fn local_time(iso: &str) -> String {
+    to_local(iso).unwrap_or_else(|| iso.to_owned())
 }
 
 /// "2026-11-05" menjadi "05-11-2026", format isian.
@@ -120,19 +163,13 @@ impl Viewer {
         let Some(mut form) = self.dialogs.sheet.take() else {
             return;
         };
-        let t = palette(ctx);
         let (mut save, mut cancel, mut remove) = (false, false, false);
-        let response = egui::Modal::new(egui::Id::unique("atur-lembar")).show(ctx, |ui| {
-            ui.set_width(420.0);
-            ui.label(
-                egui::RichText::new(format!("Atur lembar {}", form.page + 1))
-                    .font(theme::strong(tokens::FONT_TITLE)),
+        let title = format!("Atur lembar {}", form.page + 1);
+        let response = dialog::show(ctx, "atur-lembar", Size::Medium, &title, |ui| {
+            dialog::text(
+                ui,
+                "Satu lembar satu jenis pekerjaan dengan urutan tahapnya.",
             );
-            ui.label(
-                egui::RichText::new("Satu lembar satu jenis pekerjaan dengan urutan tahapnya.")
-                    .color(color(t.text_2)),
-            );
-            ui.add_space(tokens::SPACE_2);
 
             let mut preset = None;
             egui::ComboBox::from_id_salt("template-tahap")
@@ -158,12 +195,7 @@ impl Viewer {
             if let Some((work, stages)) = preset {
                 form.use_preset(work, stages);
             }
-            ui.add(
-                egui::TextEdit::singleline(&mut form.work)
-                    .hint_text("Nama pekerjaan, mis. Dinding")
-                    .desired_width(f32::INFINITY),
-            );
-            ui.add_space(tokens::SPACE_2);
+            dialog::wide_field(ui, &mut form.work, "Nama pekerjaan, mis. Dinding");
 
             let count = form.stages.len();
             let (mut up, mut gone) = (None, None);
@@ -173,7 +205,7 @@ impl Viewer {
                     for (i, stage) in form.stages.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
                             let (dot, response) =
-                                ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+                                ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
                             ui.painter().rect_filled(dot, 4.0, swatch(&stage.color));
                             if response.on_hover_text("Ganti warna").clicked() {
                                 let at = PALETTE
@@ -182,18 +214,15 @@ impl Viewer {
                                 let next = at.map_or(0, |at| (at + 1) % PALETTE.len());
                                 stage.color = PALETTE[next].to_owned();
                             }
-                            ui.add(
-                                egui::TextEdit::singleline(&mut stage.name)
-                                    .hint_text(format!("Tahap {}", i + 1))
-                                    .desired_width(250.0),
-                            );
-                            if ui.add_enabled(i > 0, egui::Button::new("Naik")).clicked() {
+                            // Sisakan tempat untuk "Naik" dan "Buang".
+                            let width = ui.available_width()
+                                - 2.0 * (dialog::ROW_BUTTON_MIN + tokens::SPACE_2);
+                            let hint = format!("Tahap {}", i + 1);
+                            dialog::field(ui, &mut stage.name, &hint, width);
+                            if dialog::row_button(ui, "Naik", i > 0).clicked() {
                                 up = Some(i);
                             }
-                            if ui
-                                .add_enabled(count > 1, egui::Button::new("Buang"))
-                                .clicked()
-                            {
+                            if dialog::row_button(ui, "Buang", count > 1).clicked() {
                                 gone = Some(i);
                             }
                         });
@@ -205,24 +234,28 @@ impl Viewer {
             if let Some(i) = gone {
                 form.stages.remove(i);
             }
-            if ui
-                .add_enabled(count < MAX_STAGES, egui::Button::new("Tambah tahap"))
-                .clicked()
-            {
+            let add = ui.add_enabled_ui(count < MAX_STAGES, |ui| {
+                dialog::button(ui, Button::Plain, "Tambah tahap")
+            });
+            if add.inner.clicked() {
                 form.stages.push(blank_stage(count));
             }
 
-            if !form.error.is_empty() {
-                ui.label(egui::RichText::new(&form.error).color(color(t.warning)));
-            }
-            ui.add_space(tokens::SPACE_2);
-            ui.horizontal(|ui| {
-                save = ui.button("Simpan tahap").clicked();
-                cancel = ui.button("Batal").clicked();
-                if form.exists {
-                    remove = ui.button("Hapus pengaturan lembar").clicked();
-                }
-            });
+            dialog::error(ui, &form.error);
+            let exists = form.exists;
+            dialog::footer(
+                ui,
+                |ui| {
+                    if exists {
+                        remove = dialog::button(ui, Button::Danger, "Hapus pengaturan").clicked();
+                    }
+                },
+                |ui| {
+                    save = dialog::button(ui, Button::Primary, "Simpan tahap").clicked();
+                    cancel = dialog::button(ui, Button::Text, "Batal").clicked();
+                },
+            );
+            save |= !cancel && !remove && dialog::enter(ui);
         });
         cancel |= response.should_close();
 
@@ -261,6 +294,13 @@ mod tests {
         assert!(progress::is_iso_date(&today()));
         assert_eq!(field_date("2026-11-05"), "05-11-2026");
         assert_eq!(parse_date(&field_date(&today())), Some(today()));
+    }
+
+    #[test]
+    fn local_time_is_readable() {
+        let shown = local_time("2026-11-27T10:46:00.000Z");
+        assert!(shown.contains("/11/2026 pukul "), "{shown}");
+        assert_eq!(local_time("kapan"), "kapan");
     }
 
     #[test]

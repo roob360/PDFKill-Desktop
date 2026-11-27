@@ -304,6 +304,15 @@ fn foto() {
 
 type App = Harness<'static, Option<Viewer>>;
 
+/// Tombol paling bawah bernama itu; akses cepat juga punya "Simpan".
+fn click_in_dialog(app: &mut App, label: &str) {
+    app.get_all_by_label(label)
+        .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("tombol dialog")
+        .click();
+    app.run_steps(3);
+}
+
 fn viewer_mut(app: &mut App) -> &mut Viewer {
     app.state_mut().as_mut().expect("aplikasi belum siap")
 }
@@ -472,7 +481,7 @@ fn item_properties_change_totals() {
         .focus();
     app.run_steps(2);
     type_in(&mut app, "3");
-    click(&mut app, "Simpan perubahan");
+    click_in_dialog(&mut app, "Simpan");
     let totals = takeoff(&app).totals(item);
     assert_eq!(totals.unit, Some(crate::takeoff::Unit::Square));
     assert!((totals.amount - 100.0 * S100 * 3.0).abs() < 0.1);
@@ -1507,4 +1516,65 @@ fn page_tools_write_new_files_only() {
     let params = json!({ "files": [out], "path": merged });
     viewer.execute("page.merge", &params).unwrap();
     assert_eq!(lopdf::Document::load(&merged).unwrap().get_pages().len(), 5);
+}
+
+/// Gambar semua dialog: `PDFKILL_FOTO=<folder> cargo test --release foto_dialog -- --ignored`
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_dialog() {
+    use crate::pages::PageOp;
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let names = [
+        "simpan",
+        "pemulihan",
+        "kalibrasi",
+        "skala",
+        "properti",
+        "lembar",
+        "gabung",
+        "putar",
+        "tentang",
+    ];
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        for name in names {
+            let mut app = engineering();
+            app.ctx.set_theme(theme);
+            match name {
+                "simpan" => viewer_mut(&mut app).dialogs.unsaved = true,
+                "pemulihan" => {
+                    let project = viewer(&app).project.as_ref().unwrap();
+                    let entry = crate::recovery::Entry {
+                        source: project.source_path.clone(),
+                        written: "2026-11-27T10:46:00.000Z".into(),
+                        takeoff: project.takeoff.data.clone(),
+                        progress: project.progress.data.clone(),
+                    };
+                    viewer_mut(&mut app).recoverable = Some(entry);
+                }
+                "kalibrasi" => viewer_mut(&mut app).drawing.calibration = Some((0, 100.0)),
+                "skala" => click(&mut app, "1:n"),
+                "properti" => {
+                    click(&mut app, "Tambah item Garis");
+                    tap(&mut app, [100.0, 300.0]);
+                    tap(&mut app, [200.0, 300.0]);
+                    press(&mut app, Modifiers::NONE, Key::Enter);
+                    click(&mut app, "Properti item");
+                }
+                "lembar" => viewer_mut(&mut app).open_sheet_setup(),
+                "gabung" => viewer_mut(&mut app).open_page_tool(PageOp::Merge),
+                "putar" => viewer_mut(&mut app).open_page_tool(PageOp::Rotate),
+                _ => viewer_mut(&mut app).about = true,
+            }
+            for _ in 0..40 {
+                std::thread::sleep(Duration::from_millis(30));
+                app.step();
+            }
+            let tone = format!("{theme:?}").to_lowercase();
+            app.render()
+                .expect("render")
+                .save(folder.join(format!("{name}-{tone}.png")))
+                .unwrap();
+        }
+    }
 }

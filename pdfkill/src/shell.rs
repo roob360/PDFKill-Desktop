@@ -5,6 +5,7 @@ use eframe::egui::{
     Ui, Vec2, pos2, vec2,
 };
 
+use crate::dialog;
 use crate::icons::{self, Icon};
 use crate::measure::Tool;
 use crate::theme::{self, color, palette, tokens};
@@ -350,15 +351,19 @@ impl Viewer {
         if !self.about {
             return;
         }
-        let response = egui::Modal::new(egui::Id::unique("tentang")).show(ctx, |ui| {
-            ui.set_width(280.0);
-            ui.label(egui::RichText::new("PDFKill").font(theme::strong(tokens::FONT_TITLE)));
-            ui.label(format!(
-                "Versi Rust {} (prototipe)",
-                env!("CARGO_PKG_VERSION")
-            ));
+        let mut close = false;
+        let size = dialog::Size::Small;
+        let response = dialog::show(ctx, "tentang", size, "Tentang PDFKill", |ui| {
+            let version = env!("CARGO_PKG_VERSION");
+            dialog::text(ui, &format!("Versi Rust {version} (prototipe)"));
+            dialog::footer(
+                ui,
+                |_| {},
+                |ui| close = dialog::button(ui, dialog::Kind::Primary, "Tutup").clicked(),
+            );
+            close |= dialog::enter(ui);
         });
-        if response.should_close() {
+        if close || response.should_close() {
             self.about = false;
         }
     }

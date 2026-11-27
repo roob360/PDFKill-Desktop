@@ -6,13 +6,14 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use eframe::egui;
+use eframe::egui::{self, Align, Layout, vec2};
 use lopdf::{Document, Object, ObjectId};
 
+use crate::dialog::{self, Kind as Button, Size};
 use crate::edit::{self, err};
 use crate::merge;
 use crate::report::export_name;
-use crate::theme::{self, color, palette, tokens};
+use crate::theme::tokens;
 use crate::viewer::Viewer;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -288,41 +289,35 @@ impl Viewer {
         let Some(mut form) = self.dialogs.pages.take() else {
             return;
         };
-        let t = palette(ctx);
         let count = self.sizes.len();
         let (mut run, mut cancel) = (false, false);
-        let response = egui::Modal::new(egui::Id::unique("alat-halaman")).show(ctx, |ui| {
-            ui.set_width(420.0);
-            ui.label(egui::RichText::new(form.op.title()).font(theme::strong(tokens::FONT_TITLE)));
-            ui.label(
-                egui::RichText::new("Hasilnya berkas PDF baru; berkas asli tidak diubah.")
-                    .color(color(t.text_2)),
-            );
+        let title = form.op.title();
+        let response = dialog::show(ctx, "alat-halaman", Size::Medium, title, |ui| {
+            dialog::text(ui, "Hasilnya berkas PDF baru; berkas asli tidak diubah.");
             if self.project.as_ref().is_some_and(|p| {
                 !p.takeoff.data.measures.is_empty() || !p.progress.data.items.is_empty()
             }) {
-                ui.label(
-                    egui::RichText::new("Takeoff dan progres tidak ikut ke berkas hasil.")
-                        .color(color(t.warning)),
-                );
+                dialog::warning(ui, "Takeoff dan progres tidak ikut ke berkas hasil.");
             }
-            ui.add_space(tokens::SPACE_2);
             if form.op == PageOp::Merge {
                 ui.label("Dokumen ini, lalu:");
                 let mut remove = None;
                 for (i, path) in form.others.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        let name = path.file_name().unwrap_or_default().to_string_lossy();
-                        ui.label(format!("{}. {name}", i + 1));
-                        if ui.button("Buang").clicked() {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    let row = vec2(ui.available_width(), tokens::CONTROL_MD);
+                    ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+                        if dialog::row_button(ui, "Buang", true).clicked() {
                             remove = Some(i);
                         }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add(egui::Label::new(format!("{}. {name}", i + 1)).truncate());
+                        });
                     });
                 }
                 if let Some(i) = remove {
                     form.others.remove(i);
                 }
-                if ui.button("Tambah PDF…").clicked()
+                if dialog::button(ui, Button::Plain, "Tambah PDF…").clicked()
                     && let Some(files) = rfd::FileDialog::new()
                         .add_filter("PDF", &["pdf"])
                         .pick_files()
@@ -331,28 +326,23 @@ impl Viewer {
                 }
             } else {
                 ui.label(format!("Halaman (dokumen punya {count}), mis. 1-3, 5"));
-                ui.add(
-                    egui::TextEdit::singleline(&mut form.pages)
-                        .hint_text("1-3, 5")
-                        .desired_width(f32::INFINITY),
-                );
+                dialog::wide_field(ui, &mut form.pages, "1-3, 5");
                 if form.op == PageOp::Rotate {
-                    ui.horizontal(|ui| {
-                        ui.radio_value(&mut form.degrees, 90, "90° searah jarum jam");
-                        ui.radio_value(&mut form.degrees, -90, "90° berlawanan");
-                        ui.radio_value(&mut form.degrees, 180, "180°");
-                    });
+                    let turns = [(90, "Kanan 90°"), (-90, "Kiri 90°"), (180, "180°")];
+                    dialog::choices(ui, &mut form.degrees, &turns);
                 }
             }
-            ui.checkbox(&mut form.open_result, "Buka hasilnya");
-            if !form.error.is_empty() {
-                ui.label(egui::RichText::new(&form.error).color(color(t.warning)));
-            }
-            ui.add_space(tokens::SPACE_2);
-            ui.horizontal(|ui| {
-                run = ui.button("Simpan sebagai…").clicked();
-                cancel = ui.button("Batal").clicked();
-            });
+            dialog::check(ui, &mut form.open_result, "Buka hasilnya");
+            dialog::error(ui, &form.error);
+            dialog::footer(
+                ui,
+                |_| {},
+                |ui| {
+                    run = dialog::button(ui, Button::Primary, "Simpan sebagai…").clicked();
+                    cancel = dialog::button(ui, Button::Text, "Batal").clicked();
+                },
+            );
+            run |= !cancel && dialog::enter(ui);
         });
         cancel |= response.should_close();
         if cancel {

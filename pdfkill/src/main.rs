@@ -6,6 +6,7 @@ mod bench;
 mod brush;
 mod commands;
 mod control;
+mod dialog;
 mod dock;
 mod edit;
 mod extract;

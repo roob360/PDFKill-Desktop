@@ -367,7 +367,10 @@ impl Viewer {
             if let Some(project) = &mut self.project {
                 project.restore(entry.takeoff, entry.progress);
                 self.mode = Mode::Engineering;
-                self.toast("Takeoff dipulihkan; simpan agar tidak hilang".into(), false);
+                self.toast(
+                    "Perubahan dipulihkan; simpan agar tidak hilang".into(),
+                    false,
+                );
             }
         } else {
             self.forget_recovery();
