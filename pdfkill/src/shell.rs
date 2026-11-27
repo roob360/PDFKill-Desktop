@@ -11,6 +11,8 @@ use crate::theme::{self, color, palette, tokens};
 use crate::viewer::{Mode, Viewer};
 
 const MENU_WIDTH: f32 = 240.0;
+/// Sama dengan aplikasi lama.
+const ZOOM_STEP: f64 = 1.2;
 
 pub(crate) fn floating(ui: &Ui) -> Frame {
     let t = palette(ui.ctx());
@@ -246,7 +248,7 @@ impl Viewer {
                     ui.label(format!("{page} / {count}"));
                     ui.add_space(tokens::SPACE_2);
                     if icons::button(ui, Icon::Minus, "Perkecil (Ctrl -)", false, true).clicked() {
-                        self.zoom_around(Vec2::ZERO, 0.8);
+                        self.zoom_around(Vec2::ZERO, 1.0 / ZOOM_STEP);
                     }
                     let percent = format!("{:.0}%", self.zoom * 75.0);
                     let fit = egui::Button::new(percent)
@@ -256,7 +258,7 @@ impl Viewer {
                         self.fit_pending = true;
                     }
                     if icons::button(ui, Icon::Plus, "Perbesar (Ctrl +)", false, true).clicked() {
-                        self.zoom_around(Vec2::ZERO, 1.25);
+                        self.zoom_around(Vec2::ZERO, ZOOM_STEP);
                     }
                 });
             });
@@ -373,10 +375,10 @@ impl Viewer {
             self.open_find();
         }
         if has_document && (pressed(Key::Plus) || pressed(Key::Equals)) {
-            self.zoom_around(Vec2::ZERO, 1.25);
+            self.zoom_around(Vec2::ZERO, ZOOM_STEP);
         }
         if has_document && pressed(Key::Minus) {
-            self.zoom_around(Vec2::ZERO, 0.8);
+            self.zoom_around(Vec2::ZERO, 1.0 / ZOOM_STEP);
         }
         let (escape, snap, diagnostics, dropped) = ctx.input(|i| {
             (

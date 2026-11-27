@@ -69,6 +69,13 @@ impl Default for Sidebar {
 }
 
 impl Sidebar {
+    pub fn new(shown: bool) -> Self {
+        Self {
+            shown,
+            ..Self::default()
+        }
+    }
+
     /// Gulir ke halaman aktif dan minta ulang thumbnail yang belum ada.
     pub fn refresh(&mut self) {
         self.followed = None;

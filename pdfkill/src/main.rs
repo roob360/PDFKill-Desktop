@@ -1,4 +1,6 @@
 //! Prototipe uji `egui` + `hayro` (Tahap 1 dan 2).
+// Tanpa jendela konsol pada build release; keluaran perintah `--...` tetap bisa dialihkan lewat pipa.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bench;
 mod dock;
@@ -19,6 +21,7 @@ mod sidebar;
 mod snap;
 mod takeoff;
 mod theme;
+mod timing;
 #[cfg(test)]
 mod ui_tests;
 mod viewer;
@@ -30,6 +33,7 @@ use std::process::ExitCode;
 use eframe::egui;
 
 fn main() -> ExitCode {
+    timing::mark("main");
     let mut args = std::env::args_os().skip(1).map(PathBuf::from);
     let first = args.next();
 
@@ -55,20 +59,7 @@ fn main() -> ExitCode {
             ),
         }
     } else {
-        let options = eframe::NativeOptions {
-            viewport: egui::ViewportBuilder::default().with_inner_size([1440.0, 900.0]),
-            ..Default::default()
-        };
-        eframe::run_native(
-            "PDFKill",
-            options,
-            Box::new(|cc| {
-                theme::install(&cc.egui_ctx);
-                egui_extras::install_image_loaders(&cc.egui_ctx);
-                Ok(Box::new(viewer::Viewer::new(cc.egui_ctx.clone(), first)))
-            }),
-        )
-        .map_err(|e| e.to_string())
+        open_window(first)
     };
 
     match result {
@@ -77,5 +68,46 @@ fn main() -> ExitCode {
             eprintln!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Tampilkan jendela. Mesin gambar bawaan `glow` (OpenGL): mulai jauh lebih cepat dan hemat
+/// memori daripada `wgpu`. Bila OpenGL gagal menyala, aplikasi dijalankan ulang dengan `wgpu`
+/// (`PDFKILL_WGPU`), karena jendela tidak bisa dibuat dua kali dalam satu proses.
+fn open_window(first: Option<PathBuf>) -> Result<(), String> {
+    let fallback = std::env::var_os("PDFKILL_WGPU").is_some();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([1440.0, 900.0]),
+        renderer: if fallback {
+            eframe::Renderer::Wgpu
+        } else {
+            eframe::Renderer::Glow
+        },
+        ..Default::default()
+    };
+    let mut started = false;
+    let result = eframe::run_native(
+        "PDFKill",
+        options,
+        Box::new(|cc| {
+            // Jendela dan GPU sudah siap saat penutup ini dipanggil.
+            started = true;
+            timing::mark("jendela");
+            theme::install(&cc.egui_ctx);
+            egui_extras::install_image_loaders(&cc.egui_ctx);
+            Ok(Box::new(viewer::Viewer::new(cc.egui_ctx.clone(), first)))
+        }),
+    );
+    match result {
+        Err(error) if !started && !fallback => {
+            let program = std::env::current_exe().map_err(|e| e.to_string())?;
+            std::process::Command::new(program)
+                .args(std::env::args_os().skip(1))
+                .env("PDFKILL_WGPU", "1")
+                .spawn()
+                .map_err(|e| format!("{error}; menjalankan ulang gagal: {e}"))?;
+            Ok(())
+        }
+        other => other.map_err(|e| e.to_string()),
     }
 }

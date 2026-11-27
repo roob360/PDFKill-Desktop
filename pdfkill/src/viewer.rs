@@ -19,6 +19,7 @@ use crate::render::Region;
 use crate::sidebar::Sidebar;
 use crate::snap::{Kind, SnapIndex};
 use crate::theme::{self, color, palette};
+use crate::timing;
 use crate::worker::{self, Job, Reply, Request};
 
 const GAP: f64 = 12.0;
@@ -117,6 +118,11 @@ pub struct Viewer {
     view: Vec2,
     /// Letak kanvas bingkai terakhir.
     pub(crate) canvas_rect: Rect,
+    /// Khusus pengukuran (`PDFKILL_LEBAR`): halaman pertama dibuka selebar ini dalam titik layar,
+    /// agar sebanding dengan aplikasi lama.
+    open_width: Option<f32>,
+    /// Tahap pencatatan waktu mulai.
+    startup: u8,
     /// Halaman masih pas jendela; ikut disesuaikan bila ruang berubah.
     fitted: bool,
     /// Lebar dan tinggi ruang halaman bingkai terakhir.
@@ -166,10 +172,14 @@ impl Viewer {
             recovery_folder: recovery::default_folder(),
             recoverable: None,
             recorded: None,
-            sidebar: Sidebar::default(),
+            sidebar: Sidebar::new(std::env::var_os("PDFKILL_PANEL").is_some()),
             view: Vec2::ZERO,
             canvas_rect: Rect::NOTHING,
             fitted: false,
+            startup: 0,
+            open_width: std::env::var("PDFKILL_LEBAR")
+                .ok()
+                .and_then(|w| w.parse().ok()),
             room: (0.0, 0.0),
             sizes: Vec::new(),
             tops: Vec::new(),
@@ -672,6 +682,11 @@ impl Viewer {
             self.fit_pending = false;
             let page = self.page_at(self.center.1);
             self.fit(page, view.size());
+            if let Some(width) = self.open_width {
+                self.zoom = width as f64 / self.sizes[page].0 as f64;
+                self.center.1 = self.tops[page] + view.height() as f64 / 2.0 / self.zoom - GAP;
+                self.fitted = false;
+            }
         }
         self.view = view.size();
         self.canvas_rect = view;
@@ -842,9 +857,35 @@ impl eframe::App for Viewer {
 }
 
 impl Viewer {
+    /// Khusus pengukuran: catat bingkai pertama dan halaman pertama, lalu tutup jendela.
+    fn record_start(&mut self, ctx: &egui::Context) {
+        // Gagal membuka: tutup, jangan menggambar ulang terus.
+        if self.error.is_some() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        match self.startup {
+            0 => {
+                timing::mark("bingkai");
+                self.startup = 1;
+            }
+            // Potongan sudah ada sejak bingkai sebelumnya, jadi sudah tergambar di layar.
+            1 if !self.tiles.is_empty() => self.startup = 2,
+            2 => {
+                timing::mark("halaman");
+                self.startup = 3;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            _ => ctx.request_repaint(),
+        }
+    }
+
     /// Satu bingkai antarmuka. Terpisah dari `eframe::App` agar bisa diuji tanpa jendela.
     pub(crate) fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if timing::enabled() {
+            self.record_start(&ctx);
+        }
         self.receive(&ctx);
         self.guard_quit(&ctx);
         self.shortcuts(&ctx);
