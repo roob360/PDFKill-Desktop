@@ -14,6 +14,7 @@ use crate::progress::{
     ColorMode, MarkTool, Marker, Progress, Shape as MarkShape, Sheet, is_iso_date,
 };
 use crate::progress_dialog::{field_date, today};
+use crate::report::Report;
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::{Mode, PanelTab, Viewer};
 
@@ -706,7 +707,7 @@ impl Viewer {
         let empty = progress.data.items.is_empty();
         let chosen = self.marks.selected.len();
 
-        let footer = if chosen > 0 { 112.0 } else { 40.0 };
+        let footer = if chosen > 0 { 142.0 } else { 70.0 };
         let list = (ui.available_height() - footer).max(60.0);
         let mut clicked = None;
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -785,6 +786,11 @@ impl Viewer {
             );
         }
 
+        let mut export = false;
+        let button = egui::Button::new("Rekap ke Excel")
+            .min_size(vec2(ui.available_width(), tokens::CONTROL_MD));
+        export |= ui.add_enabled(!empty, button).clicked();
+
         self.marks.pending_only = pending_only;
         self.marks.all_sheets = all_sheets;
         if let Some(project) = &mut self.project {
@@ -795,6 +801,9 @@ impl Viewer {
         }
         if setup {
             self.open_sheet_setup();
+        }
+        if export {
+            self.ask_export(Report::Progress);
         }
         if let Some((id, page, picked)) = clicked {
             self.marks.toggle(id);

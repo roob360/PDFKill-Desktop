@@ -3,6 +3,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bench;
+mod commands;
+mod control;
 mod dock;
 mod edit;
 mod extract;
@@ -21,6 +23,7 @@ mod progress_view;
 mod project;
 mod recovery;
 mod render;
+mod report;
 mod shell;
 mod sidebar;
 mod snap;
@@ -31,6 +34,7 @@ mod timing;
 mod ui_tests;
 mod viewer;
 mod worker;
+mod xlsx;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -46,7 +50,17 @@ fn main() -> ExitCode {
         .as_deref()
         .and_then(|a| a.to_str())
         .filter(|a| a.starts_with("--"));
-    let result = if mode == Some("--gabung") {
+    let result = if mode == Some("--perintah") {
+        let args: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
+        control::run_command(&args)
+    } else if mode == Some("--mcp") {
+        control::run_mcp()
+    } else if mode == Some("--kendali") {
+        match args.next().and_then(|a| a.to_str()?.parse().ok()) {
+            Some(port) => open_window(args.next(), Some(port)),
+            None => Err("pakai: pdfkill --kendali <port, 0 = otomatis> [berkas]".into()),
+        }
+    } else if mode == Some("--gabung") {
         let files: Vec<PathBuf> = args.collect();
         probe::combine(&files)
     } else if let Some(mode) = mode {
@@ -58,14 +72,15 @@ fn main() -> ExitCode {
             ("--isi", Some(file), None) => probe::contents(&file),
             ("--total", Some(file), None) => probe::totals(&file),
             ("--progres", Some(file), None) => probe::progress(&file),
+            ("--rekap", Some(file), Some(out)) => probe::report(&file, &out),
             ("--simpan-ulang", Some(file), Some(out)) => probe::resave(&file, &out),
             _ => Err(
-                "pakai: pdfkill [--bench|--vektor|--tulis berkas.pdf folder] [--pkp berkas.pkp] [--isi berkas.pdf] [--total|--progres berkas.pkp] [--simpan-ulang berkas.pkp hasil.pkp] [--gabung hasil.pdf a.pdf b.pdf ...]"
+                "pakai: pdfkill [--bench|--vektor|--tulis berkas.pdf folder] [--pkp berkas.pkp] [--isi berkas.pdf] [--total|--progres berkas.pkp] [--simpan-ulang berkas.pkp hasil.pkp] [--rekap berkas.pkp folder] [--gabung hasil.pdf a.pdf b.pdf ...]"
                     .into(),
             ),
         }
     } else {
-        open_window(first)
+        open_window(first, None)
     };
 
     match result {
@@ -80,7 +95,7 @@ fn main() -> ExitCode {
 /// Tampilkan jendela. Mesin gambar bawaan `glow` (OpenGL): mulai jauh lebih cepat dan hemat
 /// memori daripada `wgpu`. Bila OpenGL gagal menyala, aplikasi dijalankan ulang dengan `wgpu`
 /// (`PDFKILL_WGPU`), karena jendela tidak bisa dibuat dua kali dalam satu proses.
-fn open_window(first: Option<PathBuf>) -> Result<(), String> {
+fn open_window(first: Option<PathBuf>, control: Option<u16>) -> Result<(), String> {
     let fallback = std::env::var_os("PDFKILL_WGPU").is_some();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1440.0, 900.0]),
@@ -101,7 +116,11 @@ fn open_window(first: Option<PathBuf>) -> Result<(), String> {
             timing::mark("jendela");
             theme::install(&cc.egui_ctx);
             egui_extras::install_image_loaders(&cc.egui_ctx);
-            Ok(Box::new(viewer::Viewer::new(cc.egui_ctx.clone(), first)))
+            let mut app = viewer::Viewer::new(cc.egui_ctx.clone(), first);
+            if let Some(port) = control {
+                app.start_control(port, &cc.egui_ctx);
+            }
+            Ok(Box::new(app))
         }),
     );
     match result {

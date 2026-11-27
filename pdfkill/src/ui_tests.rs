@@ -1063,3 +1063,104 @@ fn date_selected_active_stage_until_and_sheet_setup() {
     assert_eq!(sheet.stages.len(), 2);
     assert_eq!(marker(&app, 1).1, 2);
 }
+
+#[test]
+fn commands_drive_the_open_document() {
+    use serde_json::json;
+    let mut app = app_with(progress_project());
+    let run = |app: &mut App, id: &str, params: serde_json::Value| {
+        let result = viewer_mut(app).execute(id, &params);
+        app.run_steps(2);
+        result
+    };
+
+    let state = run(&mut app, "app.state", json!({})).unwrap();
+    assert_eq!(
+        (&state["pages"], &state["dirty"]),
+        (&json!(2), &json!(false))
+    );
+    let summary = run(&mut app, "progress.summary", json!({})).unwrap();
+    assert_eq!(summary["pages"][0]["percent"], 50);
+
+    let params = json!({
+        "page": 1, "shape": "point", "points": [[200, 520]], "stage": "s1", "date": "5-11-2026"
+    });
+    let added = run(&mut app, "progress.add", params).unwrap();
+    let id = added["id"].as_u64().unwrap();
+    let params = json!({ "ids": [id], "date": "2026-11-08", "stage": "s2" });
+    run(&mut app, "progress.set_date", params).unwrap();
+    let list = run(&mut app, "progress.list", json!({ "page": 1 })).unwrap();
+    let last = list["items"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(
+        (&last["date"], &last["page"]),
+        (&json!("2026-11-08"), &json!(1))
+    );
+    app.get_by_label("4 elemen · 63% selesai");
+
+    let params = json!({ "page": 1, "ratio": 100 });
+    run(&mut app, "takeoff.set_scale", params).unwrap();
+    let params = json!({ "page": 1, "kind": "linear", "points": [[0, 0], [72, 0]] });
+    run(&mut app, "takeoff.add", params).unwrap();
+    let totals = run(&mut app, "takeoff.summary", json!({})).unwrap();
+    assert!((totals["items"][0]["value"].as_f64().unwrap() - 2.54).abs() < 1e-9);
+    // Satu urungkan untuk keduanya.
+    run(&mut app, "edit.undo", json!({})).unwrap();
+    assert!(takeoff(&app).data.measures.is_empty());
+
+    for (id, params) in [
+        (
+            "progress.add",
+            json!({ "page": 3, "shape": "point", "points": [[1, 1]] }),
+        ),
+        (
+            "progress.add",
+            json!({ "page": 1, "shape": "poly", "points": [[1, 1]] }),
+        ),
+        (
+            "progress.set_date",
+            json!({ "ids": [999], "date": "2026-11-08" }),
+        ),
+        ("file.open", json!({ "path": "tidak-ada.pdf" })),
+        ("file.save", json!({ "path": "x.pdf" })),
+        ("hapus.semua", json!({})),
+    ] {
+        assert!(run(&mut app, id, params).is_err(), "{id}");
+    }
+    // Berkas dengan perubahan tidak boleh diganti diam-diam.
+    let other = json!({ "path": sample() });
+    assert!(
+        run(&mut app, "file.open", other)
+            .unwrap_err()
+            .contains("belum disimpan")
+    );
+    // Selama dialog terbuka, hanya membaca.
+    viewer_mut(&mut app).open_sheet_setup();
+    app.run_steps(2);
+    assert!(run(&mut app, "progress.remove", json!({ "ids": [id] })).is_err());
+    assert!(run(&mut app, "progress.list", json!({})).is_ok());
+}
+
+#[test]
+fn export_report_command() {
+    use serde_json::json;
+    let mut app = app_with(progress_project());
+    let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/uji-rekap.xlsx");
+    let _ = std::fs::remove_file(&target);
+    let viewer = viewer_mut(&mut app);
+    let params = json!({ "kind": "progress", "path": target });
+    viewer.execute("report.excel", &params).unwrap();
+    assert!(std::fs::read(&target).unwrap().starts_with(b"PK"));
+    assert!(
+        viewer
+            .execute("report.excel", &params)
+            .unwrap_err()
+            .contains("sudah ada")
+    );
+    let empty = json!({ "kind": "takeoff", "path": target, "overwrite": true });
+    assert!(
+        viewer.execute("report.excel", &empty).is_err(),
+        "belum ada item takeoff"
+    );
+    app.run_steps(3);
+    app.get_by_label("Rekap ke Excel");
+}

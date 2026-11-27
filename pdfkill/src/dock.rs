@@ -8,6 +8,7 @@ use eframe::egui::{
 use crate::icons::{self, Icon};
 use crate::measure::Tool as Active;
 use crate::progress::MarkTool;
+use crate::report::Report;
 use crate::sidebar;
 use crate::takeoff::DimKind;
 use crate::theme::{self, color, palette, tokens};
@@ -38,6 +39,7 @@ pub enum Action {
     Calibrate,
     Mark(MarkTool),
     SheetSetup,
+    Export,
     Ratio,
     Project,
     Fullscreen,
@@ -218,7 +220,7 @@ const ENGINEERING: &[Group] = &[
             SplitTag "Pecah jadi dua sisi",
             Eye "Legenda, warna, persen",
             CalendarFilter "Sampai tanggal",
-            Excel "Rekap dan ekspor",
+            Excel "Rekap dan ekspor" => Export,
         ],
     },
     Group {
@@ -238,7 +240,7 @@ const ENGINEERING: &[Group] = &[
         label: "Laporan",
         tools: tools![
             Estimate "Estimating (RAB)",
-            Excel "Ekspor Excel",
+            Excel "Ekspor Excel" => Export,
             Csv "Ekspor CSV",
             CopyTable "Salin tabel",
             Report "Laporan PDF",
@@ -453,6 +455,11 @@ impl Viewer {
             Action::Dimension => self.set_tool(Active::Dimension(DimKind::Distance)),
             Action::Calibrate => self.set_tool(Active::Calibrate),
             Action::Mark(mark) => self.set_tool(Active::Mark(mark)),
+            // Mengikuti tab yang sedang dibuka.
+            Action::Export => self.ask_export(match self.tab {
+                PanelTab::Takeoff => Report::Takeoff,
+                PanelTab::Progress => Report::Progress,
+            }),
             Action::SheetSetup => {
                 self.show_tab(PanelTab::Progress);
                 self.right_panel = true;

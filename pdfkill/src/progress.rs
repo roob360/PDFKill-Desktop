@@ -244,7 +244,7 @@ impl ColorMode {
 }
 
 /// Jumlah hari sejak 1 Januari 1970 untuk tanggal yang sudah sah.
-fn day_number(iso: &str) -> i64 {
+pub(crate) fn day_number(iso: &str) -> i64 {
     let number = |a: usize, b: usize| iso[a..b].parse::<i64>().unwrap_or_default();
     let (mut year, month, day) = (number(0, 4), number(5, 7), number(8, 10));
     year -= i64::from(month <= 2);

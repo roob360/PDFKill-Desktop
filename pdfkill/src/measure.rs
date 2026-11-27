@@ -1069,7 +1069,7 @@ impl Viewer {
         }
     }
 
-    fn forget_missing_marks(&mut self) {
+    pub(crate) fn forget_missing_marks(&mut self) {
         if let Some(project) = &self.project {
             self.marks
                 .selected

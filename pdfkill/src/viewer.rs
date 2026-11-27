@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
 use hayro::kurbo;
 
+use crate::control;
 use crate::measure::{Drawing, Projection, Tool};
 use crate::panel::{Dialogs, Toast};
 use crate::progress_view::ProgressView;
@@ -113,6 +114,8 @@ pub struct Viewer {
     pub(crate) marks: ProgressView,
     pub(crate) drawing: Drawing,
     pub(crate) dialogs: Dialogs,
+    /// Server kendali luar; `None` bila tidak diminta.
+    pub(crate) control: Option<control::Server>,
     pub(crate) toast: Option<Toast>,
     pub(crate) right_panel: bool,
     pub(crate) pending: Option<Pending>,
@@ -178,6 +181,7 @@ impl Viewer {
             marks: ProgressView::default(),
             drawing: Drawing::default(),
             dialogs: Dialogs::default(),
+            control: None,
             toast: None,
             right_panel: true,
             pending: None,
@@ -394,21 +398,13 @@ impl Viewer {
 
     /// Simpan ke `.pkp`. `ask` memaksa memilih berkas. `false` bila batal atau gagal.
     pub(crate) fn save(&mut self, ask: bool) -> bool {
-        let pages = self.sizes.len();
-        let name = self.name.clone();
-        let Some(project) = &mut self.project else {
+        let Some(project) = &self.project else {
             return false;
         };
-        let pdf_name = project.pdf_name().map_or_else(
-            || {
-                let stem = Path::new(&name).file_stem().unwrap_or_default();
-                format!("{}.pdf", stem.to_string_lossy())
-            },
-            str::to_owned,
-        );
         let current = project.path.clone().filter(|_| !ask);
+        let name = &self.name;
         let Some(path) = current.or_else(|| {
-            let stem = Path::new(&name).file_stem().unwrap_or_default();
+            let stem = Path::new(name).file_stem().unwrap_or_default();
             rfd::FileDialog::new()
                 .add_filter("Proyek PDFKill", &["pkp"])
                 .set_file_name(format!("{}.pkp", stem.to_string_lossy()))
@@ -416,18 +412,27 @@ impl Viewer {
         }) else {
             return false;
         };
-        match project.save(&path, &pdf_name, pages) {
-            Ok(()) => {
-                self.forget_recovery();
-                self.name = file_name(&path);
-                self.toast("Proyek disimpan".into(), false);
-                true
-            }
+        match self.write_project(&path) {
+            Ok(()) => true,
             Err(error) => {
                 self.toast(format!("Gagal menyimpan: {error}"), false);
                 false
             }
         }
+    }
+
+    /// Tulis proyek ke `path` yang sudah dipastikan.
+    pub(crate) fn write_project(&mut self, path: &Path) -> Result<(), String> {
+        let pages = self.sizes.len();
+        let stem = Path::new(&self.name).file_stem().unwrap_or_default();
+        let fallback = format!("{}.pdf", stem.to_string_lossy());
+        let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+        let pdf_name = project.pdf_name().map_or(fallback, str::to_owned);
+        project.save(path, &pdf_name, pages)?;
+        self.forget_recovery();
+        self.name = file_name(path);
+        self.toast("Proyek disimpan".into(), false);
+        Ok(())
     }
 
     pub(crate) fn send(&self, request: Request) {
@@ -900,6 +905,33 @@ impl Viewer {
         }
     }
 
+    pub(crate) fn start_control(&mut self, port: u16, ctx: &egui::Context) {
+        let started = control::info_path().and_then(|info| control::serve(port, ctx.clone(), info));
+        match started {
+            Ok(server) => {
+                self.toast(format!("Kendali luar aktif di port {}", server.port), false);
+                self.control = Some(server);
+            }
+            Err(error) => self.toast(format!("Kendali luar gagal: {error}"), false),
+        }
+    }
+
+    /// Kerjakan perintah yang datang dari CLI atau MCP.
+    fn answer_control(&mut self, ctx: &egui::Context) {
+        let Some(server) = &self.control else {
+            return;
+        };
+        let calls: Vec<control::Call> = server.calls.try_iter().collect();
+        for call in calls {
+            if Instant::now() > call.deadline {
+                continue;
+            }
+            let result = self.execute(&call.id, &call.params);
+            let _ = call.reply.send(result);
+            ctx.request_repaint();
+        }
+    }
+
     /// Satu bingkai antarmuka. Terpisah dari `eframe::App` agar bisa diuji tanpa jendela.
     pub(crate) fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
@@ -907,6 +939,7 @@ impl Viewer {
             self.record_start(&ctx);
         }
         self.receive(&ctx);
+        self.answer_control(&ctx);
         self.guard_quit(&ctx);
         self.shortcuts(&ctx);
         let t = palette(&ctx);

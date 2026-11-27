@@ -10,6 +10,7 @@ use eframe::egui::{
 use crate::icons::{self, Icon};
 use crate::measure::{Tool, swatch};
 use crate::progress_dialog::SheetForm;
+use crate::report::Report;
 use crate::takeoff::{
     DimKind, Item, Kind, Unit, format_number, format_quantity, parse_length, parse_ratio,
     polyline_length, ratio_of,
@@ -253,6 +254,11 @@ impl Viewer {
             if ui.add_enabled(has_items, button).clicked() {
                 ui.ctx().copy_text(self.table());
                 self.toast("Tabel disalin".into(), false);
+            }
+            let button = egui::Button::new("Ekspor Excel")
+                .min_size(vec2(ui.available_width(), tokens::CONTROL_MD));
+            if ui.add_enabled(has_items, button).clicked() {
+                self.ask_export(Report::Takeoff);
             }
         });
     }

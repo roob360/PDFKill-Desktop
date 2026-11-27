@@ -124,6 +124,13 @@ impl Viewer {
                 if icons::button(ui, Icon::Search, "Cari (Ctrl+F)", open, has_document).clicked() {
                     self.open_find();
                 }
+                // Selalu tampak selama aplikasi bisa disuruh dari luar.
+                if let Some(server) = &self.control {
+                    ui.label(
+                        egui::RichText::new(format!("Kendali luar :{}", server.port))
+                            .color(color(t.warning)),
+                    );
+                }
             });
         });
     }

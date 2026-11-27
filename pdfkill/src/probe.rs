@@ -252,3 +252,20 @@ pub fn progress(file: &Path) -> Result<(), String> {
     println!("{}", serde_json::Value::from(rows));
     Ok(())
 }
+
+/// Tulis rekap Excel progres dan takeoff, serta isi selnya sebagai JSON untuk dibandingkan.
+pub fn report(file: &Path, out: &Path) -> Result<(), String> {
+    use crate::report::{progress_sheets, takeoff_sheets};
+    std::fs::create_dir_all(out).map_err(text)?;
+    let opened = crate::project::Opened::load(file)?;
+    for (name, sheets) in [
+        ("progres", progress_sheets(&opened.progress)),
+        ("takeoff", takeoff_sheets(&opened.takeoff)),
+    ] {
+        let json = serde_json::to_string(&sheets).map_err(text)?;
+        std::fs::write(out.join(format!("{name}.json")), json).map_err(text)?;
+        let bytes = crate::xlsx::build(&sheets);
+        std::fs::write(out.join(format!("{name}.xlsx")), bytes).map_err(text)?;
+    }
+    Ok(())
+}
