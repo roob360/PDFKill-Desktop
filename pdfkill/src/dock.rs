@@ -6,6 +6,7 @@ use eframe::egui::{
 };
 
 use crate::icons::{self, Icon};
+use crate::measure::Tool as Active;
 use crate::sidebar;
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::{Mode, Viewer};
@@ -22,6 +23,13 @@ const ROWS_PER_COLUMN: usize = 10;
 pub enum Action {
     Select,
     Hand,
+    Count,
+    Linear,
+    Area,
+    Deduct,
+    Calibrate,
+    Ratio,
+    Project,
     Fullscreen,
 }
 
@@ -128,9 +136,9 @@ const ENGINEERING: &[Group] = &[
         icon: Icon::Scale,
         label: "Siapkan",
         tools: tools![
-            SaveBox "Proyek .pkp",
-            Scale "Kalibrasi skala",
-            Ratio "Skala 1:n",
+            SaveBox "Proyek .pkp" => Project,
+            Scale "Kalibrasi skala" => Calibrate,
+            Ratio "Skala 1:n" => Ratio,
             Search "Deteksi skala",
             Verify "Verifikasi skala",
             ZoomArea "Region berskala",
@@ -147,16 +155,16 @@ const ENGINEERING: &[Group] = &[
         icon: Icon::Ruler,
         label: "Ukur",
         tools: tools![
-            Count "Hitung",
-            Linear "Garis",
-            Area "Luas",
+            Count "Hitung" => Count,
+            Linear "Garis" => Linear,
+            Area "Luas" => Area,
             Segment "Ruas",
             Circle "Lingkaran",
             Arc "Busur",
             Diameter "Diameter",
             Angle "Sudut",
             Dimension "Dimensi",
-            Deduct "Deduct",
+            Deduct "Deduct" => Deduct,
             Area "Segitiga 3 sisi",
             CutFill "Galian dan timbunan",
             Slope "Kemiringan",
@@ -254,10 +262,10 @@ fn favourites(mode: Mode) -> &'static [Tool] {
             Crop "Pangkas",
         ],
         Mode::Engineering => tools![
-            Linear "Garis",
-            Area "Luas",
-            Count "Hitung",
-            Deduct "Deduct",
+            Linear "Garis" => Linear,
+            Area "Luas" => Area,
+            Count "Hitung" => Count,
+            Deduct "Deduct" => Deduct,
         ],
     }
 }
@@ -399,17 +407,32 @@ impl Viewer {
     }
 
     fn is_active(&self, action: Option<Action>) -> bool {
+        let tool = self.drawing.tool;
         match action {
-            Some(Action::Select) => !self.hand,
-            Some(Action::Hand) => self.hand,
+            Some(Action::Select) => tool == Active::Select,
+            Some(Action::Hand) => tool == Active::Hand,
+            Some(Action::Count) => tool == Active::Count,
+            Some(Action::Linear) => tool == Active::Linear,
+            Some(Action::Area) => tool == Active::Area,
+            Some(Action::Calibrate) => tool == Active::Calibrate,
+            Some(Action::Deduct) => self.drawing.deduct,
             _ => false,
         }
     }
 
     fn run(&mut self, ctx: &egui::Context, action: Action) {
         match action {
-            Action::Select => self.hand = false,
-            Action::Hand => self.hand = true,
+            Action::Select => self.set_tool(Active::Select),
+            Action::Hand => self.set_tool(Active::Hand),
+            Action::Count => self.set_tool(Active::Count),
+            Action::Linear => self.set_tool(Active::Linear),
+            Action::Area => self.set_tool(Active::Area),
+            Action::Calibrate => self.set_tool(Active::Calibrate),
+            Action::Deduct => self.drawing.deduct = !self.drawing.deduct,
+            Action::Ratio => self.open_ratio(),
+            Action::Project => {
+                self.save(false);
+            }
             Action::Fullscreen => {
                 let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
@@ -493,9 +516,16 @@ impl Viewer {
         separator(ui);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            for (icon, hint) in [(Icon::Undo, "Urungkan"), (Icon::Redo, "Ulangi")] {
-                let hint = format!("{hint}: belum ada");
-                icons::sized_button(ui, 28.0, icon, &hint, false, false);
+            let takeoff = self.project.as_ref().map(|p| &p.takeoff);
+            let undo = takeoff.is_some_and(|t| t.can_undo()) || !self.drawing.points.is_empty();
+            let redo = takeoff.is_some_and(|t| t.can_redo());
+            let side = 28.0;
+            if icons::sized_button(ui, side, Icon::Undo, "Urungkan (Ctrl+Z)", false, undo).clicked()
+            {
+                self.undo();
+            }
+            if icons::sized_button(ui, side, Icon::Redo, "Ulangi (Ctrl+Y)", false, redo).clicked() {
+                self.redo();
             }
         });
     }

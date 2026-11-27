@@ -2,14 +2,19 @@
 //! Ctrl+F cari teks (Enter = berikutnya, Esc = tutup). F9 snap, tahan Alt untuk mematikan sesaat.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
+use std::time::SystemTime;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
 use hayro::kurbo;
 
+use crate::measure::{Drawing, Projection, Tool};
+use crate::panel::{Dialogs, Toast};
+use crate::project::{self, Opened};
+use crate::recovery;
 use crate::render::Region;
 use crate::sidebar::Sidebar;
 use crate::snap::{Kind, SnapIndex};
@@ -22,14 +27,18 @@ const SETTLE: Duration = Duration::from_millis(150);
 /// Lebihan render di tiap sisi (piksel) agar geser kecil tidak kosong.
 const MARGIN: f64 = 256.0;
 const MAX_SIDE: f64 = 8192.0;
-/// Jarak tangkap snap dalam titik layar.
-const SNAP_RADIUS: f64 = 10.0;
-
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
     Read,
     Edit,
     Engineering,
+}
+
+/// Tindakan yang menunggu jawaban "simpan perubahan?".
+pub(crate) enum Pending {
+    Close,
+    Open(PathBuf),
+    Quit,
 }
 
 #[derive(Default)]
@@ -47,7 +56,7 @@ pub(crate) struct Find {
 }
 
 /// Bentuk dan warna penanda sesuai `desain/README.md`.
-fn marker(painter: &egui::Painter, at: Pos2, kind: Kind) {
+pub(crate) fn marker(painter: &egui::Painter, at: Pos2, kind: Kind) {
     let r = 6.0;
     let p = |x: f32, y: f32| at + vec2(x, y);
     let (color, lines) = match kind {
@@ -89,16 +98,31 @@ pub struct Viewer {
     requests: Sender<Request>,
     replies: Receiver<Reply>,
     pub(crate) name: String,
-    pub(crate) path: Option<PathBuf>,
+    pub(crate) project: Option<Opened>,
+    pub(crate) drawing: Drawing,
+    pub(crate) dialogs: Dialogs,
+    pub(crate) toast: Option<Toast>,
+    pub(crate) right_panel: bool,
+    pub(crate) pending: Option<Pending>,
+    /// Jendela boleh ditutup tanpa bertanya lagi.
+    quitting: bool,
+    /// Folder salinan pemulihan; `None` mematikannya.
+    pub(crate) recovery_folder: Option<PathBuf>,
+    /// Salinan yang ditemukan saat berkas dibuka, menunggu jawaban.
+    pub(crate) recoverable: Option<recovery::Entry>,
+    /// Revisi yang sudah punya salinan pemulihan.
+    recorded: Option<u64>,
     pub(crate) sidebar: Sidebar,
     /// Ukuran kanvas bingkai terakhir.
     view: Vec2,
+    /// Letak kanvas bingkai terakhir.
+    pub(crate) canvas_rect: Rect,
     /// Halaman masih pas jendela; ikut disesuaikan bila ruang berubah.
     fitted: bool,
     /// Lebar dan tinggi ruang halaman bingkai terakhir.
     room: (f32, f32),
     pub(crate) sizes: Vec<(f32, f32)>,
-    tops: Vec<f64>,
+    pub(crate) tops: Vec<f64>,
     tiles: HashMap<usize, Tile>,
     /// Titik dokumen yang ada di tengah kanvas.
     pub(crate) center: (f64, f64),
@@ -113,8 +137,6 @@ pub struct Viewer {
     pub(crate) first_page: Option<Duration>,
     pub(crate) last_render: Option<Duration>,
     pub(crate) mode: Mode,
-    /// Alat Geser aktif (selain itu Pilih).
-    pub(crate) hand: bool,
     /// Kelompok dock yang flyout-nya terbuka.
     pub(crate) flyout: Option<usize>,
     pub(crate) pinned: bool,
@@ -122,8 +144,8 @@ pub struct Viewer {
     pub(crate) diagnostics: bool,
     document: u64,
     pub(crate) snap_on: bool,
-    snaps: HashMap<usize, Arc<SnapIndex>>,
-    analyzing: Option<usize>,
+    pub(crate) snaps: HashMap<usize, Arc<SnapIndex>>,
+    pub(crate) analyzing: Option<usize>,
     pub(crate) find: Find,
 }
 
@@ -134,9 +156,19 @@ impl Viewer {
             requests,
             replies,
             name: String::new(),
-            path: None,
+            project: None,
+            drawing: Drawing::default(),
+            dialogs: Dialogs::default(),
+            toast: None,
+            right_panel: true,
+            pending: None,
+            quitting: false,
+            recovery_folder: recovery::default_folder(),
+            recoverable: None,
+            recorded: None,
             sidebar: Sidebar::default(),
             view: Vec2::ZERO,
+            canvas_rect: Rect::NOTHING,
             fitted: false,
             room: (0.0, 0.0),
             sizes: Vec::new(),
@@ -151,7 +183,6 @@ impl Viewer {
             opened_at: None,
             read_ms: None,
             mode: Mode::Read,
-            hand: false,
             flyout: None,
             pinned: false,
             about: false,
@@ -172,17 +203,22 @@ impl Viewer {
 
     pub(crate) fn choose_file(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("PDF", &["pdf"])
+            .add_filter("PDF atau proyek PDFKill", &["pdf", "pkp"])
             .pick_file()
         {
-            self.open(path);
+            self.request_open(path);
         }
     }
 
     /// Kosongkan semua yang menyangkut dokumen sekarang.
     fn reset(&mut self) {
         self.name.clear();
-        self.path = None;
+        self.project = None;
+        self.drawing = Drawing::default();
+        self.dialogs = Dialogs::default();
+        self.toast = None;
+        self.recoverable = None;
+        self.recorded = None;
         self.sidebar.reset();
         self.sizes.clear();
         self.tops.clear();
@@ -204,20 +240,164 @@ impl Viewer {
 
     pub(crate) fn open(&mut self, path: PathBuf) {
         self.reset();
-        self.name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
+        let opened = match Opened::load(&path) {
+            Ok(opened) => opened,
+            Err(error) => {
+                self.error = Some(format!("Gagal membuka: {error}"));
+                return;
+            }
+        };
+        self.name = file_name(&path);
+        if project::is_project(&path) {
+            self.mode = Mode::Engineering;
+        }
         self.opened_at = Some(Instant::now());
-        self.path = Some(path.clone());
         self.center = (0.0, 0.0);
-        let _ = self.requests.send(Request::Open(path, self.document));
+        let _ = self
+            .requests
+            .send(Request::Open(opened.pdf.clone(), self.document));
+        self.recoverable = self
+            .recovery_folder
+            .as_deref()
+            .and_then(|folder| recovery::read(folder, &path));
+        self.project = Some(opened);
     }
 
     pub(crate) fn close(&mut self) {
         self.reset();
         let _ = self.requests.send(Request::Close);
+    }
+
+    fn dirty(&self) -> bool {
+        self.project.as_ref().is_some_and(Opened::dirty)
+    }
+
+    /// Buka berkas lain; bertanya dulu bila ada perubahan yang belum disimpan.
+    pub(crate) fn request_open(&mut self, path: PathBuf) {
+        if self.dirty() {
+            self.pending = Some(Pending::Open(path));
+            self.dialogs.unsaved = true;
+        } else {
+            self.open(path);
+        }
+    }
+
+    pub(crate) fn request_close(&mut self) {
+        if self.dirty() {
+            self.pending = Some(Pending::Close);
+            self.dialogs.unsaved = true;
+        } else {
+            self.close();
+        }
+    }
+
+    /// Tulis salinan pemulihan setiap kali takeoff berubah. Berkasnya kecil (tanpa PDF).
+    fn record_recovery(&mut self) {
+        // Jangan menimpa salinan lama sebelum pengguna menjawab.
+        if self.recoverable.is_some() {
+            return;
+        }
+        let (Some(folder), Some(project)) = (&self.recovery_folder, &self.project) else {
+            return;
+        };
+        let revision = project.takeoff.revision;
+        if !project.dirty() || self.recorded == Some(revision) {
+            return;
+        }
+        let entry = recovery::Entry {
+            source: project.source_path.clone(),
+            written: project::iso_time(SystemTime::now()),
+            takeoff: project.takeoff.data.clone(),
+        };
+        let result = recovery::write(folder, &entry);
+        self.recorded = Some(revision);
+        if let Err(error) = result {
+            self.toast(format!("Salinan pemulihan gagal: {error}"), false);
+        }
+    }
+
+    /// Hapus salinan pemulihan dokumen sekarang (sudah disimpan atau sengaja dibuang).
+    pub(crate) fn forget_recovery(&mut self) {
+        if let (Some(folder), Some(project)) = (&self.recovery_folder, &self.project) {
+            recovery::remove(folder, &project.source_path);
+        }
+        self.recorded = None;
+    }
+
+    /// Jawaban atas tawaran pemulihan.
+    pub(crate) fn answer_recovery(&mut self, restore: bool) {
+        let Some(entry) = self.recoverable.take() else {
+            return;
+        };
+        if restore {
+            if let Some(project) = &mut self.project {
+                project.restore(entry.takeoff);
+                self.mode = Mode::Engineering;
+                self.toast("Takeoff dipulihkan; simpan agar tidak hilang".into(), false);
+            }
+        } else {
+            self.forget_recovery();
+        }
+    }
+
+    /// Jalankan tindakan yang tadi ditunda.
+    pub(crate) fn proceed(&mut self, ctx: &egui::Context) {
+        match self.pending.take() {
+            Some(Pending::Close) => self.close(),
+            Some(Pending::Open(path)) => self.open(path),
+            Some(Pending::Quit) => {
+                self.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            None => {}
+        }
+    }
+
+    /// Tahan penutupan jendela selama ada perubahan.
+    fn guard_quit(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested()) && self.dirty() && !self.quitting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.pending = Some(Pending::Quit);
+            self.dialogs.unsaved = true;
+        }
+    }
+
+    /// Simpan ke `.pkp`. `ask` memaksa memilih berkas. `false` bila batal atau gagal.
+    pub(crate) fn save(&mut self, ask: bool) -> bool {
+        let pages = self.sizes.len();
+        let name = self.name.clone();
+        let Some(project) = &mut self.project else {
+            return false;
+        };
+        let pdf_name = project.pdf_name().map_or_else(
+            || {
+                let stem = Path::new(&name).file_stem().unwrap_or_default();
+                format!("{}.pdf", stem.to_string_lossy())
+            },
+            str::to_owned,
+        );
+        let current = project.path.clone().filter(|_| !ask);
+        let Some(path) = current.or_else(|| {
+            let stem = Path::new(&name).file_stem().unwrap_or_default();
+            rfd::FileDialog::new()
+                .add_filter("Proyek PDFKill", &["pkp"])
+                .set_file_name(format!("{}.pkp", stem.to_string_lossy()))
+                .save_file()
+        }) else {
+            return false;
+        };
+        match project.save(&path, &pdf_name, pages) {
+            Ok(()) => {
+                self.forget_recovery();
+                self.name = file_name(&path);
+                self.toast("Proyek disimpan".into(), false);
+                true
+            }
+            Err(error) => {
+                self.toast(format!("Gagal menyimpan: {error}"), false);
+                false
+            }
+        }
     }
 
     pub(crate) fn send(&self, request: Request) {
@@ -357,7 +537,7 @@ impl Viewer {
 
     fn fit(&mut self, page: usize, view: Vec2) {
         let (w, h) = self.sizes[page];
-        let width = (view.x - self.left_inset()).max(100.0);
+        let width = (view.x - self.left_inset() - self.right_inset()).max(100.0);
         self.zoom = ((width as f64 / w as f64).min(view.y as f64 / h as f64) * 0.96).max(0.02);
         self.center = (0.0, self.tops[page] + h as f64 / 2.0);
         self.zoomed_at = Instant::now() - SETTLE;
@@ -420,9 +600,10 @@ impl Viewer {
         };
     }
 
-    /// Titik layar yang menampilkan `center`: tengah ruang di kanan dock.
+    /// Titik layar yang menampilkan `center`: tengah ruang di antara dock dan panel kanan.
     pub(crate) fn focus_point(&self, view: Rect) -> Pos2 {
-        view.center() + vec2(self.left_inset().min(view.width() - 100.0) / 2.0, 0.0)
+        let shift = (self.left_inset() - self.right_inset()) / 2.0;
+        view.center() + vec2(shift, 0.0)
     }
 
     fn input(&mut self, ui: &egui::Ui, response: &egui::Response, view: Rect) {
@@ -442,7 +623,7 @@ impl Viewer {
             self.center.0 -= scroll.x as f64 / self.zoom;
             self.center.1 -= scroll.y as f64 / self.zoom;
         }
-        if response.dragged() {
+        if response.dragged() && self.drawing.drag.is_none() {
             let drag = response.drag_delta();
             self.center.0 -= drag.x as f64 / self.zoom;
             self.center.1 -= drag.y as f64 / self.zoom;
@@ -493,13 +674,25 @@ impl Viewer {
             self.fit(page, view.size());
         }
         self.view = view.size();
+        self.canvas_rect = view;
         // Panel dibuka, flyout disematkan, atau jendela diubah ukurannya.
-        let room = (view.width() - self.left_inset(), view.height());
+        let room = (
+            view.width() - self.left_inset() - self.right_inset(),
+            view.height(),
+        );
         if self.fitted && room != self.room {
             let page = self.page_at(self.center.1);
             self.fit(page, view.size());
         }
         self.room = room;
+        let before = Projection {
+            focus: self.focus_point(view),
+            center: self.center,
+            zoom: self.zoom,
+        };
+        if !self.dialogs.any_open() {
+            self.measure_input(ui, &response, &before);
+        }
         self.input(ui, &response, view);
 
         let painter = ui.painter_at(view);
@@ -507,7 +700,7 @@ impl Viewer {
         let ppp = ui.ctx().pixels_per_point() as f64;
         let scale = (self.zoom * ppp) as f32;
         let focus = self.focus_point(view);
-        if response.hovered() && self.hand {
+        if response.hovered() && self.drawing.tool == Tool::Hand {
             ui.ctx().set_cursor_icon(if response.dragged() {
                 egui::CursorIcon::Grabbing
             } else {
@@ -622,28 +815,12 @@ impl Viewer {
             }
         }
 
-        // Penanda snap di halaman bawah kursor.
-        let (pointer, alt) = ui.input(|i| (i.pointer.hover_pos(), i.modifiers.alt));
-        let snapping = self.mode == Mode::Engineering && self.snap_on && !alt;
-        if let Some(pointer) = pointer.filter(|_| snapping && response.hovered()) {
-            let at = pointer - focus;
-            let doc_x = self.center.0 + at.x as f64 / self.zoom;
-            let doc_y = self.center.1 + at.y as f64 / self.zoom;
-            let page = self.page_at(doc_y);
-            let (w, h) = self.sizes[page];
-            let p = kurbo::Point::new(doc_x + w as f64 / 2.0, doc_y - self.tops[page]);
-            if (0.0..=w as f64).contains(&p.x) && (0.0..=h as f64).contains(&p.y) {
-                if let Some(index) = self.snaps.get(&page) {
-                    if let Some((q, kind)) = index.nearest(p, SNAP_RADIUS / self.zoom) {
-                        let at = to_screen(q.x - w as f64 / 2.0, self.tops[page] + q.y);
-                        marker(&painter, at, kind);
-                    }
-                } else if self.analyzing != Some(page) {
-                    self.analyzing = Some(page);
-                    let _ = self.requests.send(Request::Analyze(page));
-                }
-            }
-        }
+        let projection = Projection {
+            focus,
+            center: self.center,
+            zoom: self.zoom,
+        };
+        self.draw_measures(ui, &painter, &response, &projection, first..=last);
 
         self.snaps.retain(|&page, _| (first..=last).contains(&page));
         self.tiles.retain(|&page, _| (first..=last).contains(&page));
@@ -669,6 +846,7 @@ impl Viewer {
     pub(crate) fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.receive(&ctx);
+        self.guard_quit(&ctx);
         self.shortcuts(&ctx);
         let t = palette(&ctx);
         let bar = egui::Frame::new().fill(color(t.surface));
@@ -690,6 +868,9 @@ impl Viewer {
             if !self.sizes.is_empty() {
                 self.canvas(ui);
                 self.sidebar_panel(ui, area);
+                self.takeoff_panel(ui, area);
+                self.tool_pill(ui, area);
+                self.toast_pill(ui, area);
                 self.dock(ui, area);
                 self.bottom_pills(ui, area);
                 self.find_box(ui, area);
@@ -700,5 +881,14 @@ impl Viewer {
             }
         });
         self.about_dialog(&ctx);
+        self.takeoff_dialogs(&ctx);
+        self.record_recovery();
     }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }

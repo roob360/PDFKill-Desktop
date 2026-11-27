@@ -6,12 +6,13 @@ use eframe::egui::{
 };
 
 use crate::icons::{self, Icon};
+use crate::measure::Tool;
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::{Mode, Viewer};
 
 const MENU_WIDTH: f32 = 240.0;
 
-fn floating(ui: &Ui) -> Frame {
+pub(crate) fn floating(ui: &Ui) -> Frame {
     let t = palette(ui.ctx());
     Frame::new()
         .fill(color(t.surface))
@@ -85,12 +86,18 @@ impl Viewer {
                     .corner_radius(CornerRadius::same(tokens::RADIUS_CONTROL as u8))
                     .inner_margin(Margin::symmetric(12, 5))
                     .show(ui, |ui| {
-                        ui.add(egui::Label::new(&self.name).selectable(false));
+                        let dirty = self.project.as_ref().is_some_and(|p| p.dirty());
+                        let title = if dirty {
+                            format!("{} ●", self.name)
+                        } else {
+                            self.name.clone()
+                        };
+                        ui.add(egui::Label::new(title).selectable(false));
                         let x = egui::Button::new("×").frame(false);
                         close = ui.add(x).on_hover_text("Tutup dokumen").clicked();
                     });
                 if close {
-                    self.close();
+                    self.request_close();
                 }
             }
             if icons::button(ui, Icon::Plus, "Buka berkas (Ctrl+O)", false, true).clicked() {
@@ -98,13 +105,11 @@ impl Viewer {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(tokens::SPACE_4);
-                icons::button(
-                    ui,
-                    Icon::PanelRight,
-                    "Panel kanan (belum ada)",
-                    false,
-                    false,
-                );
+                let can = self.mode == Mode::Engineering && self.project.is_some();
+                let shown = self.takeoff_shown();
+                if icons::button(ui, Icon::PanelRight, "Panel Takeoff", shown, can).clicked() {
+                    self.right_panel = !self.right_panel;
+                }
                 let has_pages = !self.sizes.is_empty();
                 let shown = self.sidebar.shown;
                 if icons::button(ui, Icon::PanelLeft, "Panel lembar", shown, has_pages).clicked() {
@@ -126,6 +131,11 @@ impl Viewer {
             self.mode = mode;
             // Daftar kelompok berbeda tiap mode.
             self.flyout = None;
+            // Alat ukur hanya ada di Engineering.
+            self.drawing.cancel();
+            if mode != Mode::Engineering && self.drawing.tool.places_points() {
+                self.drawing.tool = Tool::Select;
+            }
         }
     }
 
@@ -166,8 +176,13 @@ impl Viewer {
             if menu_row(ui, Icon::Open, "Buka…", "Ctrl O", false, true) {
                 self.choose_file();
             }
-            menu_row(ui, Icon::Save, "Simpan", "Ctrl S", false, false);
-            menu_row(ui, Icon::SaveAs, "Simpan sebagai…", "", false, false);
+            let can = self.project.is_some();
+            if menu_row(ui, Icon::Save, "Simpan", "Ctrl S", false, can) {
+                self.save(false);
+            }
+            if menu_row(ui, Icon::SaveAs, "Simpan sebagai…", "", false, can) {
+                self.save(true);
+            }
             menu_row(ui, Icon::Print, "Cetak…", "Ctrl P", false, false);
             ui.separator();
             menu_row(ui, Icon::Gear, "Pengaturan", "Ctrl ,", false, false);
@@ -189,7 +204,7 @@ impl Viewer {
         ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
             ui.label(egui::RichText::new("Buka dokumen").font(theme::strong(tokens::FONT_DISPLAY)));
             ui.label(
-                egui::RichText::new("Seret PDF ke mana saja di jendela ini.")
+                egui::RichText::new("Seret PDF atau proyek .pkp ke mana saja di jendela ini.")
                     .color(color(t.text_2)),
             );
             ui.add_space(tokens::SPACE_3);
@@ -332,7 +347,15 @@ impl Viewer {
 
     pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {
         use egui::Key;
+        let escape_used = self.measure_keys(ctx);
+        if self.dialogs.any_open() || self.recoverable.is_some() {
+            return;
+        }
         let pressed = |key| ctx.input(|i| i.modifiers.command && i.key_pressed(key));
+        if pressed(Key::S) && self.project.is_some() {
+            let ask = ctx.input(|i| i.modifiers.shift);
+            self.save(ask);
+        }
         for (key, mode) in [
             (Key::Num1, Mode::Read),
             (Key::Num2, Mode::Edit),
@@ -364,13 +387,17 @@ impl Viewer {
                     .dropped_files
                     .iter()
                     .map(|f| f.path().to_path_buf())
-                    .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))),
+                    .find(|p| {
+                        p.extension().is_some_and(|e| {
+                            e.eq_ignore_ascii_case("pdf") || e.eq_ignore_ascii_case("pkp")
+                        })
+                    }),
             )
         });
         // Esc bertahap: tutup flyout dulu, baru kotak cari.
-        if escape && self.flyout.is_some() && !self.pinned {
+        if escape && !escape_used && self.flyout.is_some() && !self.pinned {
             self.flyout = None;
-        } else if escape && self.find.open {
+        } else if escape && !escape_used && self.find.open {
             self.close_find();
         }
         if snap && self.mode == Mode::Engineering {
@@ -380,7 +407,7 @@ impl Viewer {
             self.diagnostics = !self.diagnostics;
         }
         if let Some(path) = dropped {
-            self.open(path);
+            self.request_open(path);
         }
     }
 }

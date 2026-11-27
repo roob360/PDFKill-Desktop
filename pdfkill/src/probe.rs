@@ -10,6 +10,7 @@ use hayro::kurbo::Point;
 use serde_json::json;
 
 use crate::snap::SnapIndex;
+use crate::takeoff::{Data, Takeoff};
 use crate::{edit, extract, merge, outline, pkp};
 
 fn text(e: impl std::fmt::Display) -> String {
@@ -176,10 +177,44 @@ pub fn combine(files: &[PathBuf]) -> Result<(), String> {
 
 /// Cetak daftar isi sebagai JSON `[[tingkat, judul, halaman]]` untuk dibandingkan.
 pub fn contents(file: &Path) -> Result<(), String> {
-    let list: Vec<_> = outline::load(file)?
+    let list: Vec<_> = outline::load(&std::fs::read(file).map_err(text)?)?
         .into_iter()
         .map(|e| json!([e.depth + 1, e.title, e.page.map_or(-1, |p| p as i64 + 1)]))
         .collect();
     println!("{}", serde_json::Value::from(list));
     Ok(())
+}
+
+/// Total tiap item takeoff dari `.pkp` sebagai JSON, untuk dibandingkan dengan aplikasi lama.
+/// Nama item tidak dicetak.
+pub fn totals(file: &Path) -> Result<(), String> {
+    let project = pkp::decode(&std::fs::read(file).map_err(text)?)?;
+    let data: Data = serde_json::from_value(project.data["takeoff"].clone()).map_err(text)?;
+    let takeoff = Takeoff::new(data);
+    let rows: Vec<_> = takeoff
+        .data
+        .items
+        .iter()
+        .map(|item| {
+            let t = takeoff.totals(item.id);
+            json!({
+                "id": item.id, "count": t.count, "unscaled": t.unscaled, "gross": t.gross,
+                "deduct": t.deduct, "value": t.value, "wallArea": t.wall_area, "volume": t.volume,
+                "perimeter": t.perimeter, "final": t.amount,
+                "finalUnit": t.unit.map(|u| u.label()), "order": t.order,
+            })
+        })
+        .collect();
+    println!("{}", serde_json::Value::from(rows));
+    Ok(())
+}
+
+/// Buka `.pkp` lalu simpan lagi lewat jalur aplikasi, untuk dibandingkan.
+pub fn resave(file: &Path, out: &Path) -> Result<(), String> {
+    let mut opened = crate::project::Opened::load(file)?;
+    let name = opened.pdf_name().unwrap_or("dokumen.pdf").to_owned();
+    let pages = Pdf::new(opened.pdf.to_vec())
+        .map(|p| p.pages().len())
+        .unwrap_or(1);
+    opened.save(out, &name, pages)
 }

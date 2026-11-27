@@ -1,6 +1,5 @@
 //! Thread kerja: render, analisis snap, dan cari teks. Dokumen hidup di sini agar UI tidak macet.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread;
@@ -14,6 +13,7 @@ use hayro::hayro_syntax::page::Page;
 use hayro::kurbo::Rect;
 
 use crate::extract;
+use crate::project::Bytes;
 use crate::render::{Region, render_region};
 use crate::sidebar::THUMB;
 use crate::snap::SnapIndex;
@@ -27,7 +27,7 @@ pub struct Job {
 
 pub enum Request {
     /// Nomor dokumen dipakai untuk mengenali hasil analisis yang sudah usang.
-    Open(PathBuf, u64),
+    Open(Bytes, u64),
     /// Daftar pekerjaan terbaru; menggantikan daftar sebelumnya.
     Want(Vec<Job>),
     /// Halaman yang thumbnail-nya diperlukan (menggantikan daftar sebelumnya), dan
@@ -101,20 +101,17 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
 
     let mut next_open = None;
     loop {
-        let (path, document) = match next_open.take() {
+        let (bytes, document) = match next_open.take() {
             Some(open) => open,
             None => match requests.recv() {
-                Ok(Request::Open(path, document)) => (path, document),
+                Ok(Request::Open(bytes, document)) => (bytes, document),
                 Ok(_) => continue,
                 Err(_) => return,
             },
         };
 
         let start = Instant::now();
-        let pdf = match std::fs::read(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|data| Pdf::new(data).map_err(|e| format!("{e:?}")))
-        {
+        let pdf = match Pdf::new(bytes).map_err(|e| format!("{e:?}")) {
             Ok(pdf) => pdf,
             Err(error) => {
                 send(Reply::Failed(error));
@@ -161,8 +158,8 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                     },
                 };
                 match request {
-                    Request::Open(path, document) => {
-                        next_open = Some((path, document));
+                    Request::Open(bytes, document) => {
+                        next_open = Some((bytes, document));
                         break 'document;
                     }
                     Request::Want(jobs) => {

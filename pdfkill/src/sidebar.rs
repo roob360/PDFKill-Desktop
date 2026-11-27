@@ -1,7 +1,6 @@
 //! Panel lembar di kiri: tab Halaman (thumbnail) dan Isi (bookmark).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 
@@ -12,6 +11,7 @@ use eframe::egui::{
 
 use crate::icons::{self, Icon};
 use crate::outline::{self, Entry};
+use crate::project::Bytes;
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::Viewer;
 use crate::worker::Request;
@@ -261,11 +261,11 @@ impl Viewer {
     }
 
     /// Bookmark dibaca di thread sendiri, hanya saat tab Isi pertama dibuka.
-    fn read_contents(&mut self, ctx: &egui::Context, path: PathBuf) {
+    fn read_contents(&mut self, ctx: &egui::Context, pdf: Bytes) {
         let (sender, receiver) = channel();
         let ctx = ctx.clone();
         thread::spawn(move || {
-            let _ = sender.send(outline::load(&path));
+            let _ = sender.send(outline::load(&pdf));
             ctx.request_repaint();
         });
         self.sidebar.contents = Contents::Reading(receiver);
@@ -274,9 +274,10 @@ impl Viewer {
     fn contents(&mut self, ui: &mut Ui) {
         let t = palette(ui.ctx());
         if let Contents::Unread = self.sidebar.contents
-            && let Some(path) = self.path.clone()
+            && let Some(project) = &self.project
         {
-            self.read_contents(ui.ctx(), path);
+            let pdf = project.pdf.clone();
+            self.read_contents(ui.ctx(), pdf);
         }
         if let Contents::Reading(receiver) = &self.sidebar.contents
             && let Ok(result) = receiver.try_recv()

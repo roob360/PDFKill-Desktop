@@ -5,14 +5,19 @@ mod dock;
 mod edit;
 mod extract;
 mod icons;
+mod measure;
 mod merge;
 mod outline;
+mod panel;
 mod pkp;
 mod probe;
+mod project;
+mod recovery;
 mod render;
 mod shell;
 mod sidebar;
 mod snap;
+mod takeoff;
 mod theme;
 #[cfg(test)]
 mod ui_tests;
@@ -42,8 +47,10 @@ fn main() -> ExitCode {
             ("--tulis", Some(file), Some(out)) => probe::write(&file, &out),
             ("--pkp", Some(file), None) => probe::project(&file),
             ("--isi", Some(file), None) => probe::contents(&file),
+            ("--total", Some(file), None) => probe::totals(&file),
+            ("--simpan-ulang", Some(file), Some(out)) => probe::resave(&file, &out),
             _ => Err(
-                "pakai: pdfkill [--bench|--vektor|--tulis berkas.pdf folder] [--pkp berkas.pkp] [--isi berkas.pdf] [--gabung hasil.pdf a.pdf b.pdf ...]"
+                "pakai: pdfkill [--bench|--vektor|--tulis berkas.pdf folder] [--pkp berkas.pkp] [--isi berkas.pdf] [--total berkas.pkp] [--simpan-ulang berkas.pkp hasil.pkp] [--gabung hasil.pdf a.pdf b.pdf ...]"
                     .into(),
             ),
         }

@@ -6,6 +6,7 @@ use eframe::egui::{self, Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
+use crate::measure::{Projection, Tool};
 use crate::viewer::{Mode, Viewer};
 
 /// PDF kecil dua halaman untuk dibuka oleh aplikasi.
@@ -166,9 +167,9 @@ fn group_button_toggles_and_mode_change_closes_flyout() {
 fn hand_tool_snap_find_and_close() {
     let mut app = app();
     click(&mut app, "Geser");
-    assert!(viewer(&app).hand);
+    assert_eq!(viewer(&app).drawing.tool, Tool::Hand);
     click(&mut app, "Pilih");
-    assert!(!viewer(&app).hand);
+    assert_eq!(viewer(&app).drawing.tool, Tool::Select);
 
     press(&mut app, Modifiers::COMMAND, Key::Num3);
     assert!(viewer(&app).snap_on);
@@ -309,4 +310,347 @@ fn foto() {
         click(&mut app, "Sematkan");
         shot(&mut app, "semat");
     }
+}
+
+type App = Harness<'static, Option<Viewer>>;
+
+fn viewer_mut(app: &mut App) -> &mut Viewer {
+    app.state_mut().as_mut().expect("aplikasi belum siap")
+}
+
+/// Letak titik halaman di layar.
+fn at(app: &App, page: usize, p: [f64; 2]) -> egui::Pos2 {
+    let v = viewer(app);
+    let view = Projection {
+        focus: v.focus_point(v.canvas_rect),
+        center: v.center,
+        zoom: v.zoom,
+    };
+    v.to_screen(&view, page, p)
+}
+
+fn button(app: &mut App, pos: egui::Pos2, button: egui::PointerButton, pressed: bool) {
+    app.event(egui::Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: Modifiers::NONE,
+    });
+    app.step();
+}
+
+fn click_at(app: &mut App, page: usize, p: [f64; 2], which: egui::PointerButton) {
+    let pos = at(app, page, p);
+    app.event(egui::Event::PointerMoved(pos));
+    app.step();
+    button(app, pos, which, true);
+    button(app, pos, which, false);
+    // Lewati jendela klik ganda.
+    app.run_steps(3);
+}
+
+fn tap(app: &mut App, p: [f64; 2]) {
+    click_at(app, 0, p, egui::PointerButton::Primary);
+}
+
+fn type_in(app: &mut App, text: &str) {
+    app.event(egui::Event::Text(text.into()));
+    app.run_steps(2);
+}
+
+fn takeoff(app: &App) -> &crate::takeoff::Takeoff {
+    &viewer(app).project.as_ref().expect("proyek").takeoff
+}
+
+/// Mode Engineering dengan skala 1:100 di semua halaman.
+fn engineering() -> App {
+    let mut app = app();
+    press(&mut app, Modifiers::COMMAND, Key::Num3);
+    app.run_steps(3);
+    click(&mut app, "1:n");
+    type_in(&mut app, "1:100");
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    assert_eq!(takeoff(&app).data.scales.len(), 2);
+    app
+}
+
+const S100: f64 = 100.0 * crate::takeoff::M_PER_PAPER_PT;
+
+#[test]
+fn line_area_count_totals_undo_and_delete() {
+    let mut app = engineering();
+
+    press(&mut app, Modifiers::NONE, Key::L);
+    tap(&mut app, [100.0, 300.0]);
+    tap(&mut app, [300.0, 300.0]);
+    assert!(takeoff(&app).data.measures.is_empty(), "belum selesai");
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    let line = takeoff(&app).data.measures[0].clone();
+    assert!((takeoff(&app).quantity(&line).unwrap() - 200.0 * S100).abs() < 0.05);
+
+    // Luas, diselesaikan dengan klik kanan; Backspace membuang titik salah.
+    press(&mut app, Modifiers::NONE, Key::A);
+    for p in [
+        [100.0, 400.0],
+        [200.0, 400.0],
+        [200.0, 500.0],
+        [400.0, 400.0],
+    ] {
+        tap(&mut app, p);
+    }
+    press(&mut app, Modifiers::NONE, Key::Backspace);
+    tap(&mut app, [100.0, 500.0]);
+    click_at(&mut app, 0, [150.0, 450.0], egui::PointerButton::Secondary);
+    let area = takeoff(&app).data.measures[1].clone();
+    assert_eq!(area.pts.len(), 4);
+    let expected = 100.0 * 100.0 * S100 * S100;
+    assert!((takeoff(&app).quantity(&area).unwrap() - expected).abs() < 0.2);
+
+    press(&mut app, Modifiers::NONE, Key::C);
+    tap(&mut app, [100.0, 600.0]);
+    tap(&mut app, [200.0, 600.0]);
+    assert_eq!(takeoff(&app).data.items.len(), 3);
+    assert_eq!(takeoff(&app).data.measures.len(), 4);
+
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(takeoff(&app).data.measures.len(), 3);
+    press(&mut app, Modifiers::COMMAND, Key::Y);
+    assert_eq!(takeoff(&app).data.measures.len(), 4);
+
+    // Pilih garis lalu hapus.
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert_eq!(viewer(&app).drawing.tool, Tool::Select);
+    tap(&mut app, [200.0, 300.0]);
+    assert_eq!(viewer(&app).drawing.selected, Some(line.id));
+    press(&mut app, Modifiers::NONE, Key::Delete);
+    assert!(takeoff(&app).data.measures.iter().all(|m| m.id != line.id));
+    click(&mut app, "Urungkan");
+    assert!(takeoff(&app).data.measures.iter().any(|m| m.id == line.id));
+
+    let table = viewer(&app).table();
+    assert!(table.contains("Garis 1\tGaris\t7,06\tm"), "{table}");
+}
+
+#[test]
+fn deduct_calibrate_and_escape_order() {
+    let mut app = engineering();
+    press(&mut app, Modifiers::NONE, Key::S);
+    tap(&mut app, [100.0, 300.0]);
+    tap(&mut app, [200.0, 300.0]);
+    type_in(&mut app, "5 m");
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    let scale = takeoff(&app).scale_of(0).unwrap();
+    assert!((scale - 0.05).abs() < 0.0005, "{scale}");
+    assert_eq!(viewer(&app).drawing.tool, Tool::Select);
+
+    press(&mut app, Modifiers::NONE, Key::C);
+    press(&mut app, Modifiers::NONE, Key::D);
+    tap(&mut app, [100.0, 400.0]);
+    assert!(takeoff(&app).data.measures[0].deduct);
+
+    press(&mut app, Modifiers::NONE, Key::L);
+    tap(&mut app, [100.0, 500.0]);
+    let steps = [
+        (0, true, Tool::Linear),
+        (0, false, Tool::Linear),
+        (0, false, Tool::Select),
+    ];
+    for expected in steps {
+        press(&mut app, Modifiers::NONE, Key::Escape);
+        let d = &viewer(&app).drawing;
+        assert_eq!((d.points.len(), d.deduct, d.tool), expected);
+    }
+}
+
+#[test]
+fn item_properties_change_totals() {
+    let mut app = engineering();
+    click(&mut app, "Tambah item Garis");
+    assert_eq!(viewer(&app).drawing.tool, Tool::Linear);
+    tap(&mut app, [100.0, 300.0]);
+    tap(&mut app, [200.0, 300.0]);
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    let item = takeoff(&app).data.items[0].id;
+
+    click(&mut app, "Properti item");
+    app.get_by_role_and_label(egui::Role::TextInput, "Tinggi (m)")
+        .focus();
+    app.run_steps(2);
+    type_in(&mut app, "3");
+    click(&mut app, "Simpan perubahan");
+    let totals = takeoff(&app).totals(item);
+    assert_eq!(totals.unit, Some(crate::takeoff::Unit::Square));
+    assert!((totals.amount - 100.0 * S100 * 3.0).abs() < 0.1);
+}
+
+#[test]
+fn unsaved_changes_are_protected_and_saved_project_reopens() {
+    let mut app = engineering();
+    press(&mut app, Modifiers::NONE, Key::C);
+    tap(&mut app, [100.0, 300.0]);
+
+    click(&mut app, "×");
+    assert!(!viewer(&app).sizes.is_empty(), "belum ditutup");
+    click(&mut app, "Batal");
+    assert!(!viewer(&app).sizes.is_empty());
+
+    // Berkas tujuan sudah ditentukan agar tidak memunculkan dialog sistem.
+    let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/uji-ui.pkp");
+    viewer_mut(&mut app).project.as_mut().unwrap().path = Some(target.clone());
+    press(&mut app, Modifiers::COMMAND, Key::S);
+    assert!(!viewer(&app).project.as_ref().unwrap().dirty());
+    click(&mut app, "×");
+    assert!(
+        viewer(&app).sizes.is_empty(),
+        "tersimpan, langsung tertutup"
+    );
+
+    viewer_mut(&mut app).open(target);
+    let start = Instant::now();
+    while viewer(&app).sizes.is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(5));
+        app.step();
+    }
+    app.run_steps(3);
+    assert_eq!(viewer(&app).mode, Mode::Engineering);
+    assert_eq!(takeoff(&app).data.measures.len(), 1);
+
+    press(&mut app, Modifiers::NONE, Key::C);
+    tap(&mut app, [150.0, 300.0]);
+    click(&mut app, "×");
+    click(&mut app, "Jangan simpan");
+    assert!(viewer(&app).sizes.is_empty());
+}
+
+/// Gambar layar Takeoff: `PDFKILL_FOTO=<folder> PDFKILL_FOTO_PKP=<berkas.pkp> cargo test --release foto_takeoff -- --ignored`
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_takeoff() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let shot = |app: &mut App, name: &str| {
+        for _ in 0..80 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        let image = app.render().expect("render");
+        image.save(folder.join(format!("{name}.png"))).unwrap();
+    };
+    if let Ok(project) = std::env::var("PDFKILL_FOTO_PKP") {
+        let mut app = app_with(project.into());
+        app.run_steps(3);
+        shot(&mut app, "proyek");
+        // Halaman dengan ukuran terbanyak, untuk memeriksa letaknya pada gambar.
+        let mut count = std::collections::BTreeMap::new();
+        for m in &takeoff(&app).data.measures {
+            *count.entry(m.page).or_insert(0) += 1;
+        }
+        let page = count.into_iter().max_by_key(|&(_, n)| n).unwrap().0;
+        viewer_mut(&mut app).go_to(page);
+        shot(&mut app, "proyek-ukuran");
+        let v = viewer_mut(&mut app);
+        v.zoom_around(egui::Vec2::ZERO, 2.5);
+        shot(&mut app, "proyek-perbesar");
+    }
+    let mut app = engineering();
+    app.ctx.set_theme(egui::Theme::Light);
+    press(&mut app, Modifiers::NONE, Key::A);
+    for p in [
+        [80.0, 200.0],
+        [380.0, 200.0],
+        [380.0, 450.0],
+        [250.0, 450.0],
+        [250.0, 330.0],
+        [80.0, 330.0],
+    ] {
+        tap(&mut app, p);
+    }
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    press(&mut app, Modifiers::NONE, Key::C);
+    for p in [[450.0, 220.0], [500.0, 220.0], [450.0, 300.0]] {
+        tap(&mut app, p);
+    }
+    press(&mut app, Modifiers::NONE, Key::L);
+    for p in [[80.0, 520.0], [300.0, 520.0], [300.0, 620.0]] {
+        tap(&mut app, p);
+    }
+    shot(&mut app, "menggambar");
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    tap(&mut app, [150.0, 250.0]);
+    shot(&mut app, "terpilih");
+    press(&mut app, Modifiers::NONE, Key::S);
+    tap(&mut app, [100.0, 700.0]);
+    tap(&mut app, [300.0, 700.0]);
+    shot(&mut app, "kalibrasi");
+}
+
+#[test]
+fn crash_leaves_recovery_that_is_offered_again() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/uji-pemulihan-ui");
+    let _ = std::fs::remove_dir_all(&folder);
+    let count = || std::fs::read_dir(&folder).map_or(0, Iterator::count);
+    let reopen = |app: &mut App| {
+        viewer_mut(app).recovery_folder = Some(folder.clone());
+        viewer_mut(app).open(sample());
+        let start = Instant::now();
+        while viewer(app).sizes.is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+            app.step();
+        }
+        app.run_steps(3);
+    };
+
+    let mut first = engineering();
+    viewer_mut(&mut first).recovery_folder = Some(folder.clone());
+    press(&mut first, Modifiers::NONE, Key::C);
+    tap(&mut first, [100.0, 300.0]);
+    assert_eq!(count(), 1);
+    drop(first); // aplikasi mati tanpa menyimpan
+
+    let mut second = app();
+    reopen(&mut second);
+    assert!(viewer(&second).recoverable.is_some());
+    // Esc tidak boleh membuang tawaran.
+    press(&mut second, Modifiers::NONE, Key::Escape);
+    assert!(viewer(&second).recoverable.is_some());
+    click(&mut second, "Pulihkan");
+    assert!(viewer(&second).project.as_ref().unwrap().dirty());
+    assert_eq!(takeoff(&second).data.items.len(), 1);
+    assert_eq!(count(), 1);
+
+    // Sengaja tidak disimpan: salinan ikut dibuang.
+    click(&mut second, "×");
+    click(&mut second, "Jangan simpan");
+    assert_eq!(count(), 0);
+}
+
+#[test]
+fn dragging_a_vertex_moves_it_without_panning() {
+    let mut app = engineering();
+    press(&mut app, Modifiers::NONE, Key::L);
+    tap(&mut app, [100.0, 300.0]);
+    tap(&mut app, [300.0, 300.0]);
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    tap(&mut app, [200.0, 300.0]);
+    let center = viewer(&app).center;
+    let from = at(&app, 0, [300.0, 300.0]);
+    let to = at(&app, 0, [300.0, 450.0]);
+    app.event(egui::Event::PointerMoved(from));
+    app.step();
+    button(&mut app, from, egui::PointerButton::Primary, true);
+    for part in [0.3, 0.7, 1.0] {
+        app.event(egui::Event::PointerMoved(from + (to - from) * part));
+        app.step();
+    }
+    button(&mut app, to, egui::PointerButton::Primary, false);
+    app.run_steps(3);
+    let moved = takeoff(&app).data.measures[0].pts[1];
+    assert!((moved[1] - 450.0).abs() < 1.0, "{moved:?}");
+    assert_eq!(viewer(&app).center, center, "kanvas tidak ikut bergeser");
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert!((takeoff(&app).data.measures[0].pts[1][1] - 300.0).abs() < 1.0);
 }

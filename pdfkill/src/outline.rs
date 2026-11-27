@@ -1,7 +1,6 @@
 //! Daftar isi dari bookmark PDF.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use lopdf::{Dictionary, Document, Object, ObjectId, decode_text_string};
 
@@ -105,8 +104,8 @@ pub fn read(doc: &Document) -> Vec<Entry> {
     reader.entries
 }
 
-pub fn load(path: &Path) -> Result<Vec<Entry>, String> {
-    Document::load(path)
+pub fn load(bytes: &[u8]) -> Result<Vec<Entry>, String> {
+    Document::load_mem(bytes)
         .map(|doc| read(&doc))
         .map_err(|e| e.to_string())
 }

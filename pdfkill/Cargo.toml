@@ -9,7 +9,9 @@ egui_extras = { version = "0.37", default-features = false, features = ["svg"] }
 hayro = "0.9"
 lopdf = "0.47"
 rfd = "0.18"
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order", "float_roundtrip"] }
+sha2 = "0.10"
 
 [dev-dependencies]
 egui_kittest = { version = "0.37", features = ["wgpu"] }
