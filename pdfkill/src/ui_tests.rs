@@ -654,3 +654,121 @@ fn dragging_a_vertex_moves_it_without_panning() {
     press(&mut app, Modifiers::COMMAND, Key::Z);
     assert!((takeoff(&app).data.measures[0].pts[1][1] - 300.0).abs() < 1.0);
 }
+
+#[test]
+fn segment_circle_arc_finish_by_themselves() {
+    use crate::takeoff::Kind;
+    let mut app = engineering();
+    press(&mut app, Modifiers::NONE, Key::G);
+    for p in [
+        [100.0, 300.0],
+        [200.0, 300.0],
+        [100.0, 340.0],
+        [150.0, 340.0],
+    ] {
+        tap(&mut app, p);
+    }
+    assert_eq!(takeoff(&app).data.measures.len(), 2, "dua ruas lepas");
+    press(&mut app, Modifiers::NONE, Key::O);
+    tap(&mut app, [200.0, 450.0]);
+    tap(&mut app, [250.0, 450.0]);
+    press(&mut app, Modifiers::NONE, Key::B);
+    for p in [[100.0, 600.0], [150.0, 550.0], [200.0, 600.0]] {
+        tap(&mut app, p);
+    }
+    let t = takeoff(&app);
+    let kinds: Vec<Kind> = t.data.items.iter().map(|i| i.kind).collect();
+    assert_eq!(kinds, [Kind::Segment, Kind::Circle, Kind::Arc]);
+    let circle = t.totals(t.data.items[1].id);
+    let radius = 50.0 * S100;
+    assert!((circle.value - std::f64::consts::PI * radius * radius).abs() < 0.2);
+    let arc = t.totals(t.data.items[2].id).value;
+    assert!((arc - std::f64::consts::PI * radius).abs() < 0.1, "{arc}");
+
+    // Busur bisa dipilih pada lengkungnya, bukan hanya pada garis lurus antartitik.
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    let half = 50.0 * std::f64::consts::FRAC_1_SQRT_2;
+    let on_curve = [150.0 - half, 600.0 - half];
+    tap(&mut app, on_curve);
+    assert_eq!(
+        viewer(&app).drawing.selected,
+        Some(takeoff(&app).data.measures[3].id)
+    );
+}
+
+#[test]
+fn dimensions_are_drawn_selected_deleted_and_hidden() {
+    use crate::takeoff::DimKind;
+    let mut app = engineering();
+    press(&mut app, Modifiers::NONE, Key::M);
+    tap(&mut app, [100.0, 300.0]);
+    tap(&mut app, [300.0, 300.0]);
+    press(&mut app, Modifiers::NONE, Key::N);
+    for p in [[200.0, 400.0], [100.0, 400.0], [200.0, 500.0]] {
+        tap(&mut app, p);
+    }
+    let t = takeoff(&app);
+    assert_eq!(t.data.dimensions.len(), 2);
+    assert!(t.data.items.is_empty(), "dimensi bukan item takeoff");
+    assert_eq!(t.data.dimensions[1].kind(), DimKind::Angle);
+    let angle = t.dimension_value(&t.data.dimensions[1]).unwrap();
+    assert!((angle - 45.0).abs() < 0.5, "{angle}");
+
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    tap(&mut app, [200.0, 300.0]);
+    assert_eq!(
+        viewer(&app).drawing.selected,
+        Some(takeoff(&app).data.dimensions[0].id)
+    );
+    press(&mut app, Modifiers::NONE, Key::Delete);
+    assert_eq!(takeoff(&app).data.dimensions.len(), 1);
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(takeoff(&app).data.dimensions.len(), 2);
+
+    app.get_by_label("Tampilkan").click();
+    app.run_steps(3);
+    assert!(!takeoff(&app).dimensions_shown());
+}
+
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_bentuk() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut app = engineering();
+    app.ctx.set_theme(egui::Theme::Light);
+    let draw = |app: &mut App, key, points: &[[f64; 2]]| {
+        press(app, Modifiers::NONE, key);
+        for &p in points {
+            tap(app, p);
+        }
+    };
+    draw(
+        &mut app,
+        Key::G,
+        &[[80.0, 150.0], [250.0, 150.0], [80.0, 190.0], [200.0, 190.0]],
+    );
+    draw(&mut app, Key::O, &[[150.0, 300.0], [210.0, 300.0]]);
+    draw(
+        &mut app,
+        Key::B,
+        &[[300.0, 330.0], [370.0, 260.0], [440.0, 330.0]],
+    );
+    draw(&mut app, Key::M, &[[80.0, 420.0], [300.0, 420.0]]);
+    draw(&mut app, Key::J, &[[420.0, 460.0], [480.0, 460.0]]);
+    draw(&mut app, Key::I, &[[80.0, 500.0], [200.0, 500.0]]);
+    draw(
+        &mut app,
+        Key::N,
+        &[[400.0, 600.0], [300.0, 600.0], [380.0, 540.0]],
+    );
+    draw(&mut app, Key::B, &[[80.0, 650.0], [150.0, 600.0]]);
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(30));
+        app.step();
+    }
+    app.render()
+        .expect("render")
+        .save(folder.join("bentuk.png"))
+        .unwrap();
+}

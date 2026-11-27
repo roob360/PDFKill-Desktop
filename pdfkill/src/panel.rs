@@ -10,8 +10,8 @@ use eframe::egui::{
 use crate::icons::{self, Icon};
 use crate::measure::{Tool, swatch};
 use crate::takeoff::{
-    Item, Kind, Unit, format_number, format_quantity, parse_length, parse_ratio, polyline_length,
-    ratio_of,
+    DimKind, Item, Kind, Unit, format_number, format_quantity, parse_length, parse_ratio,
+    polyline_length, ratio_of,
 };
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::{Mode, Viewer};
@@ -151,26 +151,26 @@ impl Viewer {
         ui.label(egui::RichText::new("Takeoff").font(theme::strong(tokens::FONT_HEADING)));
         ui.add_space(tokens::SPACE_2);
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
             for (icon, kind) in [
                 (Icon::Count, Kind::Count),
                 (Icon::Linear, Kind::Linear),
                 (Icon::Area, Kind::Area),
+                (Icon::Segment, Kind::Segment),
+                (Icon::Circle, Kind::Circle),
+                (Icon::Arc, Kind::Arc),
             ] {
                 let hint = format!("Tambah item {}", kind.label());
                 if icons::button(ui, icon, &hint, false, true).clicked() {
                     if let Some(project) = &mut self.project {
                         project.takeoff.add_item(kind);
                     }
-                    let tool = match kind {
-                        Kind::Count => Tool::Count,
-                        Kind::Linear => Tool::Linear,
-                        _ => Tool::Area,
-                    };
+                    let tool = Tool::for_kind(kind);
                     self.set_tool(tool);
                 }
             }
-            note(ui, "Tambah item");
         });
+        note(ui, "Tambah item");
         ui.add_space(tokens::SPACE_2);
         self.scale_box(ui);
         ui.add_space(tokens::SPACE_2);
@@ -186,7 +186,10 @@ impl Viewer {
             .max_height(list)
             .min_scrolled_height(list)
             .auto_shrink([false, false])
-            .show(ui, |ui| self.item_list(ui));
+            .show(ui, |ui| {
+                self.item_list(ui);
+                self.dimension_list(ui);
+            });
         self.selected_box(ui);
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             let has_items = self
@@ -291,6 +294,62 @@ impl Viewer {
         }
     }
 
+    fn dimension_list(&mut self, ui: &mut Ui) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        let takeoff = &project.takeoff;
+        if takeoff.data.dimensions.is_empty() {
+            return;
+        }
+        let mut shown = takeoff.dimensions_shown();
+        let rows: Vec<(u64, usize, String, String)> = takeoff
+            .data
+            .dimensions
+            .iter()
+            .map(|d| {
+                let name = format!("Hal {} · {}", d.page + 1, d.kind().label());
+                (d.id, d.page, name, takeoff.dimension_text(d))
+            })
+            .collect();
+        ui.add_space(tokens::SPACE_2);
+        ui.separator();
+        let mut toggled = false;
+        ui.horizontal(|ui| {
+            let title = format!("Dimensi ({})", rows.len());
+            ui.label(egui::RichText::new(title).font(theme::strong(tokens::FONT_BODY)));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                toggled = ui.checkbox(&mut shown, "Tampilkan").changed();
+            });
+        });
+        if toggled && let Some(project) = &mut self.project {
+            project.takeoff.show_dimensions(shown);
+        }
+        for (id, page, name, value) in rows {
+            ui.horizontal(|ui| {
+                let tint = color(palette(ui.ctx()).text_2);
+                let label = egui::RichText::new(name)
+                    .color(tint)
+                    .size(tokens::FONT_CAPTION);
+                let jump = ui
+                    .add(egui::Label::new(label).sense(Sense::click()))
+                    .clicked();
+                if jump {
+                    self.drawing.selected = Some(id);
+                    self.go_to(page);
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let remove = ui.add(egui::Button::new("×").frame(false));
+                    if remove.on_hover_text("Hapus dimensi").clicked() {
+                        self.drawing.selected = Some(id);
+                        self.delete_selected();
+                    }
+                    ui.label(value);
+                });
+            });
+        }
+    }
+
     fn item_row(&mut self, ui: &mut Ui, item: &Item, active: bool) {
         let t = palette(ui.ctx());
         let Some(project) = &self.project else {
@@ -340,14 +399,8 @@ impl Viewer {
                 project.takeoff.set_active(item.id);
             }
             // Alat ikut tipe item agar klik berikutnya masuk ke item ini.
-            let tool = match item.kind {
-                Kind::Count => Some(Tool::Count),
-                Kind::Linear => Some(Tool::Linear),
-                Kind::Area => Some(Tool::Area),
-                _ => None,
-            };
-            if let Some(tool) = tool.filter(|_| self.drawing.tool.places_points()) {
-                self.set_tool(tool);
+            if self.drawing.tool.kind().is_some() {
+                self.set_tool(Tool::for_kind(item.kind));
             }
         }
         if active {
@@ -497,13 +550,11 @@ impl Viewer {
                         {
                             ui.label(format!("Item: {}", item.name));
                         }
-                        let hint = match tool {
-                            Tool::Calibrate => "Klik dua titik yang jaraknya diketahui",
-                            Tool::Count => "Klik tiap benda",
-                            _ => "Klik titik · Enter selesai · Alt tanpa snap",
-                        };
-                        note(ui, hint);
-                        let needs_scale = matches!(tool, Tool::Linear | Tool::Area);
+                        note(ui, tool.hint());
+                        let needs_scale = !matches!(
+                            tool,
+                            Tool::Count | Tool::Calibrate | Tool::Dimension(DimKind::Angle)
+                        );
                         if needs_scale && project.takeoff.scale_of(page).is_none() {
                             ui.separator();
                             ui.label(

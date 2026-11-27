@@ -161,6 +161,53 @@ pub struct Measure {
     pub extra: Map<String, Value>,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DimKind {
+    #[default]
+    Distance,
+    /// [pusat, titik di tepi]
+    Radius,
+    /// [titik tepi, titik tepi seberang]
+    Diameter,
+    /// [titik lengan, titik sudut, titik lengan]
+    Angle,
+}
+
+impl DimKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            DimKind::Distance => "Jarak",
+            DimKind::Radius => "Jari-jari",
+            DimKind::Diameter => "Diameter",
+            DimKind::Angle => "Sudut",
+        }
+    }
+
+    pub fn points(self) -> usize {
+        if self == DimKind::Angle { 3 } else { 2 }
+    }
+}
+
+/// Jarak, jari-jari, diameter, atau sudut yang disimpan di gambar; tidak ikut total kuantitas.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Dimension {
+    pub id: u64,
+    pub page: usize,
+    pub pts: Vec<Point>,
+    /// Aplikasi lama tidak menulis jenis untuk jarak.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<DimKind>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Dimension {
+    pub fn kind(&self) -> DimKind {
+        self.kind.unwrap_or_default()
+    }
+}
+
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Group {
     pub id: u64,
@@ -182,6 +229,8 @@ pub struct Data {
     pub measures: Vec<Measure>,
     #[serde(default)]
     pub groups: Vec<Group>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dimensions: Vec<Dimension>,
     /// Halaman (mulai 0) ke meter per satuan PDF.
     #[serde(default)]
     pub scales: BTreeMap<String, f64>,
@@ -191,7 +240,7 @@ pub struct Data {
     pub active_item: Option<u64>,
     #[serde(default)]
     pub next_id: u64,
-    /// Dimensi, region, legenda, koordinat, dan lainnya.
+    /// Region, legenda, koordinat, dan lainnya.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -202,6 +251,7 @@ impl Default for Data {
             items: Vec::new(),
             measures: Vec::new(),
             groups: Vec::new(),
+            dimensions: Vec::new(),
             scales: BTreeMap::new(),
             apply_all: true,
             active_item: None,
@@ -252,6 +302,8 @@ enum Step {
         before: BTreeMap<String, f64>,
         after: BTreeMap<String, f64>,
     },
+    AddDimension(Dimension),
+    RemoveDimension(Dimension, usize),
 }
 
 impl Step {
@@ -264,6 +316,8 @@ impl Step {
             Step::EditItem { .. } => "ubah item",
             Step::RemoveItem { .. } => "hapus item",
             Step::Scales { .. } => "atur skala",
+            Step::AddDimension(_) => "tambah dimensi",
+            Step::RemoveDimension(..) => "hapus dimensi",
         }
     }
 }
@@ -285,6 +339,7 @@ impl Takeoff {
             .map(|i| i.id)
             .chain(data.measures.iter().map(|m| m.id))
             .chain(data.groups.iter().map(|g| g.id))
+            .chain(data.dimensions.iter().map(|d| d.id))
             .max()
             .unwrap_or(0);
         data.next_id = data.next_id.max(largest + 1);
@@ -491,6 +546,74 @@ impl Takeoff {
         }
     }
 
+    /// `false` bila jumlah titik tidak sesuai jenisnya.
+    pub fn add_dimension(&mut self, page: usize, pts: Vec<Point>, kind: DimKind) -> bool {
+        if pts.len() != kind.points() {
+            return false;
+        }
+        let id = self.id();
+        self.push(Step::AddDimension(Dimension {
+            id,
+            page,
+            pts,
+            kind: (kind != DimKind::Distance).then_some(kind),
+            extra: Map::new(),
+        }));
+        true
+    }
+
+    pub fn remove_dimension(&mut self, id: u64) -> bool {
+        let Some(index) = self.data.dimensions.iter().position(|d| d.id == id) else {
+            return false;
+        };
+        let dimension = self.data.dimensions[index].clone();
+        self.push(Step::RemoveDimension(dimension, index));
+        true
+    }
+
+    /// Panjang dalam meter, atau derajat untuk sudut. `None` bila halaman belum diskala.
+    pub fn dimension_value(&self, d: &Dimension) -> Option<f64> {
+        if d.pts.len() < d.kind().points() {
+            return None;
+        }
+        if d.kind() == DimKind::Angle {
+            return angle_at(d.pts[0], d.pts[1], d.pts[2]);
+        }
+        let scale = self.scale_at(d.page, d.pts.first().copied())?;
+        Some(polyline_length(&d.pts) * scale)
+    }
+
+    pub fn dimension_text(&self, d: &Dimension) -> String {
+        let value = self.dimension_value(d);
+        match (d.kind(), value) {
+            (DimKind::Angle, Some(v)) => format!("{}°", format_number(v, 1)),
+            (DimKind::Angle, None) => String::new(),
+            (_, None) => "tanpa skala".into(),
+            (kind, Some(v)) => {
+                let prefix = match kind {
+                    DimKind::Radius => "R ",
+                    DimKind::Diameter => "Ø ",
+                    _ => "",
+                };
+                format!("{prefix}{}", format_quantity(v, Unit::Metre))
+            }
+        }
+    }
+
+    pub fn dimensions_shown(&self) -> bool {
+        self.data.extra.get("showDims").and_then(Value::as_bool) != Some(false)
+    }
+
+    /// Ikut tersimpan, tetapi bukan langkah urungkan.
+    pub fn show_dimensions(&mut self, shown: bool) {
+        if shown != self.dimensions_shown() {
+            self.data
+                .extra
+                .insert("showDims".into(), Value::Bool(shown));
+            self.revision += 1;
+        }
+    }
+
     /// Nilai satu pengukuran (m, m², buah). `None` bila butuh skala yang belum ada.
     pub fn quantity(&self, m: &Measure) -> Option<f64> {
         let kind = self.item(m.item_id)?.kind;
@@ -641,6 +764,13 @@ impl Takeoff {
                 data.measures.extend(measures.iter().cloned());
                 data.active_item = Some(item.id);
             }
+            (Step::AddDimension(d), true) => data.dimensions.push(d.clone()),
+            (Step::AddDimension(d), false) => data.dimensions.retain(|x| x.id != d.id),
+            (Step::RemoveDimension(d, _), true) => data.dimensions.retain(|x| x.id != d.id),
+            (Step::RemoveDimension(d, at), false) => {
+                data.dimensions
+                    .insert((*at).min(data.dimensions.len()), d.clone());
+            }
             (Step::Scales { before, after }, _) => {
                 data.scales = if forward { after } else { before }.clone();
             }
@@ -709,11 +839,11 @@ pub fn polygon_area(pts: &[Point]) -> f64 {
     twice.abs() / 2.0
 }
 
-/// Panjang busur a-b-c; bila segaris, panjang lintasannya.
-pub fn arc_length(a: Point, b: Point, c: Point) -> f64 {
+/// Busur a-b-c: pusat, jari-jari, sudut awal, dan sapuan bertanda. `None` bila segaris.
+fn arc(a: Point, b: Point, c: Point) -> Option<(Point, f64, f64, f64)> {
     let d = 2.0 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
     if d.abs() < 1e-9 {
-        return polyline_length(&[a, b, c]);
+        return None;
     }
     let square = |p: Point| p[0] * p[0] + p[1] * p[1];
     let (a2, b2, c2) = (square(a), square(b), square(c));
@@ -723,8 +853,48 @@ pub fn arc_length(a: Point, b: Point, c: Point) -> f64 {
     let counter = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) > 0.0;
     let from = (a[1] - cy).atan2(a[0] - cx);
     let to = (c[1] - cy).atan2(c[0] - cx);
-    let sweep = if counter { to - from } else { from - to };
-    radius * sweep.rem_euclid(TAU)
+    let sweep = if counter {
+        (to - from).rem_euclid(TAU)
+    } else {
+        -(from - to).rem_euclid(TAU)
+    };
+    Some(([cx, cy], radius, from, sweep))
+}
+
+/// Panjang busur a-b-c; bila segaris, panjang lintasannya.
+pub fn arc_length(a: Point, b: Point, c: Point) -> f64 {
+    match arc(a, b, c) {
+        Some((_, radius, _, sweep)) => radius * sweep.abs(),
+        None => polyline_length(&[a, b, c]),
+    }
+}
+
+/// Titik-titik sepanjang busur untuk digambar.
+pub fn arc_points(a: Point, b: Point, c: Point) -> Vec<Point> {
+    let Some((center, radius, from, sweep)) = arc(a, b, c) else {
+        return vec![a, b, c];
+    };
+    let steps = ((sweep.abs() / (PI / 48.0)).ceil() as usize).max(2);
+    (0..=steps)
+        .map(|i| {
+            let angle = from + sweep * i as f64 / steps as f64;
+            [
+                center[0] + radius * angle.cos(),
+                center[1] + radius * angle.sin(),
+            ]
+        })
+        .collect()
+}
+
+/// Sudut di `v` antara arah ke `a` dan ke `b`, derajat 0 sampai 180.
+pub fn angle_at(a: Point, v: Point, b: Point) -> Option<f64> {
+    let (u, w) = ([a[0] - v[0], a[1] - v[1]], [b[0] - v[0], b[1] - v[1]]);
+    let (lu, lw) = (u[0].hypot(u[1]), w[0].hypot(w[1]));
+    if lu == 0.0 || lw == 0.0 {
+        return None;
+    }
+    let cos = (u[0] * w[0] + u[1] * w[1]) / (lu * lw);
+    Some(cos.clamp(-1.0, 1.0).acos().to_degrees())
 }
 
 /// Kunci ke arah mendatar atau tegak terhadap titik sebelumnya.
@@ -974,7 +1144,7 @@ mod tests {
         let source = json!({
             "items": [{ "id": 3, "type": "linear", "name": "A", "color": "#000", "price": 5, "assembly": [1] }],
             "measures": [{ "id": 4, "itemId": 3, "page": 0, "pts": [[0.0, 0.0], [1.0, 0.0]], "tag": "K1" }],
-            "dimensions": [{ "id": 9 }],
+            "dimensions": [{ "id": 9, "page": 0, "pts": [[0.0, 0.0], [1.0, 0.0]], "catatan": "x" }],
             "scales": { "0": 0.5 },
             "applyAll": false,
             "activeItem": 3,
@@ -983,16 +1153,57 @@ mod tests {
         });
         let data: Data = serde_json::from_value(source).unwrap();
         let mut t = Takeoff::new(data);
-        assert_eq!(t.data.next_id, 5, "tidak memakai ulang id");
+        assert_eq!(t.data.next_id, 10, "tidak memakai ulang id");
         t.add_item(Kind::Count);
         let out = serde_json::to_value(&t.data).unwrap();
         assert_eq!(out["items"][0]["price"], 5);
         assert_eq!(out["items"][0]["assembly"], json!([1]));
         assert_eq!(out["measures"][0]["tag"], "K1");
-        assert_eq!(out["dimensions"], json!([{ "id": 9 }]));
+        assert_eq!(out["dimensions"][0]["catatan"], "x");
+        assert!(out["dimensions"][0].get("kind").is_none());
         assert_eq!(out["coord"], json!({ "x": 1 }));
         assert_eq!(out["applyAll"], false);
-        assert_eq!(out["items"][1]["id"], 5);
+        assert_eq!(out["items"][1]["id"], 10);
+    }
+
+    #[test]
+    fn dimensions_values_text_and_undo() {
+        let mut t = Takeoff::default();
+        assert!(t.add_dimension(0, vec![[0., 0.], [100., 0.]], DimKind::Distance));
+        assert!(!t.add_dimension(0, vec![[0., 0.], [1., 0.]], DimKind::Angle));
+        assert_eq!(t.dimension_text(&t.data.dimensions[0]), "tanpa skala");
+        t.set_scale(0, 0.01, 1);
+        t.add_dimension(0, vec![[0., 0.], [50., 0.]], DimKind::Radius);
+        t.add_dimension(0, vec![[0., 0.], [0., 200.]], DimKind::Diameter);
+        t.add_dimension(0, vec![[10., 0.], [0., 0.], [10., 10.]], DimKind::Angle);
+        let texts: Vec<String> = t
+            .data
+            .dimensions
+            .iter()
+            .map(|d| t.dimension_text(d))
+            .collect();
+        assert_eq!(texts, ["1 m", "R 0,5 m", "Ø 2 m", "45°"]);
+        let id = t.data.dimensions[1].id;
+        assert!(t.remove_dimension(id));
+        assert_eq!(t.undo(), Some("hapus dimensi"));
+        assert_eq!(t.data.dimensions[1].id, id);
+        assert!(t.dimensions_shown());
+        t.show_dimensions(false);
+        assert_eq!(serde_json::to_value(&t.data).unwrap()["showDims"], false);
+    }
+
+    #[test]
+    fn arc_points_lie_on_the_arc() {
+        let points = arc_points([1., 0.], [0., 1.], [-1., 0.]);
+        near(points[0][0], 1.0);
+        near(points[points.len() - 1][0], -1.0);
+        assert!(
+            points
+                .iter()
+                .all(|p| (p[0].hypot(p[1]) - 1.0).abs() < 1e-9 && p[1] > -1e-9)
+        );
+        assert!((polyline_length(&points) - PI).abs() < 0.001);
+        assert_eq!(arc_points([0., 0.], [1., 0.], [2., 0.]).len(), 3);
     }
 
     #[test]

@@ -5,11 +5,16 @@ use eframe::egui::{
 };
 use hayro::kurbo;
 
-use crate::takeoff::{self, Kind, Point, Unit, distance, format_quantity, polyline_length};
+use crate::takeoff::{
+    self, DimKind, Dimension, Kind, Point, Unit, arc_points, distance, format_quantity,
+    polyline_length,
+};
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::{Mode, Viewer};
 use crate::worker::Request;
 
+/// Warna garis dimensi (sama dengan aplikasi lama).
+const DIM_COLOR: Color32 = Color32::from_rgb(0x00, 0xa9, 0x9d);
 /// Jarak tangkap titik dan garis dalam titik layar.
 const GRAB: f32 = 8.0;
 const SNAP_RADIUS: f64 = 10.0;
@@ -22,15 +27,19 @@ pub enum Tool {
     Count,
     Linear,
     Area,
+    /// Ruas lepas: tiap dua klik satu ukuran.
+    Segment,
+    /// Pusat lalu titik tepi.
+    Circle,
+    /// Awal, titik lewat, akhir.
+    Arc,
+    Dimension(DimKind),
     Calibrate,
 }
 
 impl Tool {
     pub fn places_points(self) -> bool {
-        matches!(
-            self,
-            Tool::Count | Tool::Linear | Tool::Area | Tool::Calibrate
-        )
+        !matches!(self, Tool::Select | Tool::Hand)
     }
 
     pub fn kind(self) -> Option<Kind> {
@@ -38,6 +47,31 @@ impl Tool {
             Tool::Count => Some(Kind::Count),
             Tool::Linear => Some(Kind::Linear),
             Tool::Area => Some(Kind::Area),
+            Tool::Segment => Some(Kind::Segment),
+            Tool::Circle => Some(Kind::Circle),
+            Tool::Arc => Some(Kind::Arc),
+            _ => None,
+        }
+    }
+
+    /// Alat yang membuat item bertipe `kind`.
+    pub fn for_kind(kind: Kind) -> Tool {
+        match kind {
+            Kind::Count => Tool::Count,
+            Kind::Linear => Tool::Linear,
+            Kind::Area => Tool::Area,
+            Kind::Segment => Tool::Segment,
+            Kind::Circle => Tool::Circle,
+            Kind::Arc => Tool::Arc,
+        }
+    }
+
+    /// Jumlah klik yang langsung menyelesaikan gambar; `None` bila ditutup dengan Enter.
+    fn fixed_points(self) -> Option<usize> {
+        match self {
+            Tool::Segment | Tool::Circle | Tool::Calibrate => Some(2),
+            Tool::Arc => Some(3),
+            Tool::Dimension(kind) => Some(kind.points()),
             _ => None,
         }
     }
@@ -49,7 +83,26 @@ impl Tool {
             Tool::Count => "Hitung",
             Tool::Linear => "Garis",
             Tool::Area => "Luas",
+            Tool::Segment => "Ruas",
+            Tool::Circle => "Lingkaran",
+            Tool::Arc => "Busur",
+            Tool::Dimension(DimKind::Distance) => "Dimensi",
+            Tool::Dimension(kind) => kind.label(),
             Tool::Calibrate => "Kalibrasi",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Tool::Calibrate => "Klik dua titik yang jaraknya diketahui",
+            Tool::Count => "Klik tiap benda",
+            Tool::Segment => "Tiap dua klik satu ruas",
+            Tool::Circle => "Klik pusat, lalu tepi",
+            Tool::Arc => "Klik awal, titik lewat, akhir",
+            Tool::Dimension(DimKind::Radius) => "Klik pusat, lalu tepi",
+            Tool::Dimension(DimKind::Angle) => "Klik lengan, titik sudut, lengan",
+            Tool::Dimension(_) => "Klik dua titik",
+            _ => "Klik titik · Enter selesai · Alt tanpa snap",
         }
     }
 }
@@ -267,57 +320,74 @@ impl Viewer {
         }
     }
 
-    /// Selesaikan gambar garis atau luas bila titiknya cukup.
+    /// Selesaikan gambar bila titiknya cukup.
     pub(crate) fn finish_drawing(&mut self) {
-        let Some(kind) = self.drawing.tool.kind() else {
-            return;
+        let tool = self.drawing.tool;
+        let needed = match tool {
+            Tool::Dimension(kind) => kind.points(),
+            _ => match tool.kind() {
+                Some(kind) if kind != Kind::Count => kind.min_points(),
+                _ => return,
+            },
         };
-        if kind == Kind::Count || self.drawing.points.len() < kind.min_points() {
+        if self.drawing.points.len() < needed {
             return;
         }
         let points = std::mem::take(&mut self.drawing.points);
         let (page, deduct) = (self.drawing.page, self.drawing.deduct);
-        if let Some(project) = &mut self.project {
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        if let Tool::Dimension(kind) = tool {
+            project.takeoff.show_dimensions(true);
+            project.takeoff.add_dimension(page, points, kind);
+        } else if let Some(kind) = tool.kind() {
             let item = project.takeoff.ensure_item(kind);
             project.takeoff.add_measure(item, page, points, deduct);
         }
     }
 
     fn place(&mut self, page: usize, p: Point) {
-        match self.drawing.tool {
-            Tool::Count => {
-                let deduct = self.drawing.deduct;
-                if let Some(project) = &mut self.project {
-                    let item = project.takeoff.ensure_item(Kind::Count);
-                    project.takeoff.add_measure(item, page, vec![p], deduct);
-                }
+        let tool = self.drawing.tool;
+        if !tool.places_points() {
+            return;
+        }
+        if tool == Tool::Count {
+            let deduct = self.drawing.deduct;
+            if let Some(project) = &mut self.project {
+                let item = project.takeoff.ensure_item(Kind::Count);
+                project.takeoff.add_measure(item, page, vec![p], deduct);
             }
-            Tool::Linear | Tool::Area | Tool::Calibrate => {
-                // Gambar tidak boleh melintasi halaman.
-                if !self.drawing.points.is_empty() && self.drawing.page != page {
-                    return;
-                }
-                // Item dibuat di klik pertama agar panel dan pil menunjukkannya.
-                if self.drawing.points.is_empty()
-                    && let Some(kind) = self.drawing.tool.kind()
-                    && let Some(project) = &mut self.project
-                {
-                    project.takeoff.ensure_item(kind);
-                }
-                self.drawing.page = page;
-                if self.drawing.points.last() != Some(&p) {
-                    self.drawing.points.push(p);
-                }
-                if self.drawing.tool == Tool::Calibrate && self.drawing.points.len() == 2 {
-                    let length = distance(self.drawing.points[0], self.drawing.points[1]);
-                    self.drawing.points.clear();
-                    if length > 0.0 {
-                        self.drawing.calibration = Some((page, length));
-                        self.dialogs.length.clear();
-                    }
-                }
+            return;
+        }
+        // Gambar tidak boleh melintasi halaman.
+        if !self.drawing.points.is_empty() && self.drawing.page != page {
+            return;
+        }
+        // Item dibuat di klik pertama agar panel dan pil menunjukkannya.
+        if self.drawing.points.is_empty()
+            && let Some(kind) = tool.kind()
+            && let Some(project) = &mut self.project
+        {
+            project.takeoff.ensure_item(kind);
+        }
+        self.drawing.page = page;
+        if self.drawing.points.last() == Some(&p) {
+            return;
+        }
+        self.drawing.points.push(p);
+        if tool.fixed_points() != Some(self.drawing.points.len()) {
+            return;
+        }
+        if tool == Tool::Calibrate {
+            let length = distance(self.drawing.points[0], self.drawing.points[1]);
+            self.drawing.points.clear();
+            if length > 0.0 {
+                self.drawing.calibration = Some((page, length));
+                self.dialogs.length.clear();
             }
-            Tool::Select | Tool::Hand => {}
+        } else {
+            self.finish_drawing();
         }
     }
 
@@ -337,9 +407,24 @@ impl Viewer {
             .collect()
     }
 
-    /// Ukuran di bawah penunjuk, yang digambar paling akhir didahulukan.
+    /// Ukuran atau dimensi di bawah penunjuk, yang digambar paling akhir didahulukan.
     fn hit(&self, view: &Projection, pointer: Pos2) -> Option<u64> {
         let takeoff = &self.project.as_ref()?.takeoff;
+        let near = |line: &[Pos2]| {
+            line.windows(2)
+                .any(|w| segment_distance(pointer, w[0], w[1]) <= GRAB)
+        };
+        if takeoff.dimensions_shown() {
+            let dimension = takeoff.data.dimensions.iter().rev().find(|d| {
+                d.page < self.sizes.len()
+                    && self
+                        .dimension_lines(view, d)
+                        .is_some_and(|(lines, _)| lines.iter().any(|l| near(l)))
+            });
+            if let Some(d) = dimension {
+                return Some(d.id);
+            }
+        }
         takeoff.data.measures.iter().rev().find_map(|m| {
             let item = takeoff.item(m.item_id).filter(|i| !i.hidden)?;
             if m.page >= self.sizes.len() {
@@ -352,12 +437,64 @@ impl Viewer {
                 Kind::Circle if pts.len() >= 2 => {
                     pts[0].distance(pointer) <= pts[0].distance(pts[1])
                 }
-                _ => pts
-                    .windows(2)
-                    .any(|w| segment_distance(pointer, w[0], w[1]) <= GRAB),
+                Kind::Arc => near(&self.arc_on_screen(view, m.page, &m.pts)),
+                _ => near(&pts),
             };
             hit.then_some(m.id)
         })
+    }
+
+    fn arc_on_screen(&self, view: &Projection, page: usize, pts: &[Point]) -> Vec<Pos2> {
+        let points = match pts {
+            &[a, b, c] => arc_points(a, b, c),
+            _ => pts.to_vec(),
+        };
+        points
+            .into_iter()
+            .map(|p| self.to_screen(view, page, p))
+            .collect()
+    }
+
+    /// Garis-garis dimensi di layar dan letak labelnya.
+    fn dimension_lines(&self, view: &Projection, d: &Dimension) -> Option<(Vec<Vec<Pos2>>, Pos2)> {
+        let kind = d.kind();
+        if d.pts.len() < kind.points() || d.page >= self.sizes.len() {
+            return None;
+        }
+        let p: Vec<Pos2> = d
+            .pts
+            .iter()
+            .map(|&p| self.to_screen(view, d.page, p))
+            .collect();
+        if kind == DimKind::Angle {
+            let [a, v, b] = [p[0], p[1], p[2]];
+            let radius = v.distance(a).min(v.distance(b)) * 0.4;
+            let from = (a - v).angle();
+            let mut sweep = (b - v).angle() - from;
+            // Lengkung mengikuti sudut yang lebih kecil.
+            if sweep > std::f32::consts::PI {
+                sweep -= std::f32::consts::TAU;
+            } else if sweep < -std::f32::consts::PI {
+                sweep += std::f32::consts::TAU;
+            }
+            let arc: Vec<Pos2> = (0..=24)
+                .map(|i| v + egui::Vec2::angled(from + sweep * i as f32 / 24.0) * radius)
+                .collect();
+            let label = v + egui::Vec2::angled(from + sweep / 2.0) * (radius * 1.45 + 8.0);
+            return Some((vec![vec![a, v], vec![v, b], arc], label));
+        }
+        let (a, b) = (p[0], p[1]);
+        let along = (b - a).normalized();
+        let tick = vec2(-along.y, along.x) * 6.0;
+        let end = |q: Pos2| vec![q - tick, q + tick];
+        let mut lines = vec![vec![a, b], end(b)];
+        if kind == DimKind::Radius {
+            lines.push(vec![a - vec2(7.0, 0.0), a + vec2(7.0, 0.0)]);
+            lines.push(vec![a - vec2(0.0, 7.0), a + vec2(0.0, 7.0)]);
+        } else {
+            lines.push(end(a));
+        }
+        Some((lines, a + (b - a) * 0.5))
     }
 
     /// Tangani tetikus untuk alat aktif. `true` bila seretan dipakai alat (kanvas tidak digeser).
@@ -477,6 +614,14 @@ impl Viewer {
                             painter.circle(p, radius, tint.gamma_multiply(0.75), stroke);
                         }
                     }
+                    Kind::Arc => {
+                        let line = self.arc_on_screen(view, m.page, &m.pts);
+                        if m.deduct {
+                            painter.extend(Shape::dashed_line(&line, stroke, 6.0, 4.0));
+                        } else {
+                            painter.add(Shape::line(line, stroke));
+                        }
+                    }
                     Kind::Circle if pts.len() >= 2 => {
                         painter.circle(
                             pts[0],
@@ -506,13 +651,43 @@ impl Viewer {
                 {
                     let sign = if m.deduct { "−" } else { "" };
                     let text = format!("{sign}{}", format_quantity(q, item.kind.unit()));
-                    chip(painter, label_point(item.kind, &pts), &text);
+                    let at = match item.kind {
+                        Kind::Circle => pts[0],
+                        Kind::Arc => {
+                            label_point(Kind::Linear, &self.arc_on_screen(view, m.page, &m.pts))
+                        }
+                        kind => label_point(kind, &pts),
+                    };
+                    chip(painter, at, &text);
                 }
                 if selected {
                     for &p in &pts {
                         painter.circle(p, 4.5, Color32::WHITE, Stroke::new(2.0, tint));
                     }
                 }
+            }
+        }
+
+        if self.mode == Mode::Engineering
+            && let Some(project) = &self.project
+            && project.takeoff.dimensions_shown()
+        {
+            for d in &project.takeoff.data.dimensions {
+                if !pages.contains(&d.page) {
+                    continue;
+                }
+                let Some((lines, label)) = self.dimension_lines(view, d) else {
+                    continue;
+                };
+                let width = if self.drawing.selected == Some(d.id) {
+                    3.0
+                } else {
+                    1.5
+                };
+                for line in lines {
+                    painter.add(Shape::line(line, Stroke::new(width, DIM_COLOR)));
+                }
+                chip(painter, label, &project.takeoff.dimension_text(d));
             }
         }
 
@@ -538,18 +713,38 @@ impl Viewer {
             .iter()
             .map(|&p| self.to_screen(view, page, p))
             .collect();
-        let accent = color(palette(painter.ctx()).accent);
+        let tool = self.drawing.tool;
+        let accent = if matches!(tool, Tool::Dimension(_)) {
+            DIM_COLOR
+        } else {
+            color(palette(painter.ctx()).accent)
+        };
         let stroke = Stroke::new(2.0, accent);
-        if self.drawing.tool == Tool::Area && screen.len() >= 3 {
-            fill_polygon(painter, &screen, accent.gamma_multiply(0.15));
-            painter.extend(Shape::dashed_line(
-                &[screen[screen.len() - 1], screen[0]],
-                stroke,
-                5.0,
-                4.0,
-            ));
+        match tool {
+            Tool::Circle if screen.len() >= 2 => {
+                let radius = screen[0].distance(screen[1]);
+                painter.circle(screen[0], radius, accent.gamma_multiply(0.12), stroke);
+                painter.add(Shape::line(screen[..2].to_vec(), stroke));
+            }
+            Tool::Arc if screen.len() >= 3 => {
+                painter.add(Shape::line(
+                    self.arc_on_screen(view, page, &points[..3]),
+                    stroke,
+                ));
+            }
+            _ => {
+                if tool == Tool::Area && screen.len() >= 3 {
+                    fill_polygon(painter, &screen, accent.gamma_multiply(0.15));
+                    painter.extend(Shape::dashed_line(
+                        &[screen[screen.len() - 1], screen[0]],
+                        stroke,
+                        5.0,
+                        4.0,
+                    ));
+                }
+                painter.add(Shape::line(screen.clone(), stroke));
+            }
         }
-        painter.add(Shape::line(screen.clone(), stroke));
         for &p in &screen {
             painter.circle(p, 3.5, Color32::WHITE, stroke);
         }
@@ -558,14 +753,28 @@ impl Viewer {
             .project
             .as_ref()
             .and_then(|p| p.takeoff.scale_at(page, points.first().copied()));
-        if let Some(s) = scale
-            && screen.len() >= 2
-        {
-            let text = if self.drawing.tool == Tool::Area && points.len() >= 3 {
-                format_quantity(takeoff::polygon_area(&points) * s * s, Unit::Square)
-            } else {
-                format_quantity(polyline_length(&points) * s, Unit::Metre)
-            };
+        let text = match (tool, scale) {
+            (Tool::Dimension(DimKind::Angle), _) => points
+                .get(..3)
+                .and_then(|p| takeoff::angle_at(p[0], p[1], p[2]))
+                .map(|a| format!("{}°", takeoff::format_number(a, 1))),
+            (_, Some(s)) if points.len() >= 2 => Some(match tool {
+                Tool::Area if points.len() >= 3 => {
+                    format_quantity(takeoff::polygon_area(&points) * s * s, Unit::Square)
+                }
+                Tool::Circle => format!(
+                    "r {}",
+                    format_quantity(distance(points[0], points[1]) * s, Unit::Metre)
+                ),
+                Tool::Arc if points.len() >= 3 => format_quantity(
+                    takeoff::arc_length(points[0], points[1], points[2]) * s,
+                    Unit::Metre,
+                ),
+                _ => format_quantity(polyline_length(&points) * s, Unit::Metre),
+            }),
+            _ => None,
+        };
+        if let Some(text) = text {
             chip(painter, screen[screen.len() - 1] + vec2(0.0, -20.0), &text);
         }
     }
@@ -596,6 +805,13 @@ impl Viewer {
             (Key::C, Tool::Count),
             (Key::L, Tool::Linear),
             (Key::A, Tool::Area),
+            (Key::G, Tool::Segment),
+            (Key::O, Tool::Circle),
+            (Key::B, Tool::Arc),
+            (Key::M, Tool::Dimension(DimKind::Distance)),
+            (Key::J, Tool::Dimension(DimKind::Radius)),
+            (Key::I, Tool::Dimension(DimKind::Diameter)),
+            (Key::N, Tool::Dimension(DimKind::Angle)),
         ] {
             if pressed(key) {
                 self.set_tool(tool);
@@ -667,14 +883,18 @@ impl Viewer {
         let Some(id) = self.drawing.selected else {
             return;
         };
-        let removed = self
-            .project
-            .as_mut()
-            .is_some_and(|p| p.takeoff.remove_measure(id));
-        if removed {
-            self.drawing.selected = None;
-            self.toast("Ukuran dihapus".into(), true);
-        }
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        let what = if project.takeoff.remove_measure(id) {
+            "Ukuran dihapus"
+        } else if project.takeoff.remove_dimension(id) {
+            "Dimensi dihapus"
+        } else {
+            return;
+        };
+        self.drawing.selected = None;
+        self.toast(what.into(), true);
     }
 }
 
