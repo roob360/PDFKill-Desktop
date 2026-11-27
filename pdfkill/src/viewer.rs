@@ -11,6 +11,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
 use hayro::kurbo;
 
 use crate::render::Region;
+use crate::sidebar::Sidebar;
 use crate::snap::{Kind, SnapIndex};
 use crate::theme::{self, color, palette};
 use crate::worker::{self, Job, Reply, Request};
@@ -88,6 +89,14 @@ pub struct Viewer {
     requests: Sender<Request>,
     replies: Receiver<Reply>,
     pub(crate) name: String,
+    pub(crate) path: Option<PathBuf>,
+    pub(crate) sidebar: Sidebar,
+    /// Ukuran kanvas bingkai terakhir.
+    view: Vec2,
+    /// Halaman masih pas jendela; ikut disesuaikan bila ruang berubah.
+    fitted: bool,
+    /// Lebar dan tinggi ruang halaman bingkai terakhir.
+    room: (f32, f32),
     pub(crate) sizes: Vec<(f32, f32)>,
     tops: Vec<f64>,
     tiles: HashMap<usize, Tile>,
@@ -125,6 +134,11 @@ impl Viewer {
             requests,
             replies,
             name: String::new(),
+            path: None,
+            sidebar: Sidebar::default(),
+            view: Vec2::ZERO,
+            fitted: false,
+            room: (0.0, 0.0),
             sizes: Vec::new(),
             tops: Vec::new(),
             tiles: HashMap::new(),
@@ -168,6 +182,8 @@ impl Viewer {
     /// Kosongkan semua yang menyangkut dokumen sekarang.
     fn reset(&mut self) {
         self.name.clear();
+        self.path = None;
+        self.sidebar.reset();
         self.sizes.clear();
         self.tops.clear();
         self.tiles.clear();
@@ -194,12 +210,32 @@ impl Viewer {
             .to_string_lossy()
             .into_owned();
         self.opened_at = Some(Instant::now());
+        self.path = Some(path.clone());
+        self.center = (0.0, 0.0);
         let _ = self.requests.send(Request::Open(path, self.document));
     }
 
     pub(crate) fn close(&mut self) {
         self.reset();
         let _ = self.requests.send(Request::Close);
+    }
+
+    pub(crate) fn send(&self, request: Request) {
+        let _ = self.requests.send(request);
+    }
+
+    /// Tampilkan halaman dari atasnya; halaman yang muat diletakkan di tengah.
+    pub(crate) fn go_to(&mut self, page: usize) {
+        let Some(&(_, h)) = self.sizes.get(page) else {
+            return;
+        };
+        let half = self.view.y as f64 / 2.0 / self.zoom;
+        let offset = if h as f64 / 2.0 <= half {
+            h as f64 / 2.0
+        } else {
+            half - GAP
+        };
+        self.center = (0.0, self.tops[page] + offset);
     }
 
     pub(crate) fn open_find(&mut self) {
@@ -240,6 +276,17 @@ impl Viewer {
                     if document == self.document {
                         self.snaps.insert(page, snap);
                         self.analyzing = None;
+                    }
+                }
+                Reply::Thumb {
+                    document,
+                    page,
+                    image,
+                } => {
+                    if document == self.document {
+                        let name = format!("mini-{page}");
+                        let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
+                        self.sidebar.thumbs.insert(page, texture);
                     }
                 }
                 Reply::Searching { id, page } => {
@@ -300,6 +347,7 @@ impl Viewer {
         self.center.1 += anchor.y as f64 * shift;
         self.zoom = new;
         self.zoomed_at = Instant::now();
+        self.fitted = false;
     }
 
     /// Halaman yang menempati ketinggian `y` dokumen.
@@ -313,6 +361,7 @@ impl Viewer {
         self.zoom = ((width as f64 / w as f64).min(view.y as f64 / h as f64) * 0.96).max(0.02);
         self.center = (0.0, self.tops[page] + h as f64 / 2.0);
         self.zoomed_at = Instant::now() - SETTLE;
+        self.fitted = true;
     }
 
     /// Bawa temuan sekarang ke tengah kanvas.
@@ -443,6 +492,14 @@ impl Viewer {
             let page = self.page_at(self.center.1);
             self.fit(page, view.size());
         }
+        self.view = view.size();
+        // Panel dibuka, flyout disematkan, atau jendela diubah ukurannya.
+        let room = (view.width() - self.left_inset(), view.height());
+        if self.fitted && room != self.room {
+            let page = self.page_at(self.center.1);
+            self.fit(page, view.size());
+        }
+        self.room = room;
         self.input(ui, &response, view);
 
         let painter = ui.painter_at(view);
@@ -632,6 +689,7 @@ impl Viewer {
             let area = ui.max_rect();
             if !self.sizes.is_empty() {
                 self.canvas(ui);
+                self.sidebar_panel(ui, area);
                 self.dock(ui, area);
                 self.bottom_pills(ui, area);
                 self.find_box(ui, area);

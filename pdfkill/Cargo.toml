@@ -12,4 +12,4 @@ rfd = "0.18"
 serde_json = { version = "1.0.154", features = ["preserve_order", "float_roundtrip"] }
 
 [dev-dependencies]
-egui_kittest = "0.37"
+egui_kittest = { version = "0.37", features = ["wgpu"] }

@@ -1,0 +1,415 @@
+//! Panel lembar di kiri: tab Halaman (thumbnail) dan Isi (bookmark).
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, channel};
+use std::thread;
+
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, Frame, Margin, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
+    pos2, vec2,
+};
+
+use crate::icons::{self, Icon};
+use crate::outline::{self, Entry};
+use crate::theme::{self, color, palette, tokens};
+use crate::viewer::Viewer;
+use crate::worker::Request;
+
+pub const WIDTH: f32 = 260.0;
+/// Kotak thumbnail dalam titik layar.
+pub const THUMB: Vec2 = vec2(100.0, 142.0);
+const THUMB_ROW: f32 = 176.0;
+const ENTRY_ROW: f32 = 34.0;
+/// Thumbnail di luar jarak ini dari yang terlihat dibuang.
+const KEEP: usize = 60;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tab {
+    Pages,
+    Contents,
+}
+
+#[derive(Default)]
+pub enum Contents {
+    #[default]
+    Unread,
+    Reading(Receiver<Result<Vec<Entry>, String>>),
+    Ready {
+        entries: Vec<Entry>,
+        open: Vec<bool>,
+    },
+    Failed(String),
+}
+
+pub struct Sidebar {
+    pub shown: bool,
+    pub tab: Tab,
+    pub thumbs: HashMap<usize, egui::TextureHandle>,
+    /// Permintaan thumbnail terakhir, agar tidak dikirim berulang.
+    requested: Vec<usize>,
+    pub contents: Contents,
+    pub filter: String,
+    /// Halaman saat panel terakhir digulir otomatis.
+    followed: Option<usize>,
+}
+
+impl Default for Sidebar {
+    fn default() -> Self {
+        Self {
+            shown: false,
+            tab: Tab::Pages,
+            thumbs: HashMap::new(),
+            requested: Vec::new(),
+            contents: Contents::Unread,
+            filter: String::new(),
+            followed: None,
+        }
+    }
+}
+
+impl Sidebar {
+    /// Gulir ke halaman aktif dan minta ulang thumbnail yang belum ada.
+    pub fn refresh(&mut self) {
+        self.followed = None;
+        self.requested.clear();
+    }
+
+    /// Buang semua yang menyangkut dokumen; pilihan tampil dan tab tetap.
+    pub fn reset(&mut self) {
+        *self = Self {
+            shown: self.shown,
+            tab: self.tab,
+            ..Self::default()
+        };
+    }
+}
+
+fn tab_button(ui: &mut Ui, label: &str, selected: bool, enabled: bool) -> egui::Response {
+    let t = palette(ui.ctx());
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(76.0, 28.0), sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    if selected {
+        ui.painter()
+            .rect_filled(rect, tokens::RADIUS_CONTROL, color(t.surface));
+    }
+    let tint = if selected {
+        color(t.text)
+    } else if enabled {
+        color(t.text_2)
+    } else {
+        color(t.text_2).gamma_multiply(0.5)
+    };
+    let font = if selected {
+        theme::strong(tokens::FONT_BODY)
+    } else {
+        theme::body(tokens::FONT_LABEL)
+    };
+    ui.painter()
+        .text(rect.center(), Align2::CENTER_CENTER, label, font, tint);
+    response
+}
+
+impl Viewer {
+    pub(crate) fn sidebar_panel(&mut self, ui: &mut Ui, canvas: Rect) {
+        if !self.sidebar.shown {
+            return;
+        }
+        let t = palette(ui.ctx());
+        let height = canvas.height() - 2.0 * tokens::SPACE_4;
+        let at = canvas.min + vec2(tokens::SPACE_3, tokens::SPACE_4);
+        egui::Area::new(egui::Id::unique("panel-lembar"))
+            .order(egui::Order::Middle)
+            .fixed_pos(at)
+            .show(ui.ctx(), |ui| {
+                Frame::new()
+                    .fill(color(t.surface))
+                    .stroke(Stroke::new(1.0, color(t.line)))
+                    .corner_radius(CornerRadius::same(tokens::RADIUS_LG as u8))
+                    .shadow(theme::shadow())
+                    .inner_margin(Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_width(WIDTH - 22.0);
+                        ui.set_height(height - 22.0);
+                        self.sidebar_tabs(ui);
+                        ui.add_space(tokens::SPACE_2);
+                        match self.sidebar.tab {
+                            Tab::Pages => self.thumbnails(ui),
+                            Tab::Contents => self.contents(ui),
+                        }
+                    });
+            });
+    }
+
+    fn sidebar_tabs(&mut self, ui: &mut Ui) {
+        let t = palette(ui.ctx());
+        Frame::new()
+            .fill(color(t.surface_2))
+            .corner_radius(CornerRadius::same(tokens::RADIUS_CONTROL as u8))
+            .inner_margin(Margin::same(2))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 1.0;
+                    let tab = self.sidebar.tab;
+                    if tab_button(ui, "Halaman", tab == Tab::Pages, true).clicked() {
+                        self.sidebar.tab = Tab::Pages;
+                    }
+                    tab_button(ui, "Lembar", false, false)
+                        .on_hover_text("Belum tersedia di versi Rust");
+                    if tab_button(ui, "Isi", tab == Tab::Contents, true).clicked() {
+                        self.sidebar.tab = Tab::Contents;
+                    }
+                });
+            });
+    }
+
+    fn thumbnails(&mut self, ui: &mut Ui) {
+        let t = palette(ui.ctx());
+        let count = self.sizes.len();
+        let current = self.page_at(self.center.1);
+        let rows = count.div_ceil(2);
+        ui.spacing_mut().item_spacing.y = 0.0;
+
+        let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+        // Ikuti halaman aktif hanya saat berganti, agar panel tetap bisa digulir bebas.
+        if self.sidebar.followed != Some(current) {
+            self.sidebar.followed = Some(current);
+            let offset = (current / 2) as f32 * THUMB_ROW - ui.available_height() / 2.0;
+            area = area.vertical_scroll_offset((offset + THUMB_ROW / 2.0).max(0.0));
+        }
+
+        let mut wanted = Vec::new();
+        let mut visible = 0..0;
+        let mut jump = None;
+        area.show_rows(ui, THUMB_ROW, rows, |ui, range| {
+            visible = range.start * 2..(range.end * 2).min(count);
+            for row in range {
+                let (line, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), THUMB_ROW), Sense::hover());
+                for column in 0..2 {
+                    let page = row * 2 + column;
+                    if page >= count {
+                        break;
+                    }
+                    let x = line.left() + 12.0 + column as f32 * (THUMB.x + 12.0);
+                    let cell = Rect::from_min_size(pos2(x, line.top() + 6.0), THUMB);
+                    let response =
+                        ui.interact(cell, ui.scope_id().with(("halaman", page)), Sense::click());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Button,
+                            true,
+                            format!("Halaman {}", page + 1),
+                        )
+                    });
+                    if response.clicked() {
+                        jump = Some(page);
+                    }
+                    if page == current {
+                        ui.painter().rect_filled(
+                            cell.expand(6.0),
+                            tokens::RADIUS_CONTROL,
+                            color(t.accent_soft),
+                        );
+                    }
+                    let (w, h) = self.sizes[page];
+                    let scale = (THUMB.x / w).min(THUMB.y / h);
+                    let paper = Rect::from_center_size(cell.center(), vec2(w, h) * scale);
+                    ui.painter().rect_filled(paper, 0.0, Color32::WHITE);
+                    match self.sidebar.thumbs.get(&page) {
+                        Some(texture) => {
+                            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                            ui.painter().image(texture.id(), paper, uv, Color32::WHITE);
+                        }
+                        None => wanted.push(page),
+                    }
+                    ui.painter().rect_stroke(
+                        paper,
+                        0.0,
+                        Stroke::new(1.0, color(t.line)),
+                        StrokeKind::Outside,
+                    );
+                    ui.painter().text(
+                        pos2(cell.center().x, cell.bottom() + 16.0),
+                        Align2::CENTER_CENTER,
+                        page + 1,
+                        theme::body(tokens::FONT_CAPTION),
+                        color(t.text_2),
+                    );
+                }
+            }
+        });
+
+        if let Some(page) = jump {
+            self.go_to(page);
+            // Klik di panel tidak perlu menggulir panel.
+            self.sidebar.followed = Some(page);
+        }
+        self.sidebar
+            .thumbs
+            .retain(|&p, _| p + KEEP >= visible.start && p < visible.end + KEEP);
+        if wanted != self.sidebar.requested {
+            self.sidebar.requested = wanted.clone();
+            let ppp = ui.ctx().pixels_per_point();
+            self.send(Request::Thumbs(wanted, ppp));
+        }
+    }
+
+    /// Bookmark dibaca di thread sendiri, hanya saat tab Isi pertama dibuka.
+    fn read_contents(&mut self, ctx: &egui::Context, path: PathBuf) {
+        let (sender, receiver) = channel();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let _ = sender.send(outline::load(&path));
+            ctx.request_repaint();
+        });
+        self.sidebar.contents = Contents::Reading(receiver);
+    }
+
+    fn contents(&mut self, ui: &mut Ui) {
+        let t = palette(ui.ctx());
+        if let Contents::Unread = self.sidebar.contents
+            && let Some(path) = self.path.clone()
+        {
+            self.read_contents(ui.ctx(), path);
+        }
+        if let Contents::Reading(receiver) = &self.sidebar.contents
+            && let Ok(result) = receiver.try_recv()
+        {
+            self.sidebar.contents = match result {
+                Ok(entries) => Contents::Ready {
+                    open: entries.iter().map(|e| e.open).collect(),
+                    entries,
+                },
+                Err(error) => Contents::Failed(error),
+            };
+        }
+
+        let current = self.page_at(self.center.1);
+        let mut jump = None;
+        let note = |ui: &mut Ui, text: &str| {
+            ui.label(
+                egui::RichText::new(text)
+                    .color(color(t.text_2))
+                    .size(tokens::FONT_CAPTION),
+            );
+        };
+        match &mut self.sidebar.contents {
+            Contents::Unread | Contents::Reading(_) => note(ui, "Membaca daftar isi…"),
+            Contents::Failed(error) => note(ui, &format!("Daftar isi tidak terbaca: {error}")),
+            Contents::Ready { entries, .. } if entries.is_empty() => {
+                note(ui, "PDF ini tidak punya bookmark.");
+            }
+            Contents::Ready { entries, open } => {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.sidebar.filter)
+                        .desired_width(f32::INFINITY)
+                        .margin(Margin::symmetric(8, 6))
+                        .hint_text("Cari di daftar isi…"),
+                );
+                ui.add_space(tokens::SPACE_2);
+                let shown = outline::visible(entries, open, &self.sidebar.filter);
+                // Entri aktif: yang tampil terakhir dengan halaman tidak melewati halaman ini.
+                let active = shown
+                    .iter()
+                    .copied()
+                    .filter(|&i| entries[i].page.is_some_and(|p| p <= current))
+                    .max_by_key(|&i| (entries[i].page, i));
+                let filtering = !self.sidebar.filter.trim().is_empty();
+                ui.spacing_mut().item_spacing.y = 0.0;
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show_rows(ui, ENTRY_ROW, shown.len(), |ui, range| {
+                        for &i in &shown[range] {
+                            let entry = &entries[i];
+                            let (row, response) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), ENTRY_ROW),
+                                Sense::click(),
+                            );
+                            response.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::Role::Button, true, &entry.title)
+                            });
+                            if Some(i) == active {
+                                ui.painter().rect_filled(
+                                    row,
+                                    tokens::RADIUS_CONTROL,
+                                    color(t.accent_soft),
+                                );
+                            } else if response.hovered() {
+                                ui.painter().rect_filled(
+                                    row,
+                                    tokens::RADIUS_CONTROL,
+                                    color(t.hover),
+                                );
+                            }
+                            let indent = if filtering { 0 } else { entry.depth.min(6) };
+                            let left = row.left() + 4.0 + indent as f32 * 16.0;
+                            let triangle =
+                                Rect::from_min_size(pos2(left, row.top()), vec2(16.0, ENTRY_ROW));
+                            let toggles = entry.has_children && !filtering;
+                            if toggles {
+                                // Tertutup: menunjuk ke kanan.
+                                let angle = if open[i] {
+                                    0.0
+                                } else {
+                                    -std::f32::consts::FRAC_PI_2
+                                };
+                                let tint = color(t.text_2);
+                                icons::paint_rotated(
+                                    ui,
+                                    Icon::Chevron,
+                                    triangle,
+                                    14.0,
+                                    tint,
+                                    angle,
+                                );
+                            }
+                            let font = if entry.depth == 0 {
+                                theme::strong(tokens::FONT_BODY)
+                            } else {
+                                theme::body(tokens::FONT_BODY)
+                            };
+                            let title = Rect::from_min_max(
+                                pos2(left + 18.0, row.top()),
+                                pos2(row.right() - 38.0, row.bottom()),
+                            );
+                            ui.painter_at(title).text(
+                                title.left_center(),
+                                Align2::LEFT_CENTER,
+                                &entry.title,
+                                font,
+                                color(t.text),
+                            );
+                            if let Some(page) = entry.page {
+                                ui.painter().text(
+                                    pos2(row.right() - 8.0, row.center().y),
+                                    Align2::RIGHT_CENTER,
+                                    page + 1,
+                                    theme::body(tokens::FONT_CAPTION),
+                                    color(t.text_2),
+                                );
+                            }
+                            if response.clicked() {
+                                let on_triangle = response
+                                    .interact_pointer_pos()
+                                    .is_some_and(|p| triangle.contains(p));
+                                if toggles && (on_triangle || entry.page.is_none()) {
+                                    open[i] = !open[i];
+                                } else {
+                                    jump = entry.page;
+                                }
+                            }
+                        }
+                    });
+            }
+        }
+        if let Some(page) = jump {
+            self.go_to(page);
+        }
+    }
+}

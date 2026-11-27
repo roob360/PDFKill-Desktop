@@ -6,6 +6,7 @@ use eframe::egui::{
 };
 
 use crate::icons::{self, Icon};
+use crate::sidebar;
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::{Mode, Viewer};
 
@@ -380,11 +381,20 @@ impl Viewer {
     /// Lebar kiri kanvas yang tertutup dock (dan flyout yang disematkan);
     /// halaman dipusatkan di sisa ruangnya.
     pub(crate) fn left_inset(&self) -> f32 {
-        let dock = tokens::SPACE_4 + DOCK_WIDTH + GAP;
+        let dock = self.dock_left() + DOCK_WIDTH + GAP;
         if self.pinned && self.flyout.is_some() {
             dock + PINNED_WIDTH + GAP
         } else {
             dock
+        }
+    }
+
+    /// Jarak dock dari tepi kiri kanvas; di sebelah panel lembar bila tampil.
+    fn dock_left(&self) -> f32 {
+        if self.sidebar.shown {
+            tokens::SPACE_3 + sidebar::WIDTH + tokens::SPACE_4
+        } else {
+            tokens::SPACE_4
         }
     }
 
@@ -409,7 +419,7 @@ impl Viewer {
 
     pub(crate) fn dock(&mut self, ui: &mut Ui, canvas: Rect) {
         let ctx = ui.ctx().clone();
-        let origin = canvas.min + Vec2::splat(tokens::SPACE_4);
+        let origin = canvas.min + vec2(self.dock_left(), tokens::SPACE_4);
         let height = (canvas.height() - 2.0 * tokens::SPACE_4 - 12.0).max(100.0);
         let dock = egui::Area::new(egui::Id::unique("dock"))
             .order(egui::Order::Middle)

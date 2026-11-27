@@ -12,11 +12,11 @@ use crate::edit::{err, inherited};
 
 type Result<T> = std::result::Result<T, String>;
 
-fn resolve<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a Object> {
+pub(crate) fn resolve<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a Object> {
     doc.dereference(object).ok().map(|(_, o)| o)
 }
 
-fn dict_at(doc: &Document, parent: &Dictionary, key: &[u8]) -> Option<Dictionary> {
+pub(crate) fn dict_at(doc: &Document, parent: &Dictionary, key: &[u8]) -> Option<Dictionary> {
     resolve(doc, parent.get(key).ok()?)?.as_dict().ok().cloned()
 }
 
@@ -27,7 +27,7 @@ fn array_at(doc: &Document, parent: &Dictionary, key: &[u8]) -> Option<Vec<Objec
         .cloned()
 }
 
-fn reference_at(dict: &Dictionary, key: &[u8]) -> Option<ObjectId> {
+pub(crate) fn reference_at(dict: &Dictionary, key: &[u8]) -> Option<ObjectId> {
     dict.get(key).and_then(Object::as_reference).ok()
 }
 
@@ -42,7 +42,7 @@ fn name_of(object: &Object) -> Option<&[u8]> {
 /* ---------- tujuan bernama ---------- */
 
 /// Semua tujuan bernama: dari `/Dests` (PDF 1.1) dan pohon nama `/Names /Dests`.
-fn named_destinations(doc: &Document) -> HashMap<Vec<u8>, Object> {
+pub(crate) fn named_destinations(doc: &Document) -> HashMap<Vec<u8>, Object> {
     let mut found = HashMap::new();
     let Ok(catalog) = doc.catalog() else {
         return found;

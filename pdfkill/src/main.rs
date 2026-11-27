@@ -6,10 +6,12 @@ mod edit;
 mod extract;
 mod icons;
 mod merge;
+mod outline;
 mod pkp;
 mod probe;
 mod render;
 mod shell;
+mod sidebar;
 mod snap;
 mod theme;
 #[cfg(test)]
@@ -39,8 +41,9 @@ fn main() -> ExitCode {
             ("--vektor", Some(file), Some(out)) => probe::vectors(&file, &out),
             ("--tulis", Some(file), Some(out)) => probe::write(&file, &out),
             ("--pkp", Some(file), None) => probe::project(&file),
+            ("--isi", Some(file), None) => probe::contents(&file),
             _ => Err(
-                "pakai: pdfkill [--bench|--vektor|--tulis berkas.pdf folder] [--pkp berkas.pkp] [--gabung hasil.pdf a.pdf b.pdf ...]"
+                "pakai: pdfkill [--bench|--vektor|--tulis berkas.pdf folder] [--pkp berkas.pkp] [--isi berkas.pdf] [--gabung hasil.pdf a.pdf b.pdf ...]"
                     .into(),
             ),
         }

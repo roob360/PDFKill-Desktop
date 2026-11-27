@@ -10,7 +10,7 @@ use hayro::kurbo::Point;
 use serde_json::json;
 
 use crate::snap::SnapIndex;
-use crate::{edit, extract, merge, pkp};
+use crate::{edit, extract, merge, outline, pkp};
 
 fn text(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -171,5 +171,15 @@ pub fn combine(files: &[PathBuf]) -> Result<(), String> {
         .map(|s| lopdf::Document::load(s).map_err(text))
         .collect::<Result<Vec<_>, _>>()?;
     merge::merge(documents)?.save(out).map_err(text)?;
+    Ok(())
+}
+
+/// Cetak daftar isi sebagai JSON `[[tingkat, judul, halaman]]` untuk dibandingkan.
+pub fn contents(file: &Path) -> Result<(), String> {
+    let list: Vec<_> = outline::load(file)?
+        .into_iter()
+        .map(|e| json!([e.depth + 1, e.title, e.page.map_or(-1, |p| p as i64 + 1)]))
+        .collect();
+    println!("{}", serde_json::Value::from(list));
     Ok(())
 }

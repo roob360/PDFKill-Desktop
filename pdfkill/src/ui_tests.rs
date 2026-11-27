@@ -10,7 +10,7 @@ use crate::viewer::{Mode, Viewer};
 
 /// PDF kecil dua halaman untuk dibuka oleh aplikasi.
 fn sample() -> std::path::PathBuf {
-    use lopdf::{Document, Object, dictionary};
+    use lopdf::{Document, Object, dictionary, text_string};
     static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
         let mut doc = Document::with_version("1.5");
@@ -21,6 +21,7 @@ fn sample() -> std::path::PathBuf {
                 doc.add_object(page).into()
             })
             .collect();
+        let (first, second) = (kids[0].clone(), kids[1].clone());
         doc.objects.insert(
             pages_id,
             dictionary! {
@@ -29,7 +30,26 @@ fn sample() -> std::path::PathBuf {
             }
             .into(),
         );
-        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        let root = doc.new_object_id();
+        let chapter = doc.new_object_id();
+        let child = doc.add_object(dictionary! {
+            "Title" => text_string("Pasal"), "Dest" => vec![second, "Fit".into()],
+        });
+        doc.objects.insert(
+            chapter,
+            dictionary! {
+                "Title" => text_string("Bab"), "First" => child, "Count" => -1,
+                "Dest" => vec![first, "Fit".into()],
+            }
+            .into(),
+        );
+        doc.objects.insert(
+            root,
+            dictionary! { "Type" => "Outlines", "First" => chapter }.into(),
+        );
+        let catalog = doc.add_object(
+            dictionary! { "Type" => "Catalog", "Pages" => pages_id, "Outlines" => root },
+        );
         doc.trailer.set("Root", catalog);
         let path = std::env::temp_dir().join(format!("pdfkill-uji-{}.pdf", std::process::id()));
         doc.save(&path).unwrap();
@@ -40,16 +60,21 @@ fn sample() -> std::path::PathBuf {
 
 /// Aplikasi dengan dokumen terbuka.
 fn app() -> Harness<'static, Option<Viewer>> {
+    app_with(sample())
+}
+
+fn app_with(file: std::path::PathBuf) -> Harness<'static, Option<Viewer>> {
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1440.0, 900.0))
+        .wgpu()
         .build_ui_state(
-            |ui, state: &mut Option<Viewer>| {
+            move |ui, state: &mut Option<Viewer>| {
                 // Bingkai pertama hanya memasang huruf dan tema.
                 match state {
                     None => {
                         crate::theme::install(ui.ctx());
                         egui_extras::install_image_loaders(ui.ctx());
-                        *state = Some(Viewer::new(ui.ctx().clone(), Some(sample())));
+                        *state = Some(Viewer::new(ui.ctx().clone(), Some(file.clone())));
                     }
                     Some(viewer) => viewer.show(ui),
                 }
@@ -164,4 +189,124 @@ fn hand_tool_snap_find_and_close() {
     click(&mut app, "×");
     assert!(viewer(&app).sizes.is_empty() && viewer(&app).name.is_empty());
     app.get_by_label("Pilih berkas…");
+}
+
+#[test]
+fn fitted_page_follows_room_but_manual_zoom_is_kept() {
+    let mut app = app();
+    // Persempit sampai lebar menentukan ukuran pas.
+    app.set_size(egui::vec2(560.0, 900.0));
+    app.run_steps(3);
+    let before = viewer(&app).zoom;
+    click(&mut app, "Panel lembar");
+    assert!(viewer(&app).zoom < before);
+    click(&mut app, "Panel lembar");
+    assert!((viewer(&app).zoom - before).abs() < 1e-6);
+
+    press(&mut app, Modifiers::COMMAND, Key::Plus);
+    let manual = viewer(&app).zoom;
+    click(&mut app, "Panel lembar");
+    assert_eq!(viewer(&app).zoom, manual);
+}
+
+#[test]
+fn sidebar_shows_thumbnails_jumps_and_lists_contents() {
+    use crate::sidebar::{Contents, Tab};
+    let mut app = app();
+    let without = viewer(&app).left_inset();
+    let fitted_zoom = viewer(&app).zoom;
+    click(&mut app, "Panel lembar");
+    assert!(viewer(&app).sidebar.shown);
+    assert!(
+        viewer(&app).zoom <= fitted_zoom,
+        "halaman tetap pas di ruang yang menyempit"
+    );
+    assert!(
+        viewer(&app).left_inset() > without,
+        "dock dan halaman bergeser"
+    );
+
+    let start = Instant::now();
+    while viewer(&app).sidebar.thumbs.len() < 2 {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "thumbnail tidak muncul"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        app.step();
+    }
+
+    let before = viewer(&app).center.1;
+    click(&mut app, "Halaman 2");
+    assert!(viewer(&app).center.1 > before, "pindah ke halaman 2");
+
+    click(&mut app, "Isi");
+    assert_eq!(viewer(&app).sidebar.tab, Tab::Contents);
+    let start = Instant::now();
+    while !matches!(viewer(&app).sidebar.contents, Contents::Ready { .. }) {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "daftar isi tidak terbaca"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        app.step();
+    }
+    app.run_steps(2);
+    // Induk tertutup sejak awal; klik segitiganya membuka anak.
+    app.get_by_label("Bab");
+    assert!(app.query_by_label("Pasal").is_none());
+    let row = app.get_by_label("Bab").rect();
+    let triangle = egui::pos2(row.left() + 12.0, row.center().y);
+    for pressed in [true, false] {
+        app.event(egui::Event::PointerMoved(triangle));
+        app.event(egui::Event::PointerButton {
+            pos: triangle,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    app.run_steps(3);
+    let before = viewer(&app).center.1;
+    click(&mut app, "Pasal");
+    assert!(viewer(&app).center.1 != before || viewer(&app).page_at(before) == 1);
+    assert_eq!(viewer(&app).page_at(viewer(&app).center.1), 1);
+
+    click(&mut app, "Panel lembar");
+    assert!(!viewer(&app).sidebar.shown);
+}
+
+/// Gambar tampilan tanpa jendela untuk dicek mata:
+/// `PDFKILL_FOTO=<folder> PDFKILL_FOTO_PDF=<berkas> cargo test --release foto -- --ignored`
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    let file = std::env::var("PDFKILL_FOTO_PDF").map_or_else(|_| sample(), Into::into);
+    std::fs::create_dir_all(&folder).unwrap();
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let mut app = app_with(file.clone());
+        app.ctx.set_theme(theme);
+        // Tunggu render dan thumbnail selesai.
+        let shot = |app: &mut Harness<'static, Option<Viewer>>, name: &str| {
+            for _ in 0..60 {
+                std::thread::sleep(Duration::from_millis(30));
+                app.step();
+            }
+            let image = app.render().expect("render");
+            let tone = format!("{theme:?}").to_lowercase();
+            image
+                .save(folder.join(format!("{name}-{tone}.png")))
+                .unwrap();
+        };
+        click(&mut app, "Panel lembar");
+        shot(&mut app, "halaman");
+        click(&mut app, "Isi");
+        shot(&mut app, "isi");
+        click(&mut app, "Panel lembar");
+        press(&mut app, Modifiers::COMMAND, Key::Num3);
+        click(&mut app, "Ukur");
+        click(&mut app, "Sematkan");
+        shot(&mut app, "semat");
+    }
 }

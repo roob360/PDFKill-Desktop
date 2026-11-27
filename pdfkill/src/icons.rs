@@ -34,6 +34,7 @@ icons! {
     Calendar = "calendar",
     CalendarEdit = "calendaredit",
     CalendarFilter = "calfilter",
+    Chevron = "chevron",
     Circle = "circle",
     Cloud = "cloud",
     Compare = "compare",
@@ -133,6 +134,15 @@ pub fn paint(ui: &Ui, icon: Icon, rect: Rect, size: f32, tint: Color32) {
     let (uri, svg) = icon.source();
     egui::Image::from_bytes(uri, white(svg))
         .tint(tint)
+        .paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(size)));
+}
+
+/// Sama seperti `paint`, diputar searah jarum jam sebesar `angle` radian.
+pub fn paint_rotated(ui: &Ui, icon: Icon, rect: Rect, size: f32, tint: Color32, angle: f32) {
+    let (uri, svg) = icon.source();
+    egui::Image::from_bytes(uri, white(svg))
+        .tint(tint)
+        .rotate(angle, Vec2::splat(0.5))
         .paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(size)));
 }
 

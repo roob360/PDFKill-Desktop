@@ -105,13 +105,13 @@ impl Viewer {
                     false,
                     false,
                 );
-                icons::button(
-                    ui,
-                    Icon::PanelLeft,
-                    "Panel lembar (belum ada)",
-                    false,
-                    false,
-                );
+                let has_pages = !self.sizes.is_empty();
+                let shown = self.sidebar.shown;
+                if icons::button(ui, Icon::PanelLeft, "Panel lembar", shown, has_pages).clicked() {
+                    self.sidebar.shown = !shown;
+                    // Panel yang baru dibuka langsung menuju halaman aktif.
+                    self.sidebar.refresh();
+                }
                 let has_document = !self.sizes.is_empty();
                 let open = self.find.open;
                 if icons::button(ui, Icon::Search, "Cari (Ctrl+F)", open, has_document).clicked() {

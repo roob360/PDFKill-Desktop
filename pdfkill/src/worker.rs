@@ -10,10 +10,12 @@ use eframe::egui;
 use hayro::RenderCache;
 use hayro::hayro_interpret::{InterpreterCache, InterpreterSettings};
 use hayro::hayro_syntax::Pdf;
+use hayro::hayro_syntax::page::Page;
 use hayro::kurbo::Rect;
 
 use crate::extract;
 use crate::render::{Region, render_region};
+use crate::sidebar::THUMB;
 use crate::snap::SnapIndex;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -28,6 +30,9 @@ pub enum Request {
     Open(PathBuf, u64),
     /// Daftar pekerjaan terbaru; menggantikan daftar sebelumnya.
     Want(Vec<Job>),
+    /// Halaman yang thumbnail-nya diperlukan (menggantikan daftar sebelumnya), dan
+    /// piksel per titik layar.
+    Thumbs(Vec<usize>, f32),
     /// Siapkan snap untuk satu halaman.
     Analyze(usize),
     /// Cari mulai halaman `from`, berputar sampai semua halaman.
@@ -63,6 +68,11 @@ pub enum Reply {
         document: u64,
         page: usize,
         snap: Arc<SnapIndex>,
+    },
+    Thumb {
+        document: u64,
+        page: usize,
+        image: egui::ColorImage,
     },
     Searching {
         id: u64,
@@ -124,11 +134,15 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
         let mut done: Option<Job> = None;
         let interpreter = InterpreterCache::new();
         let mut analyze: Option<usize> = None;
+        let mut thumbs: Vec<usize> = Vec::new();
+        let mut thumb_density = 1.0;
+        let mut thumb_done: Option<usize> = None;
         let mut search: Option<Search> = None;
 
         'document: loop {
             // Tunggu bila antrean kosong, lalu ambil semua permintaan yang menumpuk.
-            let idle = queue.is_empty() && analyze.is_none() && search.is_none();
+            let idle =
+                queue.is_empty() && analyze.is_none() && thumbs.is_empty() && search.is_none();
             let mut incoming = if idle {
                 match requests.recv() {
                     Ok(request) => Some(request),
@@ -157,6 +171,12 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                         queue.retain(|job| Some(*job) != done);
                     }
                     Request::Analyze(page) => analyze = Some(page),
+                    Request::Thumbs(wanted, density) => {
+                        thumbs = wanted;
+                        // Yang baru saja dikirim belum sempat diterima UI.
+                        thumbs.retain(|&p| Some(p) != thumb_done);
+                        thumb_density = density;
+                    }
                     Request::Find { id, query, from } => {
                         search = Some(Search {
                             id,
@@ -179,6 +199,18 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                             document,
                             page: number,
                             snap,
+                        });
+                    }
+                } else if !thumbs.is_empty() {
+                    let number = thumbs.remove(0);
+                    thumb_done = Some(number);
+                    if let Some(page) = pages.get(number)
+                        && let Some(image) = thumbnail(page, &cache, &settings, thumb_density)
+                    {
+                        send(Reply::Thumb {
+                            document,
+                            page: number,
+                            image,
                         });
                     }
                 } else if let Some(mut s) = search.take() {
@@ -227,4 +259,26 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
             });
         }
     }
+}
+
+/// Seluruh halaman diperkecil agar muat di kotak thumbnail.
+fn thumbnail<'a>(
+    page: &'a Page<'a>,
+    cache: &RenderCache<'a>,
+    settings: &InterpreterSettings,
+    density: f32,
+) -> Option<egui::ColorImage> {
+    let (w, h) = page.render_dimensions();
+    let scale = (THUMB.x / w).min(THUMB.y / h) * density;
+    let region = Region {
+        x: 0,
+        y: 0,
+        w: (w * scale).floor().max(1.0) as u16,
+        h: (h * scale).floor().max(1.0) as u16,
+    };
+    let pixmap = render_region(page, cache, settings, scale, region).ok()?;
+    Some(egui::ColorImage::from_rgba_premultiplied(
+        [region.w as usize, region.h as usize],
+        pixmap.data_as_u8_slice(),
+    ))
 }
