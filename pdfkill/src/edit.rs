@@ -1,4 +1,4 @@
-//! Tulis balik PDF dengan `lopdf`: gabung, hapus, putar halaman, tambah anotasi.
+//! Tulis balik PDF dengan `lopdf`: hapus, putar halaman, tambah anotasi. Gabung ada di `merge.rs`.
 
 use std::collections::HashSet;
 
@@ -6,7 +6,7 @@ use lopdf::{Document, Object, ObjectId, Stream, dictionary};
 
 type Result<T> = std::result::Result<T, String>;
 
-fn err(e: lopdf::Error) -> String {
+pub(crate) fn err(e: lopdf::Error) -> String {
     e.to_string()
 }
 
@@ -18,7 +18,7 @@ fn page_id(doc: &Document, number: u32) -> Result<ObjectId> {
 }
 
 /// Nilai atribut halaman, termasuk yang diwarisi dari pohon halaman.
-fn inherited(doc: &Document, mut id: ObjectId, key: &[u8]) -> Option<Object> {
+pub(crate) fn inherited(doc: &Document, mut id: ObjectId, key: &[u8]) -> Option<Object> {
     let mut seen = HashSet::new();
     while seen.insert(id) {
         let node = doc.get_dictionary(id).ok()?;
@@ -103,64 +103,6 @@ pub fn add_square(doc: &mut Document, number: u32, rect: [f32; 4]) -> Result<()>
     Ok(())
 }
 
-/// Gabung halaman beberapa dokumen berurutan.
-///
-/// Belum dibawa: bookmark, isian formulir (AcroForm), pengaturan layer (OCProperties),
-/// dan tujuan bernama.
-pub fn merge(documents: Vec<Document>) -> Result<Document> {
-    let mut out = Document::with_version("1.7");
-    let pages_id = out.new_object_id();
-    let mut next = pages_id.0 + 1;
-    let mut kids = Vec::new();
-
-    for mut doc in documents {
-        // Salin atribut warisan ke tiap halaman sebelum pohon halaman lama dibuang.
-        for id in doc.get_pages().into_values() {
-            let media = inherited(&doc, id, b"MediaBox");
-            let crop = inherited(&doc, id, b"CropBox").or_else(|| media.clone());
-            let resources = inherited(&doc, id, b"Resources");
-            let rotation = inherited(&doc, id, b"Rotate").unwrap_or(Object::Integer(0));
-            let page = doc
-                .get_object_mut(id)
-                .and_then(Object::as_dict_mut)
-                .map_err(err)?;
-            for (key, value) in [
-                ("MediaBox", media),
-                ("CropBox", crop),
-                ("Resources", resources),
-            ] {
-                if let Some(value) = value {
-                    page.set(key, value);
-                }
-            }
-            page.set("Rotate", rotation);
-        }
-        doc.renumber_objects_with(next);
-        next = doc.max_id + 1;
-        for id in doc.get_pages().into_values() {
-            let page = doc
-                .get_object_mut(id)
-                .and_then(Object::as_dict_mut)
-                .map_err(err)?;
-            page.set("Parent", pages_id);
-            kids.push(Object::Reference(id));
-        }
-        out.objects.extend(doc.objects);
-    }
-
-    let count = kids.len() as u32;
-    out.objects.insert(
-        pages_id,
-        dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => count }.into(),
-    );
-    out.max_id = next - 1;
-    let catalog = out.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-    out.trailer.set("Root", catalog);
-    out.prune_objects();
-    out.renumber_objects();
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,28 +134,6 @@ mod tests {
         let mut bytes = Vec::new();
         doc.save_to(&mut bytes).unwrap();
         Document::load_mem(&bytes).unwrap()
-    }
-
-    #[test]
-    fn merge_keeps_order_and_inherited_attributes() {
-        let merged = reload(merge(vec![sample(2, 300), sample(1, 600)]).unwrap());
-        let widths: Vec<i64> = merged
-            .get_pages()
-            .into_values()
-            .map(|id| {
-                assert_eq!(
-                    inherited(&merged, id, b"Rotate").unwrap().as_i64().unwrap(),
-                    90
-                );
-                inherited(&merged, id, b"MediaBox")
-                    .unwrap()
-                    .as_array()
-                    .unwrap()[2]
-                    .as_i64()
-                    .unwrap()
-            })
-            .collect();
-        assert_eq!(widths, [300, 300, 600]);
     }
 
     #[test]

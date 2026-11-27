@@ -1,7 +1,7 @@
 //! Uji Tahap 2 tanpa jendela.
 //! `--vektor berkas.pdf folder` · `--tulis berkas.pdf folder` · `--pkp berkas.pkp`
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use hayro::hayro_interpret::{InterpreterCache, InterpreterSettings};
@@ -10,7 +10,7 @@ use hayro::kurbo::Point;
 use serde_json::json;
 
 use crate::snap::SnapIndex;
-use crate::{edit, extract, pkp};
+use crate::{edit, extract, merge, pkp};
 
 fn text(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -130,7 +130,7 @@ pub fn write(file: &Path, out: &Path) -> Result<(), String> {
     }
 
     let start = Instant::now();
-    save("gabung.pdf", edit::merge(vec![doc.clone(), doc])?, start)?;
+    save("gabung.pdf", merge::merge(vec![doc.clone(), doc])?, start)?;
     Ok(())
 }
 
@@ -155,5 +155,21 @@ pub fn project(file: &Path) -> Result<(), String> {
         project.data["pdf"]["pages"],
         again == original,
     );
+    Ok(())
+}
+
+/// `files[0]` = hasil, sisanya = berkas yang digabung berurutan.
+pub fn combine(files: &[PathBuf]) -> Result<(), String> {
+    let [out, sources @ ..] = files else {
+        return Err("pakai: --gabung hasil.pdf a.pdf b.pdf ...".into());
+    };
+    if sources.len() < 2 {
+        return Err("perlu minimal dua berkas".into());
+    }
+    let documents = sources
+        .iter()
+        .map(|s| lopdf::Document::load(s).map_err(text))
+        .collect::<Result<Vec<_>, _>>()?;
+    merge::merge(documents)?.save(out).map_err(text)?;
     Ok(())
 }

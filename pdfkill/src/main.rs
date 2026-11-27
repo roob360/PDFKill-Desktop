@@ -3,6 +3,7 @@
 mod bench;
 mod edit;
 mod extract;
+mod merge;
 mod pkp;
 mod probe;
 mod render;
@@ -23,14 +24,17 @@ fn main() -> ExitCode {
         .as_deref()
         .and_then(|a| a.to_str())
         .filter(|a| a.starts_with("--"));
-    let result = if let Some(mode) = mode {
+    let result = if mode == Some("--gabung") {
+        let files: Vec<PathBuf> = args.collect();
+        probe::combine(&files)
+    } else if let Some(mode) = mode {
         match (mode, args.next(), args.next()) {
             ("--bench", Some(file), Some(out)) => bench::run(&file, &out),
             ("--vektor", Some(file), Some(out)) => probe::vectors(&file, &out),
             ("--tulis", Some(file), Some(out)) => probe::write(&file, &out),
             ("--pkp", Some(file), None) => probe::project(&file),
             _ => Err(
-                "pakai: pdfkill [--bench|--vektor|--tulis berkas.pdf folder] [--pkp berkas.pkp]"
+                "pakai: pdfkill [--bench|--vektor|--tulis berkas.pdf folder] [--pkp berkas.pkp] [--gabung hasil.pdf a.pdf b.pdf ...]"
                     .into(),
             ),
         }
