@@ -1652,6 +1652,8 @@ fn foto_dialog() {
                         written: "2026-11-27T10:46:00.000Z".into(),
                         takeoff: project.takeoff.data.clone(),
                         progress: project.progress.data.clone(),
+                        markup: None,
+                        testing: None,
                     };
                     viewer_mut(&mut app).recoverable = Some(entry);
                 }
@@ -1751,6 +1753,393 @@ fn foto_harian() {
             "pintasan" => AppForm::Shortcuts,
             _ => AppForm::Print,
         });
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        app.render()
+            .expect("render")
+            .save(folder.join(format!("{name}.png")))
+            .unwrap();
+    }
+}
+
+/// Seret dari satu titik halaman ke titik lain.
+fn drag_page(app: &mut App, from: [f64; 2], to: [f64; 2]) {
+    let (a, b) = (at(app, 0, from), at(app, 0, to));
+    app.event(egui::Event::PointerMoved(a));
+    app.step();
+    button(app, a, egui::PointerButton::Primary, true);
+    app.step();
+    app.event(egui::Event::PointerMoved(a + (b - a) * 0.5));
+    app.step();
+    app.event(egui::Event::PointerMoved(b));
+    app.step();
+    button(app, b, egui::PointerButton::Primary, false);
+    app.run_steps(3);
+}
+
+#[test]
+fn markup_draw_move_hide_save_and_reload() {
+    use crate::markup_view::MarkupTool;
+    use serde_json::json;
+    let mut app = engineering();
+    viewer_mut(&mut app).set_markup_tool(MarkupTool::Pen);
+    app.run_steps(2);
+    drag_page(&mut app, [100.0, 300.0], [300.0, 300.0]);
+    let project = viewer(&app).project.as_ref().unwrap();
+    assert_eq!(project.markup.data.items.len(), 1, "pena");
+    let before = project.markup.data.items[0].pts[0];
+    assert!(takeoff(&app).data.measures.is_empty());
+
+    viewer_mut(&mut app).set_markup_tool(MarkupTool::Select);
+    app.run_steps(2);
+    drag_page(&mut app, [200.0, 300.0], [200.0, 400.0]);
+    let moved = viewer(&app).project.as_ref().unwrap().markup.data.items[0].pts[0];
+    assert!((moved[1] - before[1] - 100.0).abs() < 2.0, "{moved:?}");
+    press(&mut app, Modifiers::NONE, Key::H);
+    assert!(viewer(&app).project.as_ref().unwrap().markup.data.items[0].hidden);
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert!(!viewer(&app).project.as_ref().unwrap().markup.data.items[0].hidden);
+
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    let out = folder.join("uji-markup.pkp");
+    let _ = std::fs::remove_file(&out);
+    let viewer = viewer_mut(&mut app);
+    let note = json!({ "page": 2, "kind": "note", "points": [[20, 20]], "text": "cek" });
+    viewer.execute("markup.add", &note).unwrap();
+    let bad = json!({ "page": 1, "kind": "stamp", "points": [[20, 20]] });
+    assert!(viewer.execute("markup.add", &bad).is_err());
+    viewer
+        .execute("file.save", &json!({ "path": out }))
+        .unwrap();
+    let again = crate::project::Opened::load(&out).unwrap();
+    assert_eq!(again.markup.data.items.len(), 2);
+
+    // Hasil alat halaman membawa markup yang ikut bergeser.
+    let cut = folder.join("uji-markup-ekstrak.pkp");
+    let _ = std::fs::remove_file(&cut);
+    viewer
+        .execute(
+            "page.edit",
+            &json!({ "op": "extract", "pages": "2", "path": cut }),
+        )
+        .unwrap();
+    let extracted = crate::project::Opened::load(&cut).unwrap();
+    assert_eq!(extracted.markup.data.items.len(), 1);
+    assert_eq!(extracted.markup.data.items[0].page, 0);
+
+    let pdf = folder.join("uji-markup-saja.pdf");
+    let _ = std::fs::remove_file(&pdf);
+    viewer
+        .execute("report.takeoff", &json!({ "kind": "markup", "path": pdf }))
+        .unwrap();
+}
+
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_markup() {
+    use crate::markup_view::MarkupTool;
+    use serde_json::json;
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut app = engineering();
+    app.ctx.set_theme(egui::Theme::Light);
+    click(&mut app, "Markup");
+    for mark in [
+        json!({ "kind": "cloud", "points": [[80, 120], [320, 240]] }),
+        json!({ "kind": "pen", "points": [[80, 300], [160, 340], [260, 300]], "color": "#0a84ff" }),
+        json!({ "kind": "stamp", "points": [[100, 380]], "text": "DISETUJUI", "color": "#2fa84f" }),
+        json!({ "kind": "note", "points": [[360, 200]], "text": "Cek ulang ukuran kolom" }),
+    ] {
+        let mut params = mark;
+        params["page"] = json!(1);
+        viewer_mut(&mut app).execute("markup.add", &params).unwrap();
+    }
+    viewer_mut(&mut app).set_markup_tool(MarkupTool::Select);
+    app.run_steps(3);
+    click_at(&mut app, 0, [360.0, 200.0], egui::PointerButton::Primary);
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(30));
+        app.step();
+    }
+    app.render()
+        .expect("render")
+        .save(folder.join("markup.png"))
+        .unwrap();
+    let out = folder.join("markup.pdf");
+    let _ = std::fs::remove_file(&out);
+    viewer_mut(&mut app)
+        .execute("report.takeoff", &json!({ "kind": "markup", "path": out }))
+        .unwrap();
+}
+
+#[test]
+fn locked_pdf_asks_for_password_then_opens() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    let locked = folder.join("uji-terkunci.pdf");
+    let bytes = std::fs::read(sample()).unwrap();
+    std::fs::write(
+        &locked,
+        crate::doc_ops::protect(&bytes, "rahasia-1").unwrap(),
+    )
+    .unwrap();
+
+    let mut app = app();
+    viewer_mut(&mut app).request_open(locked.clone());
+    for _ in 0..100 {
+        std::thread::sleep(Duration::from_millis(10));
+        app.step();
+        if viewer(&app).doc_form.is_some() {
+            break;
+        }
+    }
+    app.run_steps(3);
+    app.get_by_label("PDF terkunci");
+    let viewer = viewer_mut(&mut app);
+    assert!(viewer.unlock_and_open(&locked, "salah-sandi").is_err());
+    viewer.unlock_and_open(&locked, "rahasia-1").unwrap();
+    for _ in 0..200 {
+        std::thread::sleep(Duration::from_millis(10));
+        app.step();
+        if self::viewer(&app).sizes.len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(self::viewer(&app).sizes.len(), 2);
+
+    // PDF ke gambar tidak menimpa berkas yang sudah ada.
+    let out = folder.join("uji-gambar");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+    let viewer = viewer_mut(&mut app);
+    assert_eq!(viewer.export_images(&out).unwrap(), 2);
+    assert!(viewer.export_images(&out).is_err());
+
+    let text = viewer
+        .inserted(
+            crate::doc_tools::Insert::Text,
+            0,
+            [50.0, 50.0, 250.0, 70.0],
+            "Halo",
+        )
+        .unwrap();
+    assert!(hayro::hayro_syntax::Pdf::new(std::sync::Arc::new(text)).is_ok());
+}
+
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_dokumen() {
+    use crate::doc_tools::{DocForm, Insert};
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    for name in ["sandi", "terkunci", "sisip", "ribbon"] {
+        let mut app = app();
+        app.ctx.set_theme(egui::Theme::Light);
+        press(&mut app, Modifiers::COMMAND, Key::Num2);
+        let viewer = viewer_mut(&mut app);
+        match name {
+            "sandi" => viewer.open_protect(),
+            "terkunci" => {
+                viewer.doc_form = Some(DocForm::Unlock {
+                    path: "Gambar.pdf".into(),
+                    password: String::new(),
+                    error: String::new(),
+                });
+            }
+            "sisip" => viewer.open_insert(Insert::Image),
+            _ => click(&mut app, "Dokumen"),
+        }
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        app.render()
+            .expect("render")
+            .save(folder.join(format!("{name}.png")))
+            .unwrap();
+    }
+}
+
+#[test]
+fn mapping_uji_mark_set_save_and_export() {
+    use crate::viewer::PanelTab;
+    use serde_json::json;
+    let mut app = engineering();
+    click(&mut app, "Uji");
+    assert_eq!(viewer(&app).tab, PanelTab::Test);
+    click(&mut app, "Titik");
+    tap(&mut app, [100.0, 300.0]);
+    click(&mut app, "Jalur");
+    tap(&mut app, [100.0, 400.0]);
+    tap(&mut app, [300.0, 400.0]);
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    let spots = &viewer(&app).project.as_ref().unwrap().mapping.data.items;
+    assert_eq!(spots.len(), 2);
+    assert_eq!(
+        (spots[1].code.as_str(), spots[1].status.as_str()),
+        ("U-02", "Open")
+    );
+    assert!(takeoff(&app).data.measures.is_empty());
+
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    let project = folder.join("uji-mapping.pkp");
+    let table = folder.join("uji-mapping.xlsx");
+    let _ = std::fs::remove_file(&project);
+    let _ = std::fs::remove_file(&table);
+    let viewer = viewer_mut(&mut app);
+    let set = json!({ "id": 1, "status": "Close", "date": "2026-12-01", "kind": "Slump" });
+    viewer.execute("test.set", &set).unwrap();
+    assert!(
+        viewer
+            .execute("test.set", &json!({ "id": 1, "status": "Entah" }))
+            .is_err()
+    );
+    viewer
+        .execute("file.save", &json!({ "path": project }))
+        .unwrap();
+    viewer
+        .execute("test.excel", &json!({ "path": table }))
+        .unwrap();
+    assert!(table.exists());
+    let again = crate::project::Opened::load(&project).unwrap();
+    assert_eq!(again.mapping.data.items.len(), 2);
+    assert_eq!(again.mapping.data.items[0].status, "Close");
+}
+
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_uji() {
+    use serde_json::json;
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut app = engineering();
+    app.ctx.set_theme(egui::Theme::Light);
+    click(&mut app, "Uji");
+    for spot in [
+        json!({ "form": "point", "points": [[100, 150]], "kind": "Slump", "field": "Struktur" }),
+        json!({ "form": "line", "points": [[100, 260], [360, 260]], "kind": "Tekan pipa", "field": "MEP" }),
+        json!({ "form": "area", "points": [[120, 340], [340, 340], [340, 460], [120, 460]], "kind": "Rendam" }),
+    ] {
+        let mut params = spot;
+        params["page"] = json!(1);
+        viewer_mut(&mut app).execute("test.add", &params).unwrap();
+    }
+    viewer_mut(&mut app)
+        .execute("test.set", &json!({ "id": 2, "status": "Close" }))
+        .unwrap();
+    viewer_mut(&mut app).mapping_state.selected = Some(2);
+    for name in ["panel", "parameter"] {
+        if name == "parameter" {
+            let viewer = viewer_mut(&mut app);
+            viewer.open_mapping_settings();
+        }
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        app.render()
+            .expect("render")
+            .save(folder.join(format!("{name}.png")))
+            .unwrap();
+    }
+}
+
+#[test]
+fn coordinates_overlay_and_replace_sheet() {
+    use crate::revision::Overlay;
+    use serde_json::json;
+    let mut app = engineering();
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    let csv = folder.join("uji-titik.csv");
+    let replaced = folder.join("uji-revisi.pkp");
+    let _ = std::fs::remove_file(&csv);
+    let _ = std::fs::remove_file(&replaced);
+    let viewer = viewer_mut(&mut app);
+    let count = json!({ "page": 1, "kind": "count", "points": [[15, 15]] });
+    viewer.execute("takeoff.add", &count).unwrap();
+    let reference = json!({ "page": 1, "points": [[10, 10]], "n": 100.0, "e": 200.0 });
+    viewer.execute("coords.add", &reference).unwrap();
+    viewer
+        .execute("coords.csv", &json!({ "path": csv }))
+        .unwrap();
+    assert!(std::fs::read_to_string(&csv).unwrap().contains("Hitung 1"));
+
+    viewer
+        .execute(
+            "page.edit",
+            &json!({ "op": "replace", "pages": "1", "files": [sample()], "path": replaced }),
+        )
+        .unwrap();
+    let again = crate::project::Opened::load(&replaced).unwrap();
+    assert_eq!(
+        again.takeoff.data.measures.len(),
+        1,
+        "data lembar dipertahankan"
+    );
+
+    viewer.open_overlay(Overlay::Compare, &replaced).unwrap();
+    for _ in 0..60 {
+        std::thread::sleep(Duration::from_millis(30));
+        app.step();
+    }
+    app.get_by_label("Bawa pengukuran").click();
+    app.run_steps(3);
+    assert_eq!(takeoff(&app).data.measures.len(), 2);
+    click(&mut app, "Tutup");
+    assert!(viewer_mut(&mut app).overlay.is_none());
+}
+
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_revisi() {
+    use crate::report_pdf::{Table, render};
+    use crate::revision::Overlay;
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let make = |name: &str, last: &str| {
+        let table = Table {
+            title: "Daftar kolom".into(),
+            columns: vec![("Kode", 150.0, false), ("Ukuran", 150.0, false)],
+            rows: vec![
+                vec!["K1".into(), "400 x 400".into()],
+                vec!["K2".into(), last.into()],
+            ],
+        };
+        let path = folder.join(name);
+        std::fs::write(&path, render("Denah", "", &[table]).unwrap()).unwrap();
+        path
+    };
+    let new = make("baru.pdf", "500 x 500");
+    let old = make("lama.pdf", "350 x 600 lama");
+    let mut app = app_with(new);
+    app.ctx.set_theme(egui::Theme::Light);
+    press(&mut app, Modifiers::COMMAND, Key::Num3);
+    viewer_mut(&mut app)
+        .open_overlay(Overlay::Compare, &old)
+        .unwrap();
+    for _ in 0..120 {
+        std::thread::sleep(Duration::from_millis(30));
+        app.step();
+    }
+    app.render()
+        .expect("render")
+        .save(folder.join("revisi.png"))
+        .unwrap();
+}
+
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_kecil() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut app = engineering();
+    app.set_size(egui::vec2(1366.0, 768.0));
+    app.ctx.set_theme(egui::Theme::Light);
+    for name in ["takeoff", "pengaturan"] {
+        if name == "pengaturan" {
+            viewer_mut(&mut app).open_app_form(crate::app_extra::AppForm::Settings);
+        }
         for _ in 0..40 {
             std::thread::sleep(Duration::from_millis(30));
             app.step();

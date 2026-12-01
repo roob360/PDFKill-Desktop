@@ -1,0 +1,625 @@
+//! Operasi dokumen murni: kompres, kata sandi, buka sandi, formulir, gambar ke PDF,
+//! halaman ke PNG, serta sisipan gambar dan tautan. Hasil selalu byte PDF baru.
+
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
+
+use hayro::RenderCache;
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::Pdf;
+use hayro::vello_cpu::Pixmap;
+use lopdf::encryption::crypt_filters::{Aes256CryptFilter, CryptFilter};
+use lopdf::{
+    Dictionary, Document, EncryptionState, EncryptionVersion, Object, ObjectId, Permissions,
+    Stream, dictionary,
+};
+
+use crate::edit::{err, inherited};
+use crate::render::{Region, render_region};
+
+fn bytes_of(mut doc: Document) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    doc.save_to(&mut out).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+fn load(pdf: &[u8]) -> Result<Document, String> {
+    let doc = Document::load_mem(pdf).map_err(err)?;
+    if doc.is_encrypted() {
+        return Err("PDF terkunci sandi tidak bisa diubah".into());
+    }
+    Ok(doc)
+}
+
+/// Mampatkan aliran yang belum dimampatkan dan buang objek yang tidak dipakai.
+pub fn compress(pdf: &[u8]) -> Result<Vec<u8>, String> {
+    let mut doc = load(pdf)?;
+    doc.prune_objects();
+    doc.compress();
+    bytes_of(doc)
+}
+
+/// Kunci dengan sandi (AES-256). Tanpa sandi ini isi tidak bisa dibuka.
+pub fn protect(pdf: &[u8], password: &str) -> Result<Vec<u8>, String> {
+    if password.chars().count() < 4 {
+        return Err("Sandi minimal 4 karakter".into());
+    }
+    let mut doc = load(pdf)?;
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).map_err(|e| format!("Angka acak tidak tersedia: {e}"))?;
+    let filter: Arc<dyn CryptFilter> = Arc::new(Aes256CryptFilter);
+    let state = EncryptionState::try_from(EncryptionVersion::V5 {
+        encrypt_metadata: true,
+        crypt_filters: BTreeMap::from([(b"StdCF".to_vec(), filter)]),
+        file_encryption_key: &key,
+        stream_filter: b"StdCF".to_vec(),
+        string_filter: b"StdCF".to_vec(),
+        owner_password: password,
+        user_password: password,
+        permissions: Permissions::all(),
+    })
+    .map_err(err)?;
+    doc.encrypt(&state).map_err(err)?;
+    bytes_of(doc)
+}
+
+/// PDF tanpa sandi dari PDF terkunci.
+pub fn unlock(pdf: &[u8], password: &str) -> Result<Vec<u8>, String> {
+    let wrong = |_| "Sandi salah atau jenis kuncinya belum didukung".to_owned();
+    let doc = Document::load_mem_with_options(pdf, lopdf::LoadOptions::with_password(password))
+        .map_err(wrong)?;
+    if doc.is_encrypted() {
+        return Err("Sandi salah atau jenis kuncinya belum didukung".into());
+    }
+    bytes_of(doc)
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum FieldKind {
+    Text,
+    Check,
+    Choice,
+}
+
+#[derive(Clone, Debug)]
+pub struct Field {
+    pub id: ObjectId,
+    pub name: String,
+    pub kind: FieldKind,
+    /// Teks isian; untuk kotak centang "ya" atau kosong.
+    pub value: String,
+}
+
+fn text_of(object: &Object) -> String {
+    match object {
+        Object::Name(name) => String::from_utf8_lossy(name).into_owned(),
+        other => lopdf::decode_text_string(other).unwrap_or_default(),
+    }
+}
+
+fn walk(
+    doc: &Document,
+    id: ObjectId,
+    prefix: &str,
+    seen: &mut HashSet<ObjectId>,
+    out: &mut Vec<Field>,
+) {
+    if !seen.insert(id) {
+        return;
+    }
+    let Ok(node) = doc.get_dictionary(id) else {
+        return;
+    };
+    let part = node.get(b"T").map(text_of).unwrap_or_default();
+    let name = match (prefix.is_empty(), part.is_empty()) {
+        (true, _) => part,
+        (false, true) => prefix.to_owned(),
+        (false, false) => format!("{prefix}.{part}"),
+    };
+    let kids: Vec<ObjectId> = node
+        .get(b"Kids")
+        .ok()
+        .and_then(|k| doc.dereference(k).ok())
+        .and_then(|(_, k)| k.as_array().ok())
+        .map(|list| list.iter().filter_map(|o| o.as_reference().ok()).collect())
+        .unwrap_or_default();
+    // Anak yang bernama adalah isian sendiri; anak tanpa nama hanya tampilannya.
+    let named = kids
+        .iter()
+        .any(|&k| doc.get_dictionary(k).is_ok_and(|d| d.has(b"T")));
+    if named {
+        for kid in kids {
+            walk(doc, kid, &name, seen, out);
+        }
+        return;
+    }
+    let Some(kind) = inherited(doc, id, b"FT").and_then(|o| o.as_name().ok().map(<[u8]>::to_vec))
+    else {
+        return;
+    };
+    let flags = inherited(doc, id, b"Ff")
+        .and_then(|o| o.as_i64().ok())
+        .unwrap_or(0);
+    let kind = match kind.as_slice() {
+        b"Tx" => FieldKind::Text,
+        // Tombol tekan dan pilihan radio belum didukung.
+        b"Btn" if flags & (1 << 15 | 1 << 16) == 0 => FieldKind::Check,
+        b"Ch" => FieldKind::Choice,
+        _ => return,
+    };
+    // Hanya-baca tidak ditawarkan.
+    if flags & 1 != 0 {
+        return;
+    }
+    let mut value = inherited(doc, id, b"V")
+        .map(|v| text_of(&v))
+        .unwrap_or_default();
+    if kind == FieldKind::Check {
+        value = if value.is_empty() || value == "Off" {
+            String::new()
+        } else {
+            "ya".into()
+        };
+    }
+    out.push(Field {
+        id,
+        name,
+        kind,
+        value,
+    });
+}
+
+fn form_dictionary(doc: &Document) -> Option<Dictionary> {
+    let value = doc.catalog().ok()?.get(b"AcroForm").ok()?;
+    doc.dereference(value).ok()?.1.as_dict().ok().cloned()
+}
+
+pub fn fields(pdf: &[u8]) -> Result<Vec<Field>, String> {
+    let doc = load(pdf)?;
+    let mut out = Vec::new();
+    let Some(form) = form_dictionary(&doc) else {
+        return Ok(out);
+    };
+    let list = form
+        .get(b"Fields")
+        .ok()
+        .and_then(|f| doc.dereference(f).ok())
+        .and_then(|(_, f)| f.as_array().ok().cloned())
+        .unwrap_or_default();
+    let mut seen = HashSet::new();
+    for entry in list {
+        if let Ok(id) = entry.as_reference() {
+            walk(&doc, id, "", &mut seen, &mut out);
+        }
+    }
+    Ok(out)
+}
+
+/// Nama keadaan "tercentang" sebuah kotak, dari tampilan miliknya.
+fn on_state(doc: &Document, widget: ObjectId) -> Option<Vec<u8>> {
+    let appearance = doc.get_dictionary(widget).ok()?.get(b"AP").ok()?;
+    let appearance = doc.dereference(appearance).ok()?.1.as_dict().ok()?;
+    let normal = doc.dereference(appearance.get(b"N").ok()?).ok()?.1;
+    let states = normal.as_dict().ok()?;
+    states
+        .iter()
+        .map(|(key, _)| key.clone())
+        .find(|key| key != b"Off")
+}
+
+/// Tulis isian. Tampilan teks dibuat ulang oleh pembaca PDF (`NeedAppearances`).
+pub fn fill(pdf: &[u8], values: &[Field]) -> Result<Vec<u8>, String> {
+    let mut doc = load(pdf)?;
+    let existing = fields(pdf)?;
+    for field in values {
+        let Some(old) = existing.iter().find(|f| f.id == field.id) else {
+            return Err(format!("Isian {} tidak ada", field.name));
+        };
+        if old.value == field.value {
+            continue;
+        }
+        let widgets: Vec<ObjectId> = doc
+            .get_dictionary(field.id)
+            .ok()
+            .and_then(|d| d.get(b"Kids").ok())
+            .and_then(|k| doc.dereference(k).ok())
+            .and_then(|(_, k)| k.as_array().ok())
+            .map(|list| list.iter().filter_map(|o| o.as_reference().ok()).collect())
+            .unwrap_or_else(|| vec![field.id]);
+        match old.kind {
+            FieldKind::Check => {
+                let on = widgets
+                    .iter()
+                    .find_map(|&w| on_state(&doc, w))
+                    .unwrap_or_else(|| b"Yes".to_vec());
+                let state = if field.value.is_empty() {
+                    b"Off".to_vec()
+                } else {
+                    on
+                };
+                for &widget in &widgets {
+                    if let Ok(d) = doc.get_object_mut(widget).and_then(Object::as_dict_mut) {
+                        d.set("AS", Object::Name(state.clone()));
+                    }
+                }
+                doc.get_object_mut(field.id)
+                    .and_then(Object::as_dict_mut)
+                    .map_err(err)?
+                    .set("V", Object::Name(state));
+            }
+            FieldKind::Text | FieldKind::Choice => {
+                doc.get_object_mut(field.id)
+                    .and_then(Object::as_dict_mut)
+                    .map_err(err)?
+                    .set("V", lopdf::text_string(&field.value));
+                // Tampilan lama menunjukkan isi lama.
+                for &widget in &widgets {
+                    if let Ok(d) = doc.get_object_mut(widget).and_then(Object::as_dict_mut) {
+                        d.remove(b"AP");
+                    }
+                }
+            }
+        }
+    }
+    let mut form = form_dictionary(&doc).ok_or("Dokumen tidak punya formulir")?;
+    form.set("NeedAppearances", true);
+    let root = doc
+        .trailer
+        .get(b"Root")
+        .and_then(Object::as_reference)
+        .map_err(err)?;
+    doc.get_object_mut(root)
+        .and_then(Object::as_dict_mut)
+        .map_err(err)?
+        .set("AcroForm", form);
+    bytes_of(doc)
+}
+
+/// Ukuran dan jumlah kanal JPEG dari penanda SOF.
+fn jpeg_size(data: &[u8]) -> Option<(u32, u32, u8)> {
+    let mut at = 2;
+    while at + 9 < data.len() {
+        if data[at] != 0xFF {
+            return None;
+        }
+        let marker = data[at + 1];
+        if marker == 0xFF {
+            at += 1;
+            continue;
+        }
+        let length = u16::from_be_bytes([data[at + 2], data[at + 3]]) as usize;
+        if matches!(marker, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF) {
+            let height = u16::from_be_bytes([data[at + 5], data[at + 6]]);
+            let width = u16::from_be_bytes([data[at + 7], data[at + 8]]);
+            return Some((width.into(), height.into(), data[at + 9]));
+        }
+        at += 2 + length;
+    }
+    None
+}
+
+/// Objek gambar PDF dari berkas JPEG atau PNG. Mengembalikan (id, lebar, tinggi) piksel.
+fn image_object(doc: &mut Document, data: &[u8]) -> Result<(ObjectId, u32, u32), String> {
+    let base = |width: u32, height: u32, space: &str| {
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image",
+            "Width" => width as i64, "Height" => height as i64,
+            "ColorSpace" => space, "BitsPerComponent" => 8,
+        }
+    };
+    if data.starts_with(&[0xFF, 0xD8]) {
+        let (w, h, channels) = jpeg_size(data).ok_or("JPEG tidak terbaca")?;
+        let space = match channels {
+            1 => "DeviceGray",
+            3 => "DeviceRGB",
+            _ => return Err("JPEG CMYK belum didukung".into()),
+        };
+        let mut dict = base(w, h, space);
+        dict.set("Filter", "DCTDecode");
+        let stream = Stream::new(dict, data.to_vec()).with_compression(false);
+        return Ok((doc.add_object(stream), w, h));
+    }
+    if data.starts_with(b"\x89PNG") {
+        let image = Pixmap::from_png(std::io::Cursor::new(data))
+            .map_err(|e| format!("PNG tidak terbaca: {e}"))?;
+        let (w, h) = (u32::from(image.width()), u32::from(image.height()));
+        // Piksel sudah dikalikan alfa; bagian tembus pandang diisi putih.
+        let rgb: Vec<u8> = image
+            .data_as_u8_slice()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| {
+                let white = 255 - p[3];
+                [
+                    p[0].saturating_add(white),
+                    p[1].saturating_add(white),
+                    p[2].saturating_add(white),
+                ]
+            })
+            .collect();
+        let mut stream = Stream::new(base(w, h, "DeviceRGB"), rgb);
+        stream.compress().map_err(err)?;
+        return Ok((doc.add_object(stream), w, h));
+    }
+    Err("Hanya JPEG dan PNG yang didukung".into())
+}
+
+/// Satu halaman per gambar, seukuran gambar pada 96 titik per inci.
+pub fn images_to_pdf(images: &[Vec<u8>]) -> Result<Vec<u8>, String> {
+    if images.is_empty() {
+        return Err("Pilih minimal satu gambar".into());
+    }
+    let mut doc = Document::with_version("1.5");
+    let pages = doc.new_object_id();
+    let mut kids: Vec<Object> = Vec::new();
+    for data in images {
+        let (image, w, h) = image_object(&mut doc, data)?;
+        let (w, h) = (w as f32 * 0.75, h as f32 * 0.75);
+        let content = format!("q {w} 0 0 {h} 0 0 cm /Gb Do Q");
+        let content = doc.add_object(Stream::new(Dictionary::new(), content.into_bytes()));
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages, "Contents" => content,
+            "MediaBox" => vec![0.into(), 0.into(), Object::Real(w), Object::Real(h)],
+            "Resources" => dictionary! { "XObject" => dictionary! { "Gb" => image } },
+        });
+        kids.push(page.into());
+    }
+    let count = kids.len() as i64;
+    doc.objects.insert(
+        pages,
+        dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => count }.into(),
+    );
+    let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+    doc.trailer.set("Root", catalog);
+    bytes_of(doc)
+}
+
+/// Dari kotak layar (asal kiri atas, satuan PDF) ke kotak ruang halaman.
+fn page_rect(
+    pdf: &Arc<Vec<u8>>,
+    page: usize,
+    rect: [f64; 4],
+) -> Result<([f64; 6], [f64; 4]), String> {
+    use hayro::hayro_interpret::util::TransformExt;
+    let view = Pdf::new(pdf.clone()).map_err(|e| format!("{e:?}"))?;
+    let page = view.pages().get(page).ok_or("Halaman tidak ada")?;
+    let back = page.initial_transform(true).to_kurbo().inverse();
+    let [a, b, c, d, e, f] = back.as_coeffs();
+    let at = |x: f64, y: f64| [a * x + c * y + e, b * x + d * y + f];
+    let [p, q] = [at(rect[0], rect[1]), at(rect[2], rect[3])];
+    Ok((
+        [a, b, c, d, e, f],
+        [
+            p[0].min(q[0]),
+            p[1].min(q[1]),
+            p[0].max(q[0]),
+            p[1].max(q[1]),
+        ],
+    ))
+}
+
+fn push_annotation(doc: &mut Document, page: ObjectId, note: Dictionary) -> Result<(), String> {
+    let note = doc.add_object(note);
+    let mut list = match doc.get_dictionary(page).map_err(err)?.get(b"Annots") {
+        Ok(value) => doc
+            .dereference(value)
+            .and_then(|(_, v)| v.as_array())
+            .map_err(err)?
+            .clone(),
+        Err(_) => Vec::new(),
+    };
+    list.push(note.into());
+    doc.get_object_mut(page)
+        .and_then(Object::as_dict_mut)
+        .map_err(err)?
+        .set("Annots", list);
+    Ok(())
+}
+
+fn page_id(doc: &Document, page: usize) -> Result<ObjectId, String> {
+    doc.get_pages()
+        .get(&(page as u32 + 1))
+        .copied()
+        .ok_or_else(|| "Halaman tidak ada".into())
+}
+
+/// Tautan web di kotak `rect` (koordinat layar) halaman `page` (mulai 0).
+pub fn add_link(
+    pdf: &Arc<Vec<u8>>,
+    page: usize,
+    rect: [f64; 4],
+    url: &str,
+) -> Result<Vec<u8>, String> {
+    let url = url.trim();
+    // Skema lain (file:, javascript:) bisa menjalankan hal di komputer pembaca.
+    let safe = ["http://", "https://", "mailto:"]
+        .iter()
+        .any(|s| url.len() > s.len() && url.to_ascii_lowercase().starts_with(s));
+    if !safe || url.chars().any(char::is_whitespace) {
+        return Err("Tautan harus diawali http://, https://, atau mailto:".into());
+    }
+    let (_, area) = page_rect(pdf, page, rect)?;
+    let mut doc = load(pdf)?;
+    let id = page_id(&doc, page)?;
+    let note = dictionary! {
+        "Type" => "Annot", "Subtype" => "Link",
+        "Rect" => area.iter().map(|&v| Object::Real(v as f32)).collect::<Vec<_>>(),
+        "Border" => vec![0.into(), 0.into(), 0.into()],
+        "A" => dictionary! { "S" => "URI", "URI" => Object::string_literal(url) },
+    };
+    push_annotation(&mut doc, id, note)?;
+    bytes_of(doc)
+}
+
+/// Gambar (JPEG atau PNG) mengisi lebar `rect` dengan perbandingan aslinya.
+pub fn add_image(
+    pdf: &Arc<Vec<u8>>,
+    page: usize,
+    rect: [f64; 4],
+    data: &[u8],
+) -> Result<Vec<u8>, String> {
+    let (back, _) = page_rect(pdf, page, rect)?;
+    let mut doc = load(pdf)?;
+    let id = page_id(&doc, page)?;
+    let (image, w, h) = image_object(&mut doc, data)?;
+    let width = rect[2] - rect[0];
+    let height = width * f64::from(h) / f64::from(w.max(1));
+    let [a, b, c, d, e, f] = back;
+    // Satuan gambar (0..1, y ke atas) menjadi kotak layar (y ke bawah), lalu ke halaman.
+    let content = format!(
+        "Q\nq {a:.6} {b:.6} {c:.6} {d:.6} {e:.4} {f:.4} cm q {width:.3} 0 0 {:.3} {:.3} {:.3} cm /PKGb Do Q Q\n",
+        -height,
+        rect[0],
+        rect[1] + height,
+    );
+    let open = doc.add_object(Stream::new(Dictionary::new(), b"q\n".to_vec()));
+    let ours = doc.add_object(Stream::new(Dictionary::new(), content.into_bytes()));
+    let mut contents: Vec<Object> = vec![open.into()];
+    contents.extend(doc.get_page_contents(id).into_iter().map(Object::from));
+    contents.push(ours.into());
+
+    let owned = |doc: &Document, value: Option<Object>| -> Dictionary {
+        value
+            .and_then(|v| {
+                doc.dereference(&v)
+                    .ok()
+                    .and_then(|(_, o)| o.as_dict().ok().cloned())
+            })
+            .unwrap_or_default()
+    };
+    let mut resources = owned(&doc, inherited(&doc, id, b"Resources"));
+    let mut objects = owned(&doc, resources.get(b"XObject").ok().cloned());
+    objects.set("PKGb", image);
+    resources.set("XObject", objects);
+    let page = doc
+        .get_object_mut(id)
+        .and_then(Object::as_dict_mut)
+        .map_err(err)?;
+    page.set("Contents", contents);
+    page.set("Resources", resources);
+    bytes_of(doc)
+}
+
+/// Satu halaman sebagai PNG pada `dpi`, sisi terpanjang dibatasi 6000 piksel.
+pub fn page_png(pdf: &Pdf, page: usize, dpi: f32) -> Result<Vec<u8>, String> {
+    let page = pdf.pages().get(page).ok_or("Halaman tidak ada")?;
+    let (w, h) = page.render_dimensions();
+    let scale = (dpi / 72.0).min(6000.0 / w.max(h).max(1.0));
+    let region = Region {
+        x: 0,
+        y: 0,
+        w: (w * scale).floor().max(1.0) as u16,
+        h: (h * scale).floor().max(1.0) as u16,
+    };
+    let cache = RenderCache::new();
+    let image = render_region(page, &cache, &InterpreterSettings::default(), scale, region)?;
+    image.into_png().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Arc<Vec<u8>> {
+        let mut doc = Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        let field = doc.new_object_id();
+        let check = doc.new_object_id();
+        let content = doc.add_object(Stream::new(Dictionary::new(), b"0 0 10 10 re f".to_vec()));
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages, "Contents" => content,
+            "MediaBox" => vec![0.into(), 0.into(), 200.into(), 200.into()],
+            "Annots" => vec![field.into(), check.into()],
+        });
+        doc.objects.insert(
+            field,
+            dictionary! {
+                "Type" => "Annot", "Subtype" => "Widget", "FT" => "Tx",
+                "T" => Object::string_literal("nama"),
+                "Rect" => vec![10.into(), 10.into(), 90.into(), 30.into()],
+            }
+            .into(),
+        );
+        doc.objects.insert(
+            check,
+            dictionary! {
+                "Type" => "Annot", "Subtype" => "Widget", "FT" => "Btn",
+                "T" => Object::string_literal("setuju"),
+                "Rect" => vec![10.into(), 40.into(), 30.into(), 60.into()],
+            }
+            .into(),
+        );
+        doc.objects.insert(
+            pages,
+            dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }.into(),
+        );
+        let catalog = doc.add_object(dictionary! {
+            "Type" => "Catalog", "Pages" => pages,
+            "AcroForm" => dictionary! { "Fields" => vec![field.into(), check.into()] },
+        });
+        doc.trailer.set("Root", catalog);
+        Arc::new(bytes_of(doc).unwrap())
+    }
+
+    #[test]
+    fn protect_then_unlock_round_trip() {
+        let source = sample();
+        assert!(protect(&source, "abc").is_err());
+        let locked = protect(&source, "rahasia-1").unwrap();
+        assert!(
+            Pdf::new(Arc::new(locked.clone())).is_err(),
+            "pembaca meminta sandi"
+        );
+        assert!(unlock(&locked, "salah-sandi").is_err());
+        let open = unlock(&locked, "rahasia-1").unwrap();
+        let pdf = Pdf::new(Arc::new(open.clone())).unwrap();
+        assert_eq!(pdf.pages().len(), 1);
+        assert_eq!(fields(&open).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn form_values_are_written() {
+        let source = sample();
+        let mut found = fields(&source).unwrap();
+        assert_eq!(found[0].name, "nama");
+        found[0].value = "Budi é".into();
+        found[1].value = "ya".into();
+        let out = fill(&source, &found).unwrap();
+        let again = fields(&out).unwrap();
+        assert_eq!(again[0].value, "Budi é");
+        assert_eq!(again[1].value, "ya");
+    }
+
+    #[test]
+    fn png_page_round_trip_images_link_and_compress() {
+        let source = sample();
+        let pdf = Pdf::new(source.clone()).unwrap();
+        let png = page_png(&pdf, 0, 72.0).unwrap();
+        let from_images = images_to_pdf(std::slice::from_ref(&png)).unwrap();
+        let again = Pdf::new(Arc::new(from_images)).unwrap();
+        assert_eq!(again.pages()[0].render_dimensions(), (150.0, 150.0));
+        assert!(images_to_pdf(&[b"bukan gambar".to_vec()]).is_err());
+
+        let with = add_image(&source, 0, [50.0, 50.0, 150.0, 150.0], &png).unwrap();
+        let shown = Pdf::new(Arc::new(with)).unwrap();
+        // Kotak hitam asal (kiri bawah) ikut tersalin ke kiri bawah gambar sisipan.
+        let out = page_png(&shown, 0, 72.0).unwrap();
+        let pixels = Pixmap::from_png(std::io::Cursor::new(out)).unwrap();
+        let at = |x: usize, y: usize| pixels.data_as_u8_slice()[(y * 200 + x) * 4];
+        assert_eq!(at(52, 147), 0, "gambar tegak di tempatnya");
+        assert_eq!(at(52, 52), 255);
+
+        let linked = add_link(&source, 0, [0.0, 0.0, 50.0, 20.0], "https://example.org").unwrap();
+        let doc = Document::load_mem(&linked).unwrap();
+        assert_eq!(
+            doc.get_page_annotations(doc.get_pages()[&1]).unwrap().len(),
+            3
+        );
+        assert!(add_link(&source, 0, [0.0, 0.0, 5.0, 5.0], "javascript:alert(1)").is_err());
+        assert!(add_link(&source, 0, [0.0, 0.0, 5.0, 5.0], "file:///c:/x").is_err());
+
+        let small = compress(&source).unwrap();
+        assert!(Pdf::new(Arc::new(small)).is_ok());
+    }
+}

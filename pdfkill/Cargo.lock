@@ -2928,12 +2928,14 @@ dependencies = [
  "eframe",
  "egui_extras",
  "egui_kittest",
+ "getrandom",
  "hayro",
  "lopdf",
  "rfd",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

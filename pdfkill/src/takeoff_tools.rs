@@ -6,6 +6,7 @@ use std::path::Path;
 
 use eframe::egui::{self, Rect, Vec2};
 
+use crate::coords;
 use crate::dialog::{self, Kind as Button, Size};
 use crate::pages::parse_pages;
 use crate::takeoff::{NumberFormat, Point, Unit, format_number, format_quantity, parse_length};
@@ -54,7 +55,14 @@ pub enum Form {
         error: String,
     },
     /// Panjang garis menurut skala halaman, dalam meter.
+    Coordinate {
+        page: usize,
+        pt: Point,
+        text: String,
+        error: String,
+    },
     Verify {
+        page: usize,
         measured: f64,
         actual: String,
         error: String,
@@ -62,7 +70,7 @@ pub enum Form {
 }
 
 /// Selisih skala yang masih dianggap benar, dalam persen.
-const SCALE_TOLERANCE: f64 = 5.0;
+const SCALE_TOLERANCE: f64 = 1.0;
 
 /// Selisih panjang terukur terhadap panjang sebenarnya, dalam persen.
 pub fn scale_difference(measured: f64, actual: f64) -> f64 {
@@ -97,6 +105,7 @@ impl Viewer {
         match scale {
             Some(scale) => {
                 self.takeoff_state.form = Some(Form::Verify {
+                    page,
                     measured: length * scale,
                     actual: String::new(),
                     error: String::new(),
@@ -116,6 +125,109 @@ impl Viewer {
         match project.takeoff.copy_to_pages(from, &targets) {
             0 => Err("Tidak ada ukuran yang bisa disalin dari halaman ini".into()),
             count => Ok(count),
+        }
+    }
+
+    /// Dipanggil sesudah titik acuan diklik.
+    pub(crate) fn open_coordinate(&mut self, page: usize, pt: Point) {
+        self.takeoff_state.form = Some(Form::Coordinate {
+            page,
+            pt,
+            text: String::new(),
+            error: String::new(),
+        });
+    }
+
+    fn coordinate_form(
+        &mut self,
+        ctx: &egui::Context,
+        page: usize,
+        pt: Point,
+        text: &mut String,
+        error: &mut String,
+    ) -> bool {
+        let Some(project) = &self.project else {
+            return false;
+        };
+        let refs = project.takeoff.coord_refs(page);
+        let fit = project.takeoff.coord_fit(page);
+        let (mut apply, mut cancel, mut removed) = (false, false, None);
+        let response = dialog::show(ctx, "titik-acuan", Size::Medium, "Titik acuan", |ui| {
+            dialog::text(ui, "Koordinat titik yang diklik: N, E, Z (Z boleh kosong).");
+            let field = dialog::wide_field(ui, text, "9123456.78 456789.12 12.5");
+            apply |= dialog::enter(ui);
+            dialog::autofocus(ui, &field);
+            dialog::error(ui, error);
+            if let Some(fit) = &fit {
+                let (n, e) = fit.apply(pt);
+                let here = format!(
+                    "Menurut acuan sekarang: N {}  E {}",
+                    format_number(n, 3),
+                    format_number(e, 3)
+                );
+                dialog::caption(ui, &here);
+                if refs.len() > 2 {
+                    let rms = format!("Selisih rata-rata {} m", format_number(fit.rms, 3));
+                    dialog::caption(ui, &rms);
+                }
+            }
+            for r in &refs {
+                ui.horizontal(|ui| {
+                    if dialog::row_button(ui, "Buang", true).clicked() {
+                        removed = Some(r.id);
+                    }
+                    ui.label(format!(
+                        "N {}  E {}",
+                        format_number(r.n, 3),
+                        format_number(r.e, 3)
+                    ));
+                });
+            }
+            dialog::footer(
+                ui,
+                |_| {},
+                |ui| {
+                    apply |= dialog::button(ui, Button::Primary, "Tambah").clicked();
+                    cancel = dialog::button(ui, Button::Text, "Batal").clicked();
+                },
+            );
+        });
+        if let Some(id) = removed
+            && let Some(project) = &mut self.project
+        {
+            project.takeoff.remove_coord_ref(page, id);
+        }
+        if cancel || response.should_close() {
+            return false;
+        }
+        if apply {
+            match coords::parse_nez(text) {
+                Ok((n, e, z)) => {
+                    if let Some(project) = &mut self.project {
+                        project.takeoff.add_coord_ref(page, pt, n, e, z);
+                    }
+                    return false;
+                }
+                Err(message) => *error = message,
+            }
+        }
+        true
+    }
+
+    pub(crate) fn export_points(&self, path: &Path) -> Result<(), String> {
+        let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+        let text = coords::points_csv(&project.takeoff)?;
+        std::fs::write(path, text)
+            .map_err(|e| format!("Tidak bisa menulis (mungkin sedang terbuka di Excel): {e}"))
+    }
+
+    pub(crate) fn ask_export_points(&mut self) {
+        if let Some(path) = self.save_picker("titik", "csv") {
+            let message = match self.export_points(&path) {
+                Ok(()) => "Titik disimpan".to_owned(),
+                Err(error) => error,
+            };
+            self.toast(message, false);
         }
     }
 
@@ -163,10 +275,29 @@ impl Viewer {
             Form::Options => self.options_form(ctx),
             Form::CopyPages { pages, error } => self.copy_form(ctx, pages, error),
             Form::Verify {
+                page,
                 measured,
                 actual,
                 error,
-            } => verify_form(ctx, *measured, actual, error),
+            } => {
+                let open = verify_form(ctx, *measured, actual, error);
+                let good = parse_length(actual)
+                    .is_ok_and(|real| scale_difference(*measured, real).abs() <= SCALE_TOLERANCE);
+                // Dicatat saat dialog ditutup dengan selisih yang masih dianggap benar.
+                if !open
+                    && good
+                    && let Some(project) = &mut self.project
+                {
+                    project.takeoff.mark_verified(*page);
+                }
+                open
+            }
+            Form::Coordinate {
+                page,
+                pt,
+                text,
+                error,
+            } => self.coordinate_form(ctx, *page, *pt, text, error),
         };
         if open {
             self.takeoff_state.form = Some(form);

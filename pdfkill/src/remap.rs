@@ -117,6 +117,22 @@ pub fn apply<T: Serialize + DeserializeOwned>(
         .and_then(Value::as_object_mut)
     {
         keyed(refs, map, false);
+        for (new, source) in map.iter().enumerate() {
+            let (Some(old), change) = (source.old, source.change) else {
+                continue;
+            };
+            let Some(&(w, h)) = sizes.get(old) else {
+                continue;
+            };
+            let list = refs.get_mut(&new.to_string()).and_then(Value::as_array_mut);
+            for entry in list.into_iter().flatten() {
+                if change != Move::None
+                    && let (Some(x), Some(y)) = (entry["pt"][0].as_f64(), entry["pt"][1].as_f64())
+                {
+                    entry["pt"] = json!(change.point([x, y], (w as f64, h as f64)));
+                }
+            }
+        }
     }
     serde_json::from_value(value).map_err(|e| e.to_string())
 }
@@ -152,6 +168,11 @@ mod tests {
         assert_eq!(data.measures.len(), 1);
         assert_eq!(data.measures[0].pts, [[180., 10.]]);
         assert_eq!(data.scales.keys().collect::<Vec<_>>(), ["0", "1"]);
+
+        let mut with_ref = Takeoff::default();
+        with_ref.add_coord_ref(0, [10., 20.], 1.0, 2.0, None);
+        let turned = apply(&with_ref.data, &map, &[(100., 200.), (100., 200.)]).unwrap();
+        assert_eq!(Takeoff::new(turned).coord_refs(0)[0].pt, [180., 10.]);
 
         assert_eq!(Move::MirrorX.point([10., 5.], (100., 50.)), [90., 5.]);
         assert_eq!(Move::Shift(4., 3.).point([10., 5.], (0., 0.)), [6., 2.]);

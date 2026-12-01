@@ -40,6 +40,8 @@ pub enum Tool {
     Verify,
     /// Kotak berskala sendiri.
     Region,
+    /// Titik acuan koordinat.
+    Coordinate,
     /// Penanda progres.
     Mark(MarkTool),
 }
@@ -79,6 +81,7 @@ impl Tool {
             Tool::Segment | Tool::Circle | Tool::Calibrate | Tool::Verify | Tool::Region => Some(2),
             Tool::Arc => Some(3),
             Tool::Dimension(kind) => Some(kind.points()),
+            Tool::Coordinate => Some(1),
             Tool::Mark(mark) => mark.clicks(),
             _ => None,
         }
@@ -99,6 +102,7 @@ impl Tool {
             Tool::Calibrate => "Kalibrasi",
             Tool::Verify => "Verifikasi skala",
             Tool::Region => "Region berskala",
+            Tool::Coordinate => "Titik acuan",
             Tool::Mark(mark) => mark.label(),
         }
     }
@@ -107,6 +111,7 @@ impl Tool {
         match self {
             Tool::Calibrate | Tool::Verify => "Klik dua titik yang jaraknya diketahui",
             Tool::Region => "Klik dua sudut berseberangan",
+            Tool::Coordinate => "Klik titik yang koordinatnya diketahui",
             Tool::Count => "Klik tiap benda",
             Tool::Segment => "Tiap dua klik satu ruas",
             Tool::Circle => "Klik pusat, lalu tepi",
@@ -504,7 +509,10 @@ impl Viewer {
         if tool.fixed_points() != Some(self.drawing.points.len()) {
             return;
         }
-        if tool == Tool::Region {
+        if tool == Tool::Coordinate {
+            self.drawing.points.clear();
+            self.open_coordinate(page, p);
+        } else if tool == Tool::Region {
             let pts = [self.drawing.points[0], self.drawing.points[1]];
             self.drawing.points.clear();
             self.open_region(page, pts);

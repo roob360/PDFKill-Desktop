@@ -10,9 +10,10 @@ use eframe::egui::{self, CursorIcon, Key, Painter, Rect, Stroke, StrokeKind, Ui}
 use crate::dialog::{self, Kind as Button, Size};
 use crate::dock::{self, Action};
 use crate::measure::Projection;
+use crate::motion;
 use crate::viewer::{Mode, Viewer};
 use crate::worker::{Grab, Request};
-use crate::{markup_export, pdf_export, theme};
+use crate::{mapping_view, markup_export, markup_view, pdf_export, theme};
 
 /// Alat yang memakai seretan kotak di atas halaman.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -69,7 +70,7 @@ pub fn palette_matches(label: &str, query: &str) -> bool {
         .all(|word| label.contains(word))
 }
 
-const SHORTCUTS: [(&str, &str); 18] = [
+const SHORTCUTS: [(&str, &str); 19] = [
     ("Ctrl O", "Buka berkas"),
     ("Ctrl S", "Simpan proyek"),
     ("Ctrl P", "Cetak"),
@@ -88,6 +89,7 @@ const SHORTCUTS: [(&str, &str); 18] = [
     ("D", "Deduct"),
     ("Enter / Esc", "Selesai menggambar / batal"),
     ("Shift + seret", "Pilih penanda dengan kotak"),
+    ("H / Delete", "Sembunyikan / hapus markup terpilih"),
 ];
 
 const LICENSES: &str = "egui, eframe (MIT/Apache-2.0), hayro (MIT/Apache-2.0), lopdf (MIT), \
@@ -291,8 +293,10 @@ impl Viewer {
                 std::fs::write(&path, project.pdf.as_slice()).map_err(|e| e.to_string())?;
             }
             PrintWith::Takeoff => {
-                let pages = markup_export::drawings(&project.takeoff);
-                let bytes = pdf_export::burn(&project.pdf, &pages)?;
+                let mut pages = markup_export::drawings(&project.takeoff);
+                pages.extend(markup_view::drawings(&project.markup.data));
+                pages.extend(mapping_view::drawings(&project.mapping));
+                let bytes = pdf_export::burn(&project.pdf, &markup_export::merged(pages))?;
                 std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
             }
             PrintWith::Progress => {
@@ -364,6 +368,12 @@ impl Viewer {
         let mut look = self.ribbon.settings.theme;
         let mut start = self.ribbon.settings.start_mode;
         let before = (look, start);
+        let motion_before = self.ribbon.settings.reduce_motion;
+        let mut reduce = match motion_before {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        };
         let (mut done, mut naming, mut help) = (false, false, false);
         let has_document = self.project.is_some();
         let response = dialog::show(ctx, "pengaturan", Size::Medium, "Pengaturan", |ui| {
@@ -373,6 +383,9 @@ impl Viewer {
             dialog::text(ui, "Mode saat PDF dibuka");
             let modes = [(0, "Tetap"), (1, "Baca"), (2, "Edit"), (3, "Engineering")];
             dialog::choices(ui, &mut start, &modes);
+            dialog::text(ui, "Gerak");
+            let motions = [(0, "Ikuti Windows"), (1, "Kurangi"), (2, "Biasa")];
+            dialog::choices(ui, &mut reduce, &motions);
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(has_document, |ui| {
                     naming = dialog::button(ui, Button::Plain, "Nama ekspor…").clicked();
@@ -385,6 +398,15 @@ impl Viewer {
                 |ui| done = dialog::button(ui, Button::Primary, "Selesai").clicked(),
             );
         });
+        let chosen = match reduce {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        };
+        if chosen != motion_before {
+            self.ribbon.set_reduce_motion(chosen);
+            motion::apply(ctx, chosen);
+        }
         if (look, start) != before {
             self.ribbon.set_preferences(look, start);
             theme::set_preference(ctx, look);
@@ -439,7 +461,9 @@ impl Viewer {
         let Some(project) = &self.project else {
             return false;
         };
-        let takeoff = !project.takeoff.data.measures.is_empty();
+        let takeoff = !project.takeoff.data.measures.is_empty()
+            || !project.markup.data.items.is_empty()
+            || !project.mapping.data.items.is_empty();
         let progress = !project.progress.data.items.is_empty();
         let (mut chosen, mut cancel) = (None, false);
         let response = dialog::show(ctx, "cetak", Size::Medium, "Cetak", |ui| {
@@ -452,7 +476,7 @@ impl Viewer {
                     chosen = Some(PrintWith::Plain);
                 }
                 ui.add_enabled_ui(takeoff, |ui| {
-                    if dialog::button(ui, Button::Plain, "Dengan takeoff").clicked() {
+                    if dialog::button(ui, Button::Plain, "Dengan takeoff dan markup").clicked() {
                         chosen = Some(PrintWith::Takeoff);
                     }
                 });

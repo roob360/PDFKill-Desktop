@@ -10,7 +10,7 @@ use crate::dialog::{self, Kind as Button, Size};
 use crate::report::export_name;
 use crate::report_pdf;
 use crate::viewer::Viewer;
-use crate::{markup_export, pdf_export, rab, xlsx};
+use crate::{mapping_view, markup_export, markup_view, pdf_export, rab, xlsx};
 
 pub enum ReportForm {
     Rab {
@@ -75,7 +75,9 @@ impl Viewer {
             return Err("Pilih nama lain; berkas sumber tidak boleh ditimpa".into());
         }
         let takeoff = &project.takeoff;
-        if takeoff.data.measures.is_empty() {
+        let mut notes = markup_view::drawings(&project.markup.data);
+        notes.extend(mapping_view::drawings(&project.mapping));
+        if takeoff.data.measures.is_empty() && (kind != Output::Markup || notes.is_empty()) {
             return Err("Belum ada ukuran takeoff".into());
         }
         let mut done = "Berkas disimpan".to_owned();
@@ -99,8 +101,9 @@ impl Viewer {
                 )?
             }
             Output::Markup => {
-                let pages = markup_export::drawings(takeoff);
-                pdf_export::burn(&project.pdf, &pages)?
+                let mut pages = markup_export::drawings(takeoff);
+                pages.extend(notes);
+                pdf_export::burn(&project.pdf, &markup_export::merged(pages))?
             }
             Output::Annotations => {
                 let (bytes, written, skipped) = markup_export::annotate(&project.pdf, takeoff)?;

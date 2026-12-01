@@ -261,4 +261,16 @@ mod tests {
         set_accent(&ctx, "tidak ada");
         assert_eq!(accent_name(&ctx), "Merah");
     }
+
+    #[test]
+    fn body_text_is_readable() {
+        for theme in [&tokens::LIGHT, &tokens::DARK] {
+            for background in [theme.surface, theme.surface_2, theme.canvas] {
+                let main = contrast(theme.text, background);
+                assert!(main >= 7.0, "teks utama {main:.2}");
+                let second = contrast(theme.text_2, background);
+                assert!(second >= 4.5, "teks redup {second:.2}");
+            }
+        }
+    }
 }

@@ -9,6 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::mapping::{self, Mapping};
+use crate::markup::{self, Markup};
 use crate::pkp;
 use crate::progress::{self, Progress};
 use crate::takeoff::{Data, Takeoff};
@@ -21,6 +23,8 @@ pub struct Opened {
     source: Value,
     pub takeoff: Takeoff,
     pub progress: Progress,
+    pub markup: Markup,
+    pub mapping: Mapping,
     pub pdf: Bytes,
     /// Berkas `.pkp` yang ditimpa saat menyimpan.
     pub path: Option<PathBuf>,
@@ -44,6 +48,8 @@ impl Opened {
                 source: Value::Null,
                 takeoff: Takeoff::default(),
                 progress: Progress::default(),
+                markup: Markup::default(),
+                mapping: Mapping::default(),
                 pdf: Arc::new(bytes),
                 path: None,
                 source_path: path.to_owned(),
@@ -61,10 +67,21 @@ impl Opened {
                 .map_err(|e| format!("Isi progres tidak terbaca: {e}"))?,
             None => progress::Data::default(),
         };
+        let notes = project
+            .data
+            .get("annotations")
+            .map_or_else(markup::Data::default, markup::Data::from_project);
+        let spots: mapping::Data = match project.data.get("testing") {
+            Some(value) => serde_json::from_value(value.clone())
+                .map_err(|e| format!("Isi mapping uji tidak terbaca: {e}"))?,
+            None => mapping::Data::default(),
+        };
         Ok(Self {
+            mapping: Mapping::new(spots),
             source: project.data,
             takeoff: Takeoff::new(data),
             progress: Progress::new(marks),
+            markup: Markup::new(notes),
             pdf: Arc::new(project.pdf),
             path: Some(path.to_owned()),
             source_path: path.to_owned(),
@@ -72,10 +89,39 @@ impl Opened {
         })
     }
 
+    /// Dokumen dari byte PDF (mis. sesudah sandinya dibuka); `path` hanya asalnya.
+    pub fn from_pdf(pdf: Vec<u8>, path: &Path) -> Self {
+        Self {
+            source: Value::Null,
+            takeoff: Takeoff::default(),
+            progress: Progress::default(),
+            markup: Markup::default(),
+            mapping: Mapping::default(),
+            pdf: Arc::new(pdf),
+            path: None,
+            source_path: path.to_owned(),
+            saved: 0,
+        }
+    }
+
     /// Pasang takeoff dari salinan pemulihan; dianggap belum disimpan.
-    pub fn restore(&mut self, data: Data, marks: progress::Data) {
+    pub fn restore(
+        &mut self,
+        data: Data,
+        marks: progress::Data,
+        notes: Option<markup::Data>,
+        spots: Option<mapping::Data>,
+    ) {
+        if let Some(spots) = spots {
+            self.mapping = Mapping::new(spots);
+        }
         self.takeoff = Takeoff::new(data);
         self.progress = Progress::new(marks);
+        // Salinan lama belum mencatat markup: yang di berkas dipertahankan.
+        if let Some(notes) = notes {
+            self.markup = Markup::new(notes);
+            self.markup.revision = 1;
+        }
         self.saved = u64::MAX;
     }
 
@@ -86,7 +132,11 @@ impl Opened {
 
     /// Naik setiap ada perubahan takeoff atau progres.
     pub fn revision(&self) -> u64 {
-        self.takeoff.revision.wrapping_add(self.progress.revision)
+        self.takeoff
+            .revision
+            .wrapping_add(self.progress.revision)
+            .wrapping_add(self.markup.revision)
+            .wrapping_add(self.mapping.revision)
     }
 
     pub fn dirty(&self) -> bool {
@@ -94,29 +144,50 @@ impl Opened {
     }
 
     pub fn can_undo(&self) -> bool {
-        self.takeoff.can_undo() || self.progress.can_undo()
+        self.takeoff.can_undo()
+            || self.progress.can_undo()
+            || self.markup.can_undo()
+            || self.mapping.can_undo()
     }
 
     pub fn can_redo(&self) -> bool {
-        self.takeoff.redo_order().is_some() || self.progress.redo_order().is_some()
+        self.takeoff.redo_order().is_some()
+            || self.progress.redo_order().is_some()
+            || self.markup.redo_order().is_some()
+            || self.mapping.redo_order().is_some()
     }
 
-    /// Urungkan langkah paling baru, takeoff atau progres.
+    /// Urungkan langkah paling baru: takeoff, progres, atau markup.
     pub fn undo(&mut self) -> Option<&'static str> {
-        if self.progress.undo_order() > self.takeoff.undo_order() {
-            self.progress.undo()
-        } else {
-            self.takeoff.undo()
+        let orders = [
+            self.takeoff.undo_order(),
+            self.progress.undo_order(),
+            self.markup.undo_order(),
+            self.mapping.undo_order(),
+        ];
+        let latest = orders.iter().flatten().max().copied()?;
+        match orders.iter().position(|&o| o == Some(latest))? {
+            0 => self.takeoff.undo(),
+            1 => self.progress.undo(),
+            2 => self.markup.undo(),
+            _ => self.mapping.undo(),
         }
     }
 
     /// Ulangi menurut urutan asli: nomor terkecil lebih dulu.
     pub fn redo(&mut self) -> Option<&'static str> {
-        match (self.takeoff.redo_order(), self.progress.redo_order()) {
-            (Some(t), Some(p)) if p < t => self.progress.redo(),
-            (None, Some(_)) => self.progress.redo(),
-            (Some(_), _) => self.takeoff.redo(),
-            (None, None) => None,
+        let orders = [
+            self.takeoff.redo_order(),
+            self.progress.redo_order(),
+            self.markup.redo_order(),
+            self.mapping.redo_order(),
+        ];
+        let first = orders.iter().flatten().min().copied()?;
+        match orders.iter().position(|&o| o == Some(first))? {
+            0 => self.takeoff.redo(),
+            1 => self.progress.redo(),
+            2 => self.markup.redo(),
+            _ => self.mapping.redo(),
         }
     }
 
@@ -147,6 +218,14 @@ impl Opened {
             data["progress"] =
                 serde_json::to_value(&self.progress.data).map_err(|e| e.to_string())?;
         }
+        // Bagian asal dibiarkan persis selama markup tidak disentuh.
+        if self.markup.revision > 0 || data.get("annotations").is_none_or(Value::is_null) {
+            data["annotations"] = self.markup.data.to_project();
+        }
+        if !self.mapping.is_empty() || data.get("testing").is_some() {
+            data["testing"] =
+                serde_json::to_value(&self.mapping.data).map_err(|e| e.to_string())?;
+        }
         // Tahap progres baru dikenal mulai versi 6.
         if !self.progress.data.sheets.is_empty() {
             data["version"] = json!(6);
@@ -157,24 +236,28 @@ impl Opened {
         })
     }
 
-    /// Proyek baru dari yang terbuka: PDF lain dengan takeoff dan progres yang disesuaikan.
-    /// Anotasi proyek asal terikat nomor halaman lama, jadi tidak dibawa.
+    /// Proyek baru dari yang terbuka: PDF lain dengan takeoff, progres, dan markup yang
+    /// disesuaikan.
+    #[allow(clippy::too_many_arguments)]
     pub fn variant(
         &self,
         pdf: Vec<u8>,
         takeoff: Data,
         marks: progress::Data,
+        notes: markup::Data,
+        spots: mapping::Data,
         pdf_name: &str,
         page_count: usize,
     ) -> Result<Vec<u8>, String> {
-        let mut source = self.source.clone();
-        if !source.is_null() {
-            source["annotations"] = json!({ "items": [], "show": true, "nextId": 1 });
-        }
+        let mut markup = Markup::new(notes);
+        // Nomor halaman sudah berubah: bagian lama harus ditulis ulang.
+        markup.revision = 1;
         Opened {
-            source,
+            source: self.source.clone(),
             takeoff: Takeoff::new(takeoff),
             progress: Progress::new(marks),
+            markup,
+            mapping: Mapping::new(spots),
             pdf: Arc::new(pdf),
             path: None,
             source_path: self.source_path.clone(),

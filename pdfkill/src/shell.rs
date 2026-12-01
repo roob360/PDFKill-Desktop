@@ -415,7 +415,13 @@ impl Viewer {
         if self.app_form.is_some() {
             return;
         }
-        let escape_used = self.measure_keys(ctx);
+        if self.markup_state.form.is_some()
+            || self.doc_form.is_some()
+            || self.mapping_state.settings.is_some()
+        {
+            return;
+        }
+        let escape_used = self.markup_keys(ctx) || self.mapping_keys(ctx) || self.measure_keys(ctx);
         if self.dialogs.any_open() || self.recoverable.is_some() {
             return;
         }

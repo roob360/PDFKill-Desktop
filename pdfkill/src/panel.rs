@@ -155,6 +155,7 @@ impl Viewer {
                         match self.tab {
                             PanelTab::Takeoff => self.takeoff_content(ui),
                             PanelTab::Progress => self.progress_content(ui),
+                            PanelTab::Test => self.mapping_content(ui),
                         }
                     });
             });
@@ -173,7 +174,7 @@ impl Viewer {
                     for (label, tab) in [
                         ("Takeoff", Some(PanelTab::Takeoff)),
                         ("Progres", Some(PanelTab::Progress)),
-                        ("Uji", None),
+                        ("Uji", Some(PanelTab::Test)),
                     ] {
                         let selected = tab == Some(self.tab);
                         let response =
@@ -433,6 +434,9 @@ impl Viewer {
                         None => "Skala belum diatur".to_owned(),
                     };
                     ui.label(egui::RichText::new(text).font(theme::strong(tokens::FONT_BODY)));
+                    if project.takeoff.is_verified(page) {
+                        ui.label("✔").on_hover_text("Skala sudah diverifikasi");
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ratio = ui.button("1:n").clicked();
                         calibrate = ui.button("Kalibrasi").clicked();

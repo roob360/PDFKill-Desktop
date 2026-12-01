@@ -1,0 +1,407 @@
+//! Markup proyek: pena, awan revisi, stempel, dan catatan. Bentuk simpan sama dengan bagian
+//! `annotations` di `.pkp` (`PDFKill/src/annot`); jenis lain (tanda tangan) disimpan apa
+//! adanya. Koordinat: satuan PDF, asal kiri atas halaman.
+
+use std::f64::consts::PI;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::history::Stack;
+use crate::takeoff::{Point, distance};
+
+pub const STAMPS: [&str; 6] = [
+    "DISETUJUI",
+    "DITOLAK",
+    "REVISI",
+    "UNTUK INFORMASI",
+    "SESUAI LAPANGAN",
+    "PERIKSA ULANG",
+];
+pub const DEFAULT_COLOR: &str = "#ff3b30";
+pub const STAMP_SIZE: f64 = 20.0;
+const TEXT_LIMIT: usize = 5000;
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Annot {
+    pub id: u64,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub page: usize,
+    pub pts: Vec<Point>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Annot {
+    pub fn color(&self) -> &str {
+        self.color.as_deref().unwrap_or(DEFAULT_COLOR)
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self.kind.as_str() {
+            "pen" => "Pena",
+            "cloud" => "Awan revisi",
+            "stamp" => "Stempel",
+            "note" => "Catatan",
+            "sign" => "Tanda tangan",
+            _ => "Anotasi",
+        }
+    }
+
+    /// Kotak pembatas [x0, y0, x1, y1].
+    pub fn bounds(&self) -> [f64; 4] {
+        let Some(&[x, y]) = self.pts.first() else {
+            return [0.0; 4];
+        };
+        let number = |key: &str| self.extra.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+        match self.kind.as_str() {
+            "stamp" => {
+                let text = self.text.as_deref().unwrap_or("");
+                let size = self.size.unwrap_or(STAMP_SIZE);
+                let (w, h) = text_box(text, size);
+                [x, y, x + w + 16.0, y + h + 10.0]
+            }
+            "note" => [x - 9.0, y - 9.0, x + 9.0, y + 9.0],
+            "sign" => [x, y, x + number("w"), y + number("h")],
+            _ => self.pts.iter().fold([x, y, x, y], |b, &[x, y]| {
+                [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]
+            }),
+        }
+    }
+
+    /// Apakah titik halaman mengenai markup ini.
+    pub fn hit(&self, p: Point, tolerance: f64) -> bool {
+        let near = |line: &[Point]| {
+            line.windows(2)
+                .any(|w| segment_distance(p, w[0], w[1]) <= tolerance)
+        };
+        let [x0, y0, x1, y1] = self.bounds();
+        match self.kind.as_str() {
+            "pen" => near(&self.pts),
+            // Hanya tepinya, agar isi di dalam awan tetap bisa diklik.
+            "cloud" => near(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]),
+            _ => {
+                p[0] >= x0 - tolerance
+                    && p[0] <= x1 + tolerance
+                    && p[1] >= y0 - tolerance
+                    && p[1] <= y1 + tolerance
+            }
+        }
+    }
+}
+
+fn segment_distance(p: Point, a: Point, b: Point) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let length = dx * dx + dy * dy;
+    let t = if length == 0.0 {
+        0.0
+    } else {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length).clamp(0.0, 1.0)
+    };
+    distance(p, [a[0] + t * dx, a[1] + t * dy])
+}
+
+/// Perkiraan kotak teks tanpa mengukur fon: lebar rata-rata 0,56 em.
+pub fn text_box(text: &str, size: f64) -> (f64, f64) {
+    let longest = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
+    let lines = text.lines().count().max(1);
+    (
+        longest.max(1) as f64 * size * 0.56,
+        lines as f64 * size * 1.25,
+    )
+}
+
+/// Titik-titik awan revisi: busur-busur kecil menghadap keluar sepanjang tepi kotak.
+pub fn cloud(a: Point, b: Point) -> Vec<Point> {
+    const RADIUS: f64 = 9.0;
+    const STEPS: u32 = 8;
+    let (x0, x1) = (a[0].min(b[0]), a[0].max(b[0]));
+    let (y0, y1) = (a[1].min(b[1]), a[1].max(b[1]));
+    // Searah jarum jam di layar (y ke bawah).
+    let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
+    let mut out = Vec::new();
+    for edge in corners.windows(2) {
+        let (from, to) = (edge[0], edge[1]);
+        let length = distance(from, to);
+        if length == 0.0 {
+            continue;
+        }
+        let count = (length / (2.0 * RADIUS)).round().max(1.0) as u32;
+        let along = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
+        let outward = [along[1], -along[0]];
+        let half = length / count as f64 / 2.0;
+        for k in 0..count {
+            let middle = (2 * k + 1) as f64 * half;
+            for s in 0..=STEPS {
+                let angle = PI * (1.0 - s as f64 / STEPS as f64);
+                let (u, v) = (middle + half * angle.cos(), half * angle.sin());
+                out.push([
+                    from[0] + along[0] * u + outward[0] * v,
+                    from[1] + along[1] * u + outward[1] * v,
+                ]);
+            }
+        }
+    }
+    out
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Data {
+    #[serde(default)]
+    pub items: Vec<Annot>,
+    #[serde(default = "yes")]
+    pub show: bool,
+    #[serde(default)]
+    pub next_id: u64,
+    /// Entri yang tidak terbaca; disimpan kembali apa adanya.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<Value>,
+}
+
+impl Default for Data {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            show: true,
+            next_id: 1,
+            others: Vec::new(),
+        }
+    }
+}
+
+impl Data {
+    /// Dari bagian `annotations` proyek. Entri yang tidak dikenali tidak membuat berkas
+    /// gagal dibuka.
+    pub fn from_project(value: &Value) -> Self {
+        let mut data = Data {
+            show: value["show"].as_bool() != Some(false),
+            next_id: value["nextId"].as_u64().unwrap_or(1),
+            ..Data::default()
+        };
+        for entry in value["items"].as_array().into_iter().flatten() {
+            match serde_json::from_value(entry.clone()) {
+                Ok(annot) => data.items.push(annot),
+                Err(_) => data.others.push(entry.clone()),
+            }
+        }
+        data
+    }
+
+    pub fn to_project(&self) -> Value {
+        let mut items: Vec<Value> = self
+            .items
+            .iter()
+            .filter_map(|a| serde_json::to_value(a).ok())
+            .collect();
+        items.extend(self.others.iter().cloned());
+        serde_json::json!({ "items": items, "show": self.show, "nextId": self.next_id })
+    }
+}
+
+#[derive(Default)]
+pub struct Markup {
+    pub data: Data,
+    /// Naik setiap ada perubahan data.
+    pub revision: u64,
+    stack: Stack<(Vec<Annot>, &'static str)>,
+}
+
+impl Markup {
+    pub fn new(mut data: Data) -> Self {
+        let largest = data.items.iter().map(|a| a.id).max().unwrap_or(0);
+        data.next_id = data.next_id.max(largest + 1);
+        Self {
+            data,
+            ..Self::default()
+        }
+    }
+
+    pub fn item(&self, id: u64) -> Option<&Annot> {
+        self.data.items.iter().find(|a| a.id == id)
+    }
+
+    fn change(&mut self, label: &'static str, apply: impl FnOnce(&mut Vec<Annot>)) -> bool {
+        let before = self.data.items.clone();
+        apply(&mut self.data.items);
+        if before == self.data.items {
+            return false;
+        }
+        self.stack.push((before, label));
+        self.revision += 1;
+        true
+    }
+
+    /// `None` bila jenis, jumlah titik, atau isinya tidak sah.
+    pub fn add(
+        &mut self,
+        kind: &str,
+        page: usize,
+        pts: Vec<Point>,
+        color: &str,
+        text: Option<String>,
+    ) -> Option<u64> {
+        let needed = match kind {
+            "pen" | "cloud" => 2,
+            "stamp" | "note" => 1,
+            _ => return None,
+        };
+        let text = text.map(|t| t.chars().take(TEXT_LIMIT).collect::<String>());
+        let empty = text.as_deref().is_none_or(|t| t.trim().is_empty());
+        let finite = pts.iter().flatten().all(|v| v.is_finite());
+        let colored = color.len() == 7
+            && color.starts_with('#')
+            && color[1..].chars().all(|c| c.is_ascii_hexdigit());
+        if pts.len() < needed || !finite || !colored || (kind == "stamp" && empty) {
+            return None;
+        }
+        let id = self.data.next_id;
+        self.data.next_id += 1;
+        let annot = Annot {
+            id,
+            kind: kind.to_owned(),
+            page,
+            pts,
+            color: Some(color.to_owned()),
+            text,
+            size: (kind == "stamp").then_some(STAMP_SIZE),
+            hidden: false,
+            extra: Map::new(),
+        };
+        self.change("tambah markup", |items| items.push(annot));
+        Some(id)
+    }
+
+    pub fn remove(&mut self, id: u64) -> bool {
+        self.change("hapus markup", |items| items.retain(|a| a.id != id))
+    }
+
+    pub fn shift(&mut self, id: u64, dx: f64, dy: f64) -> bool {
+        self.change("geser markup", |items| {
+            if let Some(a) = items.iter_mut().find(|a| a.id == id) {
+                for p in &mut a.pts {
+                    *p = [p[0] + dx, p[1] + dy];
+                }
+            }
+        })
+    }
+
+    pub fn set_hidden(&mut self, id: u64, hidden: bool) -> bool {
+        self.change("sembunyikan markup", |items| {
+            if let Some(a) = items.iter_mut().find(|a| a.id == id) {
+                a.hidden = hidden;
+            }
+        })
+    }
+
+    /// Tampil atau sembunyi semua; ikut tersimpan, bukan langkah urungkan.
+    pub fn set_show(&mut self, show: bool) {
+        if show != self.data.show {
+            self.data.show = show;
+            self.revision += 1;
+        }
+    }
+
+    /// Markup paling atas di titik itu.
+    pub fn at(&self, page: usize, p: Point, tolerance: f64) -> Option<u64> {
+        if !self.data.show {
+            return None;
+        }
+        self.data
+            .items
+            .iter()
+            .rev()
+            .find(|a| a.page == page && !a.hidden && a.hit(p, tolerance))
+            .map(|a| a.id)
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.stack.can_undo()
+    }
+
+    pub fn undo_order(&self) -> Option<u64> {
+        self.stack.undo_order()
+    }
+
+    pub fn redo_order(&self) -> Option<u64> {
+        self.stack.redo_order()
+    }
+
+    pub fn undo(&mut self) -> Option<&'static str> {
+        self.replay(false)
+    }
+
+    pub fn redo(&mut self) -> Option<&'static str> {
+        self.replay(true)
+    }
+
+    fn replay(&mut self, forward: bool) -> Option<&'static str> {
+        let items = &mut self.data.items;
+        let label = self.stack.step(forward, |(saved, label)| {
+            // Tiap langkah menyimpan keadaan "seberang"; ditukar setiap dipakai.
+            std::mem::swap(items, saved);
+            *label
+        })?;
+        self.revision += 1;
+        Some(label)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn add_move_remove_undo_and_unknown_kinds_survive() {
+        let source = serde_json::json!({
+            "items": [{ "id": 4, "type": "sign", "page": 0, "pts": [[1.0, 2.0]],
+                        "img": "data:image/png;base64,AA==", "w": 30.0, "h": 10.0 }],
+            "show": true, "nextId": 5
+        });
+        let data: Data = serde_json::from_value(source.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&data).unwrap(), source);
+
+        let mut m = Markup::new(data);
+        assert!(m.add("stamp", 0, vec![[0., 0.]], "#ff0000", None).is_none());
+        assert!(m.add("pen", 0, vec![[0., 0.]], "#ff0000", None).is_none());
+        assert!(
+            m.add("pen", 0, vec![[0., 0.], [9., 0.]], "red", None)
+                .is_none()
+        );
+        let id = m
+            .add("pen", 0, vec![[0., 0.], [100., 0.]], "#ff0000", None)
+            .unwrap();
+        assert_eq!(id, 5);
+        assert_eq!(m.at(0, [50., 2.], 3.0), Some(id));
+        assert!(m.shift(id, 0.0, 10.0));
+        assert_eq!(m.item(id).unwrap().pts[0], [0., 10.]);
+        assert_eq!(m.undo(), Some("geser markup"));
+        assert_eq!(m.item(id).unwrap().pts[0], [0., 0.]);
+        assert_eq!(m.redo(), Some("geser markup"));
+        assert_eq!(m.item(id).unwrap().pts[0], [0., 10.]);
+        m.undo();
+        m.undo();
+        assert!(m.item(id).is_none());
+    }
+
+    #[test]
+    fn cloud_bulges_outward() {
+        let points = cloud([0., 0.], [90., 54.]);
+        let top = points.iter().map(|p| p[1]).fold(f64::MAX, f64::min);
+        let right = points.iter().map(|p| p[0]).fold(f64::MIN, f64::max);
+        assert!(top < -8.0 && right > 98.0);
+    }
+}

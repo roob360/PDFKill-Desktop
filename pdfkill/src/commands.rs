@@ -90,7 +90,7 @@ pub const COMMANDS: &[Command] = &[
                 "op",
                 "string",
                 true,
-                "rotate, delete, extract, duplicate, reorder, blank, insert, mirror_x, mirror_y, crop, number, header, watermark",
+                "rotate, delete, extract, duplicate, reorder, blank, insert, mirror_x, mirror_y, crop, number, header, watermark, replace",
             ),
             (
                 "pages",
@@ -272,6 +272,97 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        id: "coords.add",
+        help: "Tambah titik acuan koordinat di satu halaman",
+        params: &[
+            PAGE,
+            ("points", "array", true, "Satu [x, y] satuan PDF"),
+            ("n", "number", true, "Northing (m)"),
+            ("e", "number", true, "Easting (m)"),
+            ("z", "number", false, "Elevasi (m)"),
+        ],
+    },
+    Command {
+        id: "coords.csv",
+        help: "Ekspor titik Hitung berkoordinat ke .csv",
+        params: &[
+            ("path", "string", true, "Path lengkap berkas .csv"),
+            (
+                "overwrite",
+                "boolean",
+                false,
+                "Izinkan menimpa berkas yang sudah ada",
+            ),
+        ],
+    },
+    Command {
+        id: "test.list",
+        help: "Daftar titik mapping uji",
+        params: &[],
+    },
+    Command {
+        id: "test.add",
+        help: "Tandai uji: point (1 titik), line (2+), area (3+)",
+        params: &[
+            PAGE,
+            ("form", "string", true, "point, line, atau area"),
+            POINTS,
+            ("kind", "string", false, "Jenis uji"),
+            ("field", "string", false, "Bidang"),
+        ],
+    },
+    Command {
+        id: "test.set",
+        help: "Ubah kode, jenis, bidang, status, atau tanggal satu titik uji",
+        params: &[
+            ("id", "integer", true, "Id titik uji"),
+            ("code", "string", false, "Kode"),
+            ("kind", "string", false, "Jenis uji"),
+            ("field", "string", false, "Bidang"),
+            ("status", "string", false, "Nama status"),
+            ("date", "string", false, "YYYY-MM-DD atau hh-bb-tttt"),
+        ],
+    },
+    Command {
+        id: "test.remove",
+        help: "Hapus satu titik uji",
+        params: &[("id", "integer", true, "Id titik uji")],
+    },
+    Command {
+        id: "test.excel",
+        help: "Ekspor mapping uji ke .xlsx",
+        params: &[
+            ("path", "string", true, "Path lengkap berkas .xlsx"),
+            (
+                "overwrite",
+                "boolean",
+                false,
+                "Izinkan menimpa berkas yang sudah ada",
+            ),
+        ],
+    },
+    Command {
+        id: "markup.list",
+        help: "Daftar markup",
+        params: &[],
+    },
+    Command {
+        id: "markup.add",
+        help: "Tambah markup: pen (2+ titik), cloud (2 sudut), stamp, atau note (1 titik)",
+        params: &[
+            PAGE,
+            ("kind", "string", true, "pen, cloud, stamp, atau note"),
+            POINTS,
+            ("text", "string", false, "Tulisan stempel atau isi catatan"),
+            ("color", "string", false, "#rrggbb"),
+        ],
+    },
+    Command {
+        id: "markup.remove",
+        help: "Hapus satu markup",
+        params: &[("id", "integer", true, "Id markup")],
+    },
+    Command {
         id: "progress.summary",
         help: "Persen selesai dan jumlah per tahap tiap halaman",
         params: &[],
@@ -362,6 +453,10 @@ fn changes(id: &str) -> bool {
         "app.state"
             | "takeoff.summary"
             | "takeoff.measures"
+            | "markup.list"
+            | "test.list"
+            | "test.excel"
+            | "coords.csv"
             | "progress.summary"
             | "progress.list"
             | "view.page"
@@ -507,6 +602,175 @@ impl Viewer {
                 }
                 let message = self.write_output(kind, &path)?;
                 Ok(json!({ "saved": path.display().to_string(), "message": message }))
+            }
+            "coords.add" => {
+                let page = self.page_param(&params)?;
+                let &[pt] = params.points()?.as_slice() else {
+                    return Err("Parameter points harus satu titik".into());
+                };
+                let number = |key: &str| {
+                    params
+                        .0
+                        .get(key)
+                        .and_then(Value::as_f64)
+                        .filter(|v| v.is_finite())
+                };
+                let n = number("n").ok_or("Parameter n wajib")?;
+                let e = number("e").ok_or("Parameter e wajib")?;
+                let z = number("z");
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                project.takeoff.add_coord_ref(page, pt, n, e, z);
+                Ok(json!({ "refs": project.takeoff.coord_refs(page).len() }))
+            }
+            "coords.csv" => {
+                let path = PathBuf::from(params.need_text("path")?);
+                if !path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("csv"))
+                {
+                    return Err("Nama berkas harus berakhiran .csv".into());
+                }
+                if path.exists() && !params.flag("overwrite") {
+                    return Err("Berkas sudah ada; pakai overwrite=true untuk menimpa".into());
+                }
+                self.export_points(&path)?;
+                Ok(json!({ "saved": path.display().to_string() }))
+            }
+            "test.list" => {
+                let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+                let list =
+                    serde_json::to_value(&project.mapping.data.items).map_err(|e| e.to_string())?;
+                // Halaman di data mulai 0; dicatat ulang mulai 1.
+                let mut list = list;
+                for spot in list.as_array_mut().into_iter().flatten() {
+                    let page = spot["page"].as_u64().unwrap_or(0) + 1;
+                    spot["page"] = json!(page);
+                }
+                Ok(json!({ "spots": list }))
+            }
+            "test.add" => {
+                let page = self.page_param(&params)?;
+                let form: crate::mapping::Form = params.list("form")?;
+                let points = params.points()?;
+                let kind = params.text("kind").unwrap_or_default();
+                let field = params.text("field").unwrap_or_default();
+                let today = crate::project::iso_time(std::time::SystemTime::now());
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                let id = project
+                    .mapping
+                    .add(page, form, points, &kind, &field, &today[..10])
+                    .ok_or("Jumlah titik tidak sesuai bentuk")?;
+                project.mapping.set_show(true);
+                Ok(json!({ "id": id }))
+            }
+            "test.set" => {
+                let id = params
+                    .0
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .ok_or("Parameter id wajib")?;
+                let date = params.date()?;
+                let (code, kind) = (params.text("code"), params.text("kind"));
+                let (field, status) = (params.text("field"), params.text("status"));
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                if project.mapping.spot(id).is_none() {
+                    return Err(format!("Titik uji {id} tidak ada"));
+                }
+                if let Some(status) = &status
+                    && !project
+                        .mapping
+                        .data
+                        .settings
+                        .statuses
+                        .iter()
+                        .any(|s| s.name == *status)
+                {
+                    return Err(format!("Status \"{status}\" tidak ada"));
+                }
+                let changed = project.mapping.update(id, |s| {
+                    for (slot, value) in [
+                        (&mut s.code, code),
+                        (&mut s.kind, kind),
+                        (&mut s.field, field),
+                        (&mut s.status, status),
+                        (&mut s.date, date),
+                    ] {
+                        if let Some(value) = value {
+                            *slot = value;
+                        }
+                    }
+                });
+                Ok(json!({ "changed": changed }))
+            }
+            "test.remove" => {
+                let id = params
+                    .0
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .ok_or("Parameter id wajib")?;
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                if !project.mapping.remove(id) {
+                    return Err(format!("Titik uji {id} tidak ada"));
+                }
+                Ok(json!({ "removed": id }))
+            }
+            "test.excel" => {
+                let path = PathBuf::from(params.need_text("path")?);
+                if !path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("xlsx"))
+                {
+                    return Err("Nama berkas harus berakhiran .xlsx".into());
+                }
+                if path.exists() && !params.flag("overwrite") {
+                    return Err("Berkas sudah ada; pakai overwrite=true untuk menimpa".into());
+                }
+                self.export_mapping(&path)?;
+                Ok(json!({ "saved": path.display().to_string() }))
+            }
+            "markup.list" => {
+                let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+                let list: Vec<Value> = project
+                    .markup
+                    .data
+                    .items
+                    .iter()
+                    .map(|a| {
+                        json!({
+                            "id": a.id, "kind": a.kind, "page": a.page + 1,
+                            "points": a.pts, "text": a.text, "color": a.color, "hidden": a.hidden,
+                        })
+                    })
+                    .collect();
+                Ok(json!({ "markup": list }))
+            }
+            "markup.add" => {
+                let page = self.page_param(&params)?;
+                let kind = params.need_text("kind")?;
+                let points = params.points()?;
+                let color = params
+                    .text("color")
+                    .unwrap_or_else(|| crate::markup::DEFAULT_COLOR.to_owned());
+                let text = params.text("text");
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                let id = project
+                    .markup
+                    .add(&kind, page, points, &color, text)
+                    .ok_or("Markup tidak sah: periksa kind, jumlah titik, teks, dan color")?;
+                project.markup.set_show(true);
+                Ok(json!({ "id": id }))
+            }
+            "markup.remove" => {
+                let id = params
+                    .0
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .ok_or("Parameter id wajib")?;
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                if !project.markup.remove(id) {
+                    return Err(format!("Markup {id} tidak ada"));
+                }
+                Ok(json!({ "removed": id }))
             }
             "takeoff.measures" => {
                 let page = match params.0.contains_key("page") {
@@ -941,6 +1205,7 @@ impl Viewer {
             "tab": match self.tab {
                 PanelTab::Takeoff => "takeoff",
                 PanelTab::Progress => "progress",
+                PanelTab::Test => "test",
             },
             "canUndo": project.is_some_and(|p| p.can_undo()),
             "canRedo": project.is_some_and(|p| p.can_redo()),

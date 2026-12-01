@@ -154,6 +154,11 @@ pub fn stamp(
     if body.is_empty() {
         return Ok(());
     }
+    append(doc, id, m, &body)
+}
+
+/// Tambahkan gambar tulisan di atas isi halaman, dalam koordinat tampilan.
+fn append(doc: &mut Document, id: ObjectId, m: [f64; 6], body: &str) -> Result<(), String> {
     add_resources(doc, id)?;
     // Isi lama dibungkus q/Q agar sisa keadaan gambarnya tidak menggeser tulisan.
     let open = doc.add_object(Stream::new(dictionary! {}, b"q\n".to_vec()));
@@ -170,6 +175,59 @@ pub fn stamp(
         .map_err(err)?
         .set("Contents", contents);
     Ok(())
+}
+
+/// Satu tulisan di titik `at` (koordinat layar: asal kiri atas), halaman `page` mulai 0.
+pub fn place_text(
+    pdf: &[u8],
+    page: usize,
+    at: [f64; 2],
+    text: &str,
+    size: f64,
+) -> Result<Vec<u8>, String> {
+    let mut doc = Document::load_mem(pdf).map_err(err)?;
+    if doc.is_encrypted() {
+        return Err("PDF terkunci sandi tidak bisa diubah".into());
+    }
+    let id = *doc
+        .get_pages()
+        .get(&(page as u32 + 1))
+        .ok_or("Halaman tidak ada")?;
+    let area = edit::inherited(&doc, id, b"CropBox")
+        .or_else(|| edit::inherited(&doc, id, b"MediaBox"))
+        .and_then(|v| {
+            doc.dereference(&v)
+                .ok()
+                .and_then(|(_, o)| o.as_array().ok().cloned())
+        })
+        .ok_or("Ukuran halaman tidak ditemukan")?;
+    let mut n = [0.0; 4];
+    for (slot, entry) in n.iter_mut().zip(&area) {
+        let entry = doc.dereference(entry).map_err(err)?.1;
+        *slot = f64::from(entry.as_float().map_err(err)?);
+    }
+    let area = [
+        n[0].min(n[2]),
+        n[1].min(n[3]),
+        n[0].max(n[2]),
+        n[1].max(n[3]),
+    ];
+    let rotate = edit::inherited(&doc, id, b"Rotate")
+        .and_then(|o| o.as_i64().ok())
+        .unwrap_or(0)
+        .rem_euclid(360);
+    let bytes = encode(text)?;
+    let (m, _, h) = display_matrix(area, rotate);
+    let line = format!(
+        "q 0 g BT /{FONT} {size:.2} Tf {:.2} {:.2} Td <{}> Tj ET Q\n",
+        at[0],
+        h - at[1],
+        hex(&bytes)
+    );
+    append(&mut doc, id, m, &line)?;
+    let mut out = Vec::new();
+    doc.save_to(&mut out).map_err(|e| e.to_string())?;
+    Ok(out)
 }
 
 /// Ganti `{n}` dengan nomor halaman dan `{N}` dengan jumlah halaman.

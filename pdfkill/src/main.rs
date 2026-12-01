@@ -3,20 +3,29 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app_extra;
+mod background;
 mod bench;
 mod brush;
 mod commands;
 mod control;
+mod coords;
 mod dialog;
+mod doc_ops;
+mod doc_tools;
 mod dock;
 mod edit;
 mod extract;
 mod history;
 mod icons;
 mod labels;
+mod mapping;
+mod mapping_view;
+mod markup;
 mod markup_export;
+mod markup_view;
 mod measure;
 mod merge;
+mod motion;
 mod outline;
 mod overlay_text;
 mod pages;
@@ -37,6 +46,7 @@ mod render;
 mod report;
 mod report_pdf;
 mod report_tools;
+mod revision;
 mod ribbon;
 mod shell;
 mod sidebar;
@@ -115,7 +125,7 @@ fn main() -> ExitCode {
 fn open_window(first: Option<PathBuf>, control: Option<u16>) -> Result<(), String> {
     let fallback = std::env::var_os("PDFKILL_WGPU").is_some();
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1440.0, 900.0]),
+        viewport: egui::ViewportBuilder::default().with_inner_size(ribbon::saved_window()),
         renderer: if fallback {
             eframe::Renderer::Wgpu
         } else {

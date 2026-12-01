@@ -12,8 +12,13 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
 use hayro::kurbo;
 
 use crate::app_extra::{AppForm, DragTool};
+use crate::background::Task;
 use crate::control;
+use crate::doc_tools::DocForm;
+use crate::mapping_view::MappingState;
+use crate::markup_view::MarkupState;
 use crate::measure::{Drawing, Projection, Tool};
+use crate::motion;
 use crate::panel::{Dialogs, Toast};
 use crate::progress_tools::ProgressForm;
 use crate::progress_view::ProgressView;
@@ -21,6 +26,7 @@ use crate::project::{self, Opened};
 use crate::recovery;
 use crate::render::Region;
 use crate::report_tools::ReportForm;
+use crate::revision;
 use crate::ribbon::Ribbon;
 use crate::sidebar::Sidebar;
 use crate::snap::{Kind, SnapIndex};
@@ -55,6 +61,8 @@ pub enum PanelTab {
     #[default]
     Takeoff,
     Progress,
+    /// Mapping uji.
+    Test,
 }
 
 #[derive(Default)]
@@ -124,6 +132,12 @@ pub struct Viewer {
     pub(crate) progress_form: Option<ProgressForm>,
     pub(crate) report_form: Option<ReportForm>,
     pub(crate) app_form: Option<AppForm>,
+    pub(crate) doc_form: Option<DocForm>,
+    pub(crate) markup_state: MarkupState,
+    pub(crate) task: Option<Task>,
+    /// Berkas lain yang ditumpuk di atas halaman.
+    pub(crate) overlay: Option<Box<revision::Stack>>,
+    pub(crate) mapping_state: MappingState,
     pub(crate) drag_tool: Option<DragTool>,
     pub(crate) drag_from: Option<Pos2>,
     /// Ribbon dan panel disembunyikan.
@@ -188,6 +202,7 @@ impl Viewer {
     pub fn new(ctx: egui::Context, file: Option<PathBuf>) -> Self {
         let ribbon = Ribbon::load();
         theme::set_preference(&ctx, ribbon.settings.theme);
+        motion::apply(&ctx, ribbon.settings.reduce_motion);
         theme::set_accent(&ctx, &ribbon.settings.accent);
         let (requests, replies) = worker::spawn(ctx);
         let mut viewer = Self {
@@ -204,6 +219,11 @@ impl Viewer {
             progress_form: None,
             report_form: None,
             app_form: None,
+            doc_form: None,
+            markup_state: MarkupState::default(),
+            task: None,
+            overlay: None,
+            mapping_state: MappingState::default(),
             drag_tool: None,
             drag_from: None,
             focus_mode: false,
@@ -277,6 +297,10 @@ impl Viewer {
         self.progress_form = None;
         self.report_form = None;
         self.app_form = None;
+        self.doc_form = None;
+        self.markup_state = MarkupState::default();
+        self.overlay = None;
+        self.mapping_state = MappingState::default();
         self.drag_tool = None;
         self.drag_from = None;
         self.resume = None;
@@ -338,6 +362,18 @@ impl Viewer {
         self.project = Some(opened);
     }
 
+    /// Buka dokumen yang byte-nya sudah ada di memori.
+    pub(crate) fn open_bytes(&mut self, opened: Opened, path: &Path) {
+        self.reset();
+        self.name = file_name(path);
+        self.opened_at = Some(Instant::now());
+        self.center = (0.0, 0.0);
+        let _ = self
+            .requests
+            .send(Request::Open(opened.pdf.clone(), self.document));
+        self.project = Some(opened);
+    }
+
     pub(crate) fn close(&mut self) {
         self.reset();
         let _ = self.requests.send(Request::Close);
@@ -384,6 +420,8 @@ impl Viewer {
             written: project::iso_time(SystemTime::now()),
             takeoff: project.takeoff.data.clone(),
             progress: project.progress.data.clone(),
+            markup: Some(project.markup.data.clone()),
+            testing: Some(project.mapping.data.clone()),
         };
         let result = recovery::write(folder, &entry);
         self.recorded = Some(revision);
@@ -407,7 +445,7 @@ impl Viewer {
         };
         if restore {
             if let Some(project) = &mut self.project {
-                project.restore(entry.takeoff, entry.progress);
+                project.restore(entry.takeoff, entry.progress, entry.markup, entry.testing);
                 self.mode = Mode::Engineering;
                 self.toast(
                     "Perubahan dipulihkan; simpan agar tidak hilang".into(),
@@ -436,6 +474,17 @@ impl Viewer {
     fn guard_quit(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested()) {
             self.remember_position();
+            let (size, large) = ctx.input(|i| {
+                let v = i.viewport();
+                let large = v.maximized == Some(true) || v.fullscreen == Some(true);
+                (v.inner_rect.map(|r| [r.width(), r.height()]), large)
+            });
+            // Ukuran saat dimaksimalkan tidak diingat sebagai ukuran jendela biasa.
+            if let Some(size) = size
+                && !large
+            {
+                self.ribbon.set_window(size);
+            }
         }
         if ctx.input(|i| i.viewport().close_requested()) && self.dirty() && !self.quitting {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -529,7 +578,14 @@ impl Viewer {
                     self.document_ready();
                 }
                 Reply::Failed(error) => {
+                    let path = self.project.as_ref().map(|p| p.source_path.clone());
                     self.reset();
+                    if let Some(path) = path
+                        && !project::is_project(&path)
+                        && self.offer_unlock(path)
+                    {
+                        continue;
+                    }
                     self.error = Some(format!("Gagal membuka: {error}"));
                 }
                 Reply::GrabbedText(text) => {
@@ -723,6 +779,7 @@ impl Viewer {
         }
         if response.dragged()
             && self.drag_tool.is_none()
+            && !self.markup_state.holds_drag()
             && self.drawing.drag.is_none()
             && self.marks.drag.is_none()
             && self.marks.sweep.is_none()
@@ -812,6 +869,8 @@ impl Viewer {
         if !self.dialogs.any_open()
             && self.app_form.is_none()
             && !self.drag_input(ui, &response, &before)
+            && !self.markup_input(ui, &response, &before)
+            && !self.mapping_input(ui, &response, &before)
         {
             self.measure_input(ui, &response, &before);
         }
@@ -855,6 +914,15 @@ impl Viewer {
             }
             painter.add(theme::shadow().as_shape(rect, 0.0));
             painter.rect_filled(rect, 0.0, Color32::WHITE);
+            if !self.tiles.contains_key(&page) {
+                painter.text(
+                    visible.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "Memuat halaman…",
+                    egui::FontId::proportional(13.0),
+                    Color32::from_gray(150),
+                );
+            }
 
             // Bagian terlihat dalam piksel halaman pada skala sekarang.
             let page_w = (w as f64 * scale as f64).floor();
@@ -942,7 +1010,19 @@ impl Viewer {
             center: self.center,
             zoom: self.zoom,
         };
+        if self.overlay.is_some() {
+            let page = self.page_at(self.center.1);
+            let (w, h) = self.sizes[page];
+            let left = -f64::from(w) / 2.0;
+            let area = Rect::from_min_max(
+                projection.screen(left, self.tops[page]),
+                projection.screen(left + f64::from(w), self.tops[page] + f64::from(h)),
+            );
+            self.draw_overlay(ui.ctx(), &painter, page, area);
+        }
         self.draw_measures(ui, &painter, &response, &projection, first..=last);
+        self.draw_markup(&painter, &projection, &(first..=last));
+        self.draw_mapping(&painter, &projection, &(first..=last));
         self.draw_drag_box(ui, &painter);
 
         self.snaps.retain(|&page, _| (first..=last).contains(&page));
@@ -1059,6 +1139,8 @@ impl Viewer {
                 self.brush_bar(ui, area);
                 self.until_pill(ui, area);
                 self.toast_pill(ui, area);
+                self.overlay_bar(ui, area);
+                self.task_pill(ui, area);
                 self.bottom_pills(ui, area);
                 self.find_box(ui, area);
             } else if self.name.is_empty() {
@@ -1070,6 +1152,9 @@ impl Viewer {
         self.about_dialog(&ctx);
         self.takeoff_dialogs(&ctx);
         self.app_dialog(&ctx);
+        self.markup_dialog(&ctx);
+        self.mapping_dialog(&ctx);
+        self.doc_dialog(&ctx);
         self.record_recovery();
     }
 }

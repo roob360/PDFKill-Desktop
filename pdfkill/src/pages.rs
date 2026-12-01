@@ -36,10 +36,11 @@ pub enum PageOp {
     Number,
     Header,
     Watermark,
+    Replace,
 }
 
 impl PageOp {
-    pub const ALL: [(&'static str, PageOp); 14] = [
+    pub const ALL: [(&'static str, PageOp); 15] = [
         ("rotate", PageOp::Rotate),
         ("delete", PageOp::Delete),
         ("extract", PageOp::Extract),
@@ -54,6 +55,7 @@ impl PageOp {
         ("number", PageOp::Number),
         ("header", PageOp::Header),
         ("watermark", PageOp::Watermark),
+        ("replace", PageOp::Replace),
     ];
 
     pub fn title(self) -> &'static str {
@@ -72,6 +74,7 @@ impl PageOp {
             PageOp::Number => "Nomor halaman",
             PageOp::Header => "Header dan footer",
             PageOp::Watermark => "Watermark",
+            PageOp::Replace => "Ganti lembar revisi",
         }
     }
 
@@ -90,11 +93,12 @@ impl PageOp {
             PageOp::Number => "bernomor",
             PageOp::Header => "berheader",
             PageOp::Watermark => "berwatermark",
+            PageOp::Replace => "direvisi",
         }
     }
 
     fn takes_files(self) -> bool {
-        matches!(self, PageOp::Merge | PageOp::InsertPdf)
+        matches!(self, PageOp::Merge | PageOp::InsertPdf | PageOp::Replace)
     }
 }
 
@@ -538,6 +542,27 @@ pub fn apply(pdf: &[u8], form: &PageForm) -> Result<(Vec<u8>, Vec<Source>), Stri
                 overlay_text::stamp(&mut doc, n, area, rotate, &lines)?;
             }
         }
+        PageOp::Replace => {
+            let number = parse_pages(&form.pages, count)?;
+            let &[number] = number.as_slice() else {
+                return Err("Isi satu nomor halaman".into());
+            };
+            let [file] = form.others.as_slice() else {
+                return Err("Pilih satu PDF revisi".into());
+            };
+            doc = load(&merge_files(pdf, std::slice::from_ref(file))?)?;
+            let mut ids = page_ids(&doc);
+            let added = ids.split_off(count);
+            // Nomor yang sama dari berkas revisi; bila lebih pendek, halaman pertamanya.
+            let at = number as usize - 1;
+            let new = *added
+                .get(at)
+                .or_else(|| added.first())
+                .ok_or("PDF revisi tidak punya halaman")?;
+            ids[at] = new;
+            arrange(&mut doc, &ids)?;
+            doc.prune_objects();
+        }
         PageOp::Merge => {
             let bytes = merge_files(pdf, &form.others)?;
             let total = load(&bytes)?.get_pages().len();
@@ -582,6 +607,8 @@ impl Viewer {
             !p.takeoff.data.measures.is_empty()
                 || !p.takeoff.data.scales.is_empty()
                 || !p.progress.is_empty()
+                || !p.markup.data.items.is_empty()
+                || !p.mapping.data.items.is_empty()
         })
     }
 
@@ -598,9 +625,11 @@ impl Viewer {
         if project::is_project(target) {
             let takeoff = remap::apply(&current.takeoff.data, &map, &self.sizes)?;
             let progress = remap::apply(&current.progress.data, &map, &self.sizes)?;
+            let notes = remap::apply(&current.markup.data, &map, &self.sizes)?;
+            let spots = remap::apply(&current.mapping.data, &map, &self.sizes)?;
             let name = target.with_extension("pdf");
             let name = name.file_name().unwrap_or_default().to_string_lossy();
-            bytes = current.variant(bytes, takeoff, progress, &name, map.len())?;
+            bytes = current.variant(bytes, takeoff, progress, notes, spots, &name, map.len())?;
         }
         std::fs::write(target, bytes)
             .map_err(|e| format!("Tidak bisa menulis (mungkin sedang terbuka di pembaca PDF): {e}"))
@@ -623,7 +652,14 @@ impl Viewer {
                 dialog::warning(ui, "Anotasi dan isian formulir tidak ikut dicerminkan.");
             }
             if form.op.takes_files() {
-                if form.op == PageOp::InsertPdf {
+                if form.op == PageOp::Replace {
+                    dialog::text(
+                        ui,
+                        "Takeoff dan progres di lembar itu dipertahankan; periksa posisinya.",
+                    );
+                    ui.label(format!("Lembar yang diganti (1 sampai {count})"));
+                    dialog::wide_field(ui, &mut form.pages, "1");
+                } else if form.op == PageOp::InsertPdf {
                     ui.label(format!("Sisipkan sesudah halaman (0 sampai {count})"));
                     dialog::wide_field(ui, &mut form.pages, "0 = di awal");
                 } else {

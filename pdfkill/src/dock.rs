@@ -5,12 +5,15 @@
 use eframe::egui;
 
 use crate::app_extra::DragTool;
+use crate::doc_tools::Insert;
 use crate::icons::Icon;
+use crate::markup_view::MarkupTool;
 use crate::measure::Tool as Active;
 use crate::pages::PageOp;
 use crate::progress::MarkTool;
 use crate::report::Report;
 use crate::report_tools::Output;
+use crate::revision::Overlay;
 use crate::sidebar;
 use crate::takeoff::DimKind;
 use crate::theme::tokens;
@@ -76,6 +79,26 @@ pub enum Action {
     CopyArea,
     ZoomArea,
     FocusMode,
+    MarkSelect,
+    MarkPen,
+    MarkCloud,
+    MarkStamp,
+    MarkNote,
+    MarkShown,
+    MarkColor,
+    ImagesOut,
+    ImagesIn,
+    InsertText,
+    InsertImage,
+    InsertLink,
+    FillForm,
+    Compress,
+    Protect,
+    Coordinate,
+    ExportPoints,
+    Compare,
+    ReplaceSheet,
+    Discipline,
 }
 
 pub struct Tool {
@@ -127,8 +150,8 @@ const EDIT: &[Group] = &[
         tools: tools![
             Merge "Gabung",
             Extract "Ekstrak",
-            ImageSave "PDF ke gambar",
-            Image "Gambar ke PDF",
+            ImageSave "PDF ke gambar" => ImagesOut,
+            Image "Gambar ke PDF" => ImagesIn,
             Blank "Halaman kosong" => PageBlank,
             InsertPdf "Sisipkan dari PDF" => PageInsert,
             Duplicate "Duplikat",
@@ -145,9 +168,9 @@ const EDIT: &[Group] = &[
         icon: Icon::InsertImage,
         label: "Sisipkan",
         tools: tools![
-            Text "Teks",
-            InsertImage "Gambar",
-            Bookmark "Tautan",
+            Text "Teks" => InsertText,
+            InsertImage "Gambar" => InsertImage,
+            Bookmark "Tautan" => InsertLink,
             PageNumber "Nomor halaman" => PageNumber,
             Header "Header dan footer" => PageHeader,
             Watermark "Watermark" => PageWatermark,
@@ -166,9 +189,9 @@ const EDIT: &[Group] = &[
         icon: Icon::Lock,
         label: "Dokumen",
         tools: tools![
-            Form "Isi formulir",
-            Compress "Kompres",
-            Lock "Kata sandi",
+            Form "Isi formulir" => FillForm,
+            Compress "Kompres" => Compress,
+            Lock "Kata sandi" => Protect,
             Ocr "OCR",
             Verify "Tinjau OCR",
             Bookmark "Bookmark dari lembar",
@@ -188,13 +211,13 @@ const ENGINEERING: &[Group] = &[
             Search "Deteksi skala",
             Verify "Verifikasi skala" => Verify,
             ZoomArea "Region berskala" => Region,
-            Crosshair "Acuan dan koordinat",
-            Csv "Ekspor titik CSV",
+            Crosshair "Acuan dan koordinat" => Coordinate,
+            Csv "Ekspor titik CSV" => ExportPoints,
             OcrAll "Baca area semua lembar",
             Bookmark "Tautan rujukan lembar",
-            Compare "Bandingkan revisi",
-            Open "Ganti lembar revisi",
-            Overlay "Overlay disiplin",
+            Compare "Bandingkan revisi" => Compare,
+            Open "Ganti lembar revisi" => ReplaceSheet,
+            Overlay "Overlay disiplin" => Discipline,
         ],
     },
     Group {
@@ -260,12 +283,12 @@ const ENGINEERING: &[Group] = &[
         icon: Icon::Pen,
         label: "Markup",
         tools: tools![
-            Pen "Pena",
-            Cloud "Awan revisi",
-            Stamp "Stempel",
-            Note "Catatan",
+            Pen "Pena" => MarkPen,
+            Cloud "Awan revisi" => MarkCloud,
+            Stamp "Stempel" => MarkStamp,
+            Note "Catatan" => MarkNote,
             Sign "Tanda tangan",
-            EyeOff "Tampil atau sembunyi",
+            EyeOff "Tampil atau sembunyi" => MarkShown,
         ],
     },
     Group {
@@ -319,6 +342,12 @@ impl Viewer {
             Some(Action::Calibrate) => tool == Active::Calibrate,
             Some(Action::Verify) => tool == Active::Verify,
             Some(Action::Region) => tool == Active::Region,
+            Some(Action::Coordinate) => tool == Active::Coordinate,
+            Some(Action::MarkSelect) => self.markup_state.tool == Some(MarkupTool::Select),
+            Some(Action::MarkPen) => self.markup_state.tool == Some(MarkupTool::Pen),
+            Some(Action::MarkCloud) => self.markup_state.tool == Some(MarkupTool::Cloud),
+            Some(Action::MarkStamp) => self.markup_state.tool == Some(MarkupTool::Stamp),
+            Some(Action::MarkNote) => self.markup_state.tool == Some(MarkupTool::Note),
             Some(Action::PickText) => self.drag_tool == Some(DragTool::Text),
             Some(Action::CopyArea) => self.drag_tool == Some(DragTool::Image),
             Some(Action::ZoomArea) => self.drag_tool == Some(DragTool::Zoom),
@@ -355,7 +384,7 @@ impl Viewer {
             Action::Mark(mark) => self.set_tool(Active::Mark(mark)),
             // Mengikuti tab yang sedang dibuka.
             Action::Export => self.ask_export(match self.tab {
-                PanelTab::Takeoff => Report::Takeoff,
+                PanelTab::Takeoff | PanelTab::Test => Report::Takeoff,
                 PanelTab::Progress => Report::Progress,
             }),
             Action::SheetSetup => {
@@ -393,6 +422,26 @@ impl Viewer {
             Action::CopyArea => self.set_drag_tool(DragTool::Image),
             Action::ZoomArea => self.set_drag_tool(DragTool::Zoom),
             Action::FocusMode => self.toggle_focus_mode(),
+            Action::ImagesOut => self.ask_export_images(ctx),
+            Action::ImagesIn => self.ask_images_to_pdf(),
+            Action::InsertText => self.open_insert(Insert::Text),
+            Action::InsertImage => self.open_insert(Insert::Image),
+            Action::InsertLink => self.open_insert(Insert::Link),
+            Action::FillForm => self.open_fields(),
+            Action::Compress => self.compress_document(),
+            Action::Protect => self.open_protect(),
+            Action::Coordinate => self.set_tool(Active::Coordinate),
+            Action::ExportPoints => self.ask_export_points(),
+            Action::Compare => self.ask_overlay(Overlay::Compare),
+            Action::ReplaceSheet => self.open_page_tool(PageOp::Replace),
+            Action::Discipline => self.ask_overlay(Overlay::Discipline),
+            Action::MarkSelect => self.set_markup_tool(MarkupTool::Select),
+            Action::MarkPen => self.set_markup_tool(MarkupTool::Pen),
+            Action::MarkCloud => self.set_markup_tool(MarkupTool::Cloud),
+            Action::MarkStamp => self.set_markup_tool(MarkupTool::Stamp),
+            Action::MarkNote => self.set_markup_tool(MarkupTool::Note),
+            Action::MarkShown => self.toggle_markup_shown(),
+            Action::MarkColor => self.cycle_markup_color(),
             Action::Triangle => self.open_triangle(),
             Action::Region => self.set_tool(Active::Region),
             Action::TakeoffLegend => self.toggle_takeoff_legend(),

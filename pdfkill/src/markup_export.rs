@@ -144,6 +144,15 @@ pub fn drawings(takeoff: &Takeoff) -> Vec<(usize, Vec<Item>)> {
     pages.into_iter().collect()
 }
 
+/// Satukan isi halaman yang sama: tiap halaman hanya boleh digambar sekali.
+pub fn merged(pages: Vec<(usize, Vec<Item>)>) -> Vec<(usize, Vec<Item>)> {
+    let mut map = std::collections::BTreeMap::<usize, Vec<Item>>::new();
+    for (page, items) in pages {
+        map.entry(page).or_default().extend(items);
+    }
+    map.into_iter().collect()
+}
+
 fn utf16(text: &str) -> Object {
     let mut bytes = vec![0xFE, 0xFF];
     bytes.extend(text.encode_utf16().flat_map(u16::to_be_bytes));

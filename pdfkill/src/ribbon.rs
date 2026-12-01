@@ -249,8 +249,8 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
                 "Konversi",
                 Icon::Image,
                 vec![
-                    soon(Icon::ImageSave, "PDF ke gambar"),
-                    soon(Icon::Image, "Gambar ke PDF"),
+                    item(Icon::ImageSave, "PDF ke gambar", Action::ImagesOut),
+                    item(Icon::Image, "Gambar ke PDF", Action::ImagesIn),
                 ],
                 Vec::new(),
             ),
@@ -260,8 +260,11 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
             group(
                 "Sisipkan",
                 Icon::InsertImage,
-                vec![soon(Icon::Text, "Teks"), soon(Icon::InsertImage, "Gambar")],
-                vec![soon(Icon::Bookmark, "Tautan")],
+                vec![
+                    item(Icon::Text, "Teks", Action::InsertText),
+                    item(Icon::InsertImage, "Gambar", Action::InsertImage),
+                ],
+                vec![item(Icon::Bookmark, "Tautan", Action::InsertLink)],
             ),
             group(
                 "Tiap halaman",
@@ -300,7 +303,13 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
             group(
                 "Gambar",
                 Icon::Pen,
-                vec![soon(Icon::Pen, "Pena"), soon(Icon::Note, "Catatan")],
+                vec![
+                    item(Icon::Pen, "Pena", Action::MarkPen),
+                    item(Icon::Note, "Catatan", Action::MarkNote),
+                    item(Icon::Cloud, "Awan revisi", Action::MarkCloud),
+                    item(Icon::Stamp, "Stempel", Action::MarkStamp),
+                    item(Icon::Select, "Pilih markup", Action::MarkSelect),
+                ],
                 Vec::new(),
             ),
             group(
@@ -315,15 +324,15 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
             group(
                 "Formulir",
                 Icon::Form,
-                vec![soon(Icon::Form, "Isi formulir")],
+                vec![item(Icon::Form, "Isi formulir", Action::FillForm)],
                 Vec::new(),
             ),
             group(
                 "Berkas",
                 Icon::Lock,
                 vec![
-                    soon(Icon::Compress, "Kompres"),
-                    soon(Icon::Lock, "Kata sandi"),
+                    item(Icon::Compress, "Kompres", Action::Compress),
+                    item(Icon::Lock, "Kata sandi", Action::Protect),
                 ],
                 Vec::new(),
             ),
@@ -430,7 +439,7 @@ fn groups(tab: Tab) -> Vec<Group> {
                     Action::TakeoffOptions,
                 )],
                 vec![
-                    item(Icon::Duplicate, "Salin ke halaman", Action::CopyPages),
+                    item(Icon::Duplicate, "Salin ukuran", Action::CopyPages),
                     item(Icon::CopyTable, "Legenda", Action::TakeoffLegend),
                 ],
             ),
@@ -497,7 +506,19 @@ fn groups(tab: Tab) -> Vec<Group> {
             .chain(from_dock(Mode::Engineering, "Siapkan"))
             .collect(),
         Tab::Auto => from_dock(Mode::Engineering, "Otomatis"),
-        Tab::Markup => from_dock(Mode::Engineering, "Markup"),
+        Tab::Markup => {
+            let mut list = from_dock(Mode::Engineering, "Markup");
+            list.push(group(
+                "Atur",
+                Icon::Select,
+                vec![
+                    item(Icon::Select, "Pilih markup", Action::MarkSelect),
+                    item(Icon::Swatch, "Warna", Action::MarkColor),
+                ],
+                Vec::new(),
+            ));
+            list
+        }
         Tab::Report => {
             let mut list = from_dock(Mode::Engineering, "Laporan");
             list.push(group(
@@ -571,6 +592,32 @@ pub struct Settings {
     pub recent: Vec<PathBuf>,
     /// (berkas, halaman, zoom) terakhir.
     pub positions: Vec<(PathBuf, usize, f64)>,
+    /// Kosong = ikuti pengaturan animasi Windows.
+    pub reduce_motion: Option<bool>,
+    /// Lebar dan tinggi jendela terakhir.
+    pub window: Option<[f32; 2]>,
+}
+
+fn settings_file() -> Option<PathBuf> {
+    // Tes tidak boleh menyentuh pengaturan pengguna.
+    let base = (!cfg!(test))
+        .then(|| std::env::var_os("LOCALAPPDATA"))
+        .flatten()?;
+    Some(
+        PathBuf::from(base)
+            .join("PDFKill-Rust")
+            .join("pengaturan.json"),
+    )
+}
+
+/// Ukuran jendela saat dibuka; nilai tak wajar diabaikan.
+pub fn saved_window() -> [f32; 2] {
+    settings_file()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|text| serde_json::from_str::<Settings>(&text).ok())
+        .and_then(|s| s.window)
+        .filter(|[w, h]| (800.0..=10_000.0).contains(w) && (500.0..=10_000.0).contains(h))
+        .unwrap_or([1440.0, 900.0])
 }
 
 impl Settings {
@@ -595,15 +642,7 @@ pub struct Ribbon {
 
 impl Ribbon {
     pub fn load() -> Self {
-        // Tes tidak boleh menyentuh pengaturan pengguna.
-        let file = (!cfg!(test))
-            .then(|| std::env::var_os("LOCALAPPDATA"))
-            .flatten()
-            .map(|base| {
-                PathBuf::from(base)
-                    .join("PDFKill-Rust")
-                    .join("pengaturan.json")
-            });
+        let file = settings_file();
         let settings: Settings = file
             .as_deref()
             .and_then(|f| std::fs::read_to_string(f).ok())
@@ -617,6 +656,18 @@ impl Ribbon {
             settings,
             file,
             ..Self::default()
+        }
+    }
+
+    pub fn set_reduce_motion(&mut self, reduce: Option<bool>) {
+        self.settings.reduce_motion = reduce;
+        self.save();
+    }
+
+    pub fn set_window(&mut self, size: [f32; 2]) {
+        if self.settings.window != Some(size) {
+            self.settings.window = Some(size);
+            self.save();
         }
     }
 
@@ -868,7 +919,7 @@ impl Viewer {
             Mode::Read => Tab::Home,
             Mode::Edit => Tab::Pages,
             Mode::Engineering => match self.tab {
-                PanelTab::Takeoff => Tab::Takeoff,
+                PanelTab::Takeoff | PanelTab::Test => Tab::Takeoff,
                 PanelTab::Progress => Tab::Progress,
             },
         })
@@ -1117,10 +1168,15 @@ impl Viewer {
         let t = palette(ui.ctx());
         let tab = self.ribbon_tab();
         let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(area));
-        // Jendela sempit: ribbon digulir mendatar.
+        // Jendela sempit: ribbon digulir mendatar; bilah tipisnya tetap tampak sebagai tanda.
+        let mut bar = egui::style::ScrollStyle::solid();
+        bar.bar_width = 4.0;
+        bar.bar_inner_margin = 0.0;
+        bar.bar_outer_margin = 1.0;
+        inner.spacing_mut().scroll = bar;
         egui::ScrollArea::horizontal()
             .id_salt("ribbon-penuh")
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
             .show(&mut inner, |ui| {
                 let origin = ui.cursor().min;
                 let mut x = origin.x + 4.0;

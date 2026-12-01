@@ -250,7 +250,14 @@ impl Viewer {
                     let (w, h) = self.sizes[page];
                     let scale = (THUMB.x / w).min(THUMB.y / h);
                     let paper = Rect::from_center_size(cell.center(), vec2(w, h) * scale);
-                    ui.painter().rect_filled(paper, 0.0, Color32::WHITE);
+                    // Kerangka abu-abu selama thumbnail belum datang.
+                    let ready = self.sidebar.thumbs.contains_key(&page);
+                    let paper_color = if ready {
+                        Color32::WHITE
+                    } else {
+                        color(t.surface_2)
+                    };
+                    ui.painter().rect_filled(paper, 0.0, paper_color);
                     match self.sidebar.thumbs.get(&page) {
                         Some(texture) => {
                             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));

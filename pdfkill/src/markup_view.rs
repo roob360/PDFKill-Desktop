@@ -1,0 +1,486 @@
+//! Alat markup di kanvas, gambarnya, isian teks, dan bentuknya untuk ekspor PDF.
+
+use eframe::egui::{
+    self, Color32, CursorIcon, Key, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, vec2,
+};
+
+use crate::dialog::{self, Kind as Button, Size};
+use crate::markup::{self, Annot, STAMP_SIZE, STAMPS};
+use crate::measure::{Projection, swatch};
+use crate::pdf_export::{Item, Rgb};
+use crate::takeoff::Point;
+use crate::theme;
+use crate::viewer::{Mode, Viewer};
+
+pub const COLORS: [(&str, &str); 4] = [
+    ("Merah", "#ff3b30"),
+    ("Biru", "#0a84ff"),
+    ("Hijau", "#2fa84f"),
+    ("Hitam", "#111111"),
+];
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum MarkupTool {
+    Select,
+    Pen,
+    Cloud,
+    Stamp,
+    Note,
+}
+
+#[derive(Default)]
+pub struct MarkupState {
+    pub tool: Option<MarkupTool>,
+    pub color: usize,
+    pub selected: Option<u64>,
+    /// Gambar yang sedang dibuat: halaman dan titiknya.
+    draft: Option<(usize, Vec<Point>)>,
+    /// (id, halaman, titik pegang, titik sekarang)
+    drag: Option<(u64, usize, Point, Point)>,
+    pub form: Option<TextForm>,
+}
+
+/// Isian teks stempel atau catatan.
+pub struct TextForm {
+    pub tool: MarkupTool,
+    pub page: usize,
+    pub at: Point,
+    pub text: String,
+}
+
+fn rgb(hex: &str) -> Rgb {
+    let c = swatch(hex);
+    [c.r(), c.g(), c.b()]
+}
+
+impl MarkupState {
+    /// Seretan sekarang milik markup, jadi kanvas tidak ikut bergeser.
+    pub fn holds_drag(&self) -> bool {
+        match self.tool {
+            Some(MarkupTool::Select) => self.drag.is_some(),
+            tool => tool.is_some(),
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.tool.is_some()
+    }
+
+    fn color(&self) -> &'static str {
+        COLORS[self.color.min(COLORS.len() - 1)].1
+    }
+}
+
+impl Viewer {
+    pub(crate) fn set_markup_tool(&mut self, tool: MarkupTool) {
+        let state = &mut self.markup_state;
+        state.tool = (state.tool != Some(tool)).then_some(tool);
+        state.draft = None;
+        state.drag = None;
+        state.selected = None;
+        self.drag_tool = None;
+        self.set_tool(crate::measure::Tool::Select);
+        if let Some(project) = &mut self.project {
+            project.markup.set_show(true);
+        }
+    }
+
+    pub(crate) fn toggle_markup_shown(&mut self) {
+        if let Some(project) = &mut self.project {
+            // Yang disembunyikan satu per satu dimunculkan lebih dulu.
+            let hidden: Vec<u64> = project
+                .markup
+                .data
+                .items
+                .iter()
+                .filter(|a| a.hidden)
+                .map(|a| a.id)
+                .collect();
+            if project.markup.data.show && !hidden.is_empty() {
+                for id in hidden {
+                    project.markup.set_hidden(id, false);
+                }
+                self.toast("Markup tersembunyi dimunculkan".into(), true);
+                return;
+            }
+            let show = !project.markup.data.show;
+            project.markup.set_show(show);
+            let text = if show {
+                "Markup ditampilkan"
+            } else {
+                "Markup disembunyikan"
+            };
+            self.toast(text.into(), false);
+        }
+    }
+
+    pub(crate) fn cycle_markup_color(&mut self) {
+        let state = &mut self.markup_state;
+        state.color = (state.color + 1) % COLORS.len();
+        let name = COLORS[state.color].0;
+        self.toast(format!("Warna markup: {name}"), false);
+    }
+
+    /// `true` selama alat markup aktif: kanvas tidak digeser dan alat ukur tidak dipakai.
+    pub(crate) fn markup_input(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        view: &Projection,
+    ) -> bool {
+        let Some(tool) = self.markup_state.tool else {
+            return false;
+        };
+        if self.mode == Mode::Read {
+            return false;
+        }
+        if response.hovered() {
+            let icon = match tool {
+                MarkupTool::Select => CursorIcon::Default,
+                _ => CursorIcon::Crosshair,
+            };
+            ui.ctx().set_cursor_icon(icon);
+        }
+        let origin = ui.input(|i| i.pointer.press_origin());
+        let pointer = response.interact_pointer_pos();
+        let started = response.drag_started_by(egui::PointerButton::Primary);
+        match tool {
+            MarkupTool::Pen | MarkupTool::Cloud => {
+                if started && let Some((page, p)) = origin.and_then(|o| self.locate(view, o)) {
+                    self.markup_state.draft = Some((page, vec![p]));
+                }
+                if let Some(pointer) = pointer
+                    && let Some((on, p)) = self.locate(view, pointer)
+                    && let Some((page, points)) = &mut self.markup_state.draft
+                    && on == *page
+                {
+                    if tool == MarkupTool::Cloud {
+                        points.truncate(1);
+                    }
+                    if points.last() != Some(&p) {
+                        points.push(p);
+                    }
+                }
+                if response.drag_stopped()
+                    && let Some((page, mut points)) = self.markup_state.draft.take()
+                {
+                    let kind = if tool == MarkupTool::Pen {
+                        points = crate::progress::simplify(&points, 1.0 / self.zoom);
+                        "pen"
+                    } else {
+                        "cloud"
+                    };
+                    let color = self.markup_state.color();
+                    if let Some(project) = &mut self.project {
+                        project.markup.add(kind, page, points, color, None);
+                    }
+                }
+            }
+            MarkupTool::Stamp | MarkupTool::Note => {
+                if response.clicked()
+                    && let Some((page, at)) = pointer.and_then(|p| self.locate(view, p))
+                {
+                    let text = match tool {
+                        MarkupTool::Stamp => STAMPS[0].to_owned(),
+                        _ => String::new(),
+                    };
+                    self.markup_state.form = Some(TextForm {
+                        tool,
+                        page,
+                        at,
+                        text,
+                    });
+                }
+            }
+            MarkupTool::Select => {
+                let tolerance = 6.0 / self.zoom;
+                let under = |viewer: &Viewer, at: Pos2| {
+                    let (page, p) = viewer.locate(view, at)?;
+                    let id = viewer.project.as_ref()?.markup.at(page, p, tolerance)?;
+                    Some((id, page, p))
+                };
+                if started && let Some((id, page, p)) = origin.and_then(|o| under(self, o)) {
+                    self.markup_state.selected = Some(id);
+                    self.markup_state.drag = Some((id, page, p, p));
+                }
+                if let Some(pointer) = pointer
+                    && let Some((on, p)) = self.locate(view, pointer)
+                    && let Some(drag) = &mut self.markup_state.drag
+                    && on == drag.1
+                {
+                    drag.3 = p;
+                }
+                if response.drag_stopped()
+                    && let Some((id, _, from, to)) = self.markup_state.drag.take()
+                    && let Some(project) = &mut self.project
+                {
+                    project.markup.shift(id, to[0] - from[0], to[1] - from[1]);
+                }
+                if response.clicked() {
+                    self.markup_state.selected =
+                        pointer.and_then(|p| under(self, p)).map(|hit| hit.0);
+                }
+                // Tanpa markup di bawah kursor, seretan tetap menggeser gambar.
+                return self.markup_state.drag.is_some();
+            }
+        }
+        true
+    }
+
+    /// `true` bila tombol dipakai markup.
+    pub(crate) fn markup_keys(&mut self, ctx: &egui::Context) -> bool {
+        if !self.markup_state.busy() || ctx.egui_wants_keyboard_input() {
+            return false;
+        }
+        if ctx.input(|i| i.key_pressed(Key::Delete))
+            && let Some(id) = self.markup_state.selected.take()
+            && let Some(project) = &mut self.project
+        {
+            project.markup.remove(id);
+            self.toast("Markup dihapus".into(), true);
+            return true;
+        }
+        if ctx.input(|i| i.key_pressed(Key::H))
+            && let Some(id) = self.markup_state.selected.take()
+            && let Some(project) = &mut self.project
+            && let Some(label) = project.markup.item(id).map(Annot::label)
+        {
+            project.markup.set_hidden(id, true);
+            self.toast(format!("{label} disembunyikan"), true);
+            return true;
+        }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            let state = &mut self.markup_state;
+            if state.draft.take().is_none() && state.selected.take().is_none() {
+                state.tool = None;
+            }
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn draw_markup(
+        &self,
+        painter: &Painter,
+        view: &Projection,
+        pages: &std::ops::RangeInclusive<usize>,
+    ) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        let state = &self.markup_state;
+        if project.markup.data.show {
+            for a in &project.markup.data.items {
+                if a.hidden || !pages.contains(&a.page) || a.page >= self.sizes.len() {
+                    continue;
+                }
+                let mut a = a.clone();
+                if let Some((id, _, from, to)) = state.drag
+                    && id == a.id
+                {
+                    for p in &mut a.pts {
+                        *p = [p[0] + to[0] - from[0], p[1] + to[1] - from[1]];
+                    }
+                }
+                self.draw_annot(painter, view, &a, state.selected == Some(a.id));
+            }
+        }
+        if let (Some((page, points)), Some(tool)) = (&state.draft, state.tool) {
+            let outline = match (tool, points.as_slice()) {
+                (MarkupTool::Cloud, &[a, b]) => markup::cloud(a, b),
+                _ => points.clone(),
+            };
+            let line = outline
+                .iter()
+                .map(|&p| self.to_screen(view, *page, p))
+                .collect();
+            painter.add(Shape::line(line, Stroke::new(2.0, swatch(state.color()))));
+        }
+    }
+
+    fn draw_annot(&self, painter: &Painter, view: &Projection, a: &Annot, selected: bool) {
+        let tint = swatch(a.color());
+        let to = |p: Point| self.to_screen(view, a.page, p);
+        let zoom = self.zoom as f32;
+        let width = (2.0 * zoom).clamp(1.5, 8.0);
+        let [x0, y0, x1, y1] = a.bounds();
+        match (a.kind.as_str(), a.pts.as_slice()) {
+            ("pen", points) => {
+                let line = points.iter().map(|&p| to(p)).collect();
+                painter.add(Shape::line(line, Stroke::new(width, tint)));
+            }
+            ("cloud", &[from, until, ..]) => {
+                let line = markup::cloud(from, until).into_iter().map(to).collect();
+                painter.add(Shape::line(line, Stroke::new(width, tint)));
+            }
+            ("stamp", _) => {
+                let area = Rect::from_two_pos(to([x0, y0]), to([x1, y1]));
+                painter.rect_stroke(area, 4.0, Stroke::new(width, tint), StrokeKind::Inside);
+                let size = a.size.unwrap_or(STAMP_SIZE) as f32 * zoom;
+                painter.text(
+                    area.center(),
+                    egui::Align2::CENTER_CENTER,
+                    a.text.as_deref().unwrap_or(""),
+                    theme::strong(size.clamp(2.0, 200.0)),
+                    tint,
+                );
+            }
+            ("note", &[at, ..]) => {
+                let center = to(at);
+                painter.circle(center, 8.0, tint, Stroke::new(1.5, Color32::WHITE));
+                painter.text(
+                    center,
+                    egui::Align2::CENTER_CENTER,
+                    "!",
+                    theme::strong(12.0),
+                    Color32::WHITE,
+                );
+                if selected && let Some(text) = a.text.as_deref().filter(|t| !t.is_empty()) {
+                    let galley =
+                        painter.layout(text.to_owned(), theme::body(12.0), Color32::BLACK, 260.0);
+                    let bubble = Rect::from_min_size(
+                        center + vec2(12.0, -10.0),
+                        galley.size() + vec2(14.0, 10.0),
+                    );
+                    painter.rect(
+                        bubble,
+                        5.0,
+                        Color32::from_rgb(0xff, 0xfb, 0xe6),
+                        Stroke::new(1.0, tint),
+                        StrokeKind::Inside,
+                    );
+                    painter.galley(bubble.min + vec2(7.0, 5.0), galley, Color32::BLACK);
+                }
+            }
+            // Jenis yang belum bisa digambar tetap kelihatan tempatnya.
+            _ => {
+                let area = Rect::from_two_pos(to([x0, y0]), to([x1, y1]));
+                painter.rect_stroke(area, 0.0, Stroke::new(1.0, tint), StrokeKind::Inside);
+                painter.text(
+                    area.center(),
+                    egui::Align2::CENTER_CENTER,
+                    a.label(),
+                    theme::body(11.0),
+                    tint,
+                );
+            }
+        }
+        if selected {
+            let area = Rect::from_two_pos(to([x0, y0]), to([x1, y1])).expand(5.0);
+            painter.rect_stroke(
+                area,
+                2.0,
+                Stroke::new(1.0, theme::selection(painter.ctx())),
+                StrokeKind::Outside,
+            );
+        }
+    }
+
+    pub(crate) fn markup_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut form) = self.markup_state.form.take() else {
+            return;
+        };
+        let stamp = form.tool == MarkupTool::Stamp;
+        let title = if stamp { "Stempel" } else { "Catatan" };
+        let (mut apply, mut cancel) = (false, false);
+        let response = dialog::show(ctx, "teks-markup", Size::Medium, title, |ui| {
+            if stamp {
+                ui.horizontal_wrapped(|ui| {
+                    for choice in STAMPS {
+                        if ui.selectable_label(form.text == choice, choice).clicked() {
+                            choice.clone_into(&mut form.text);
+                        }
+                    }
+                });
+                dialog::wide_field(ui, &mut form.text, "Tulisan stempel");
+                apply |= dialog::enter(ui);
+            } else {
+                let field = ui.add(
+                    egui::TextEdit::multiline(&mut form.text)
+                        .hint_text("Isi catatan")
+                        .desired_rows(4)
+                        .desired_width(f32::INFINITY),
+                );
+                dialog::autofocus(ui, &field);
+            }
+            dialog::footer(
+                ui,
+                |_| {},
+                |ui| {
+                    apply |= dialog::button(ui, Button::Primary, "Pasang").clicked();
+                    cancel = dialog::button(ui, Button::Text, "Batal").clicked();
+                },
+            );
+        });
+        if cancel || response.should_close() {
+            return;
+        }
+        if apply && !form.text.trim().is_empty() {
+            let kind = if stamp { "stamp" } else { "note" };
+            let color = self.markup_state.color();
+            if let Some(project) = &mut self.project {
+                let text = Some(form.text.trim().to_owned());
+                project
+                    .markup
+                    .add(kind, form.page, vec![form.at], color, text);
+            }
+            return;
+        }
+        self.markup_state.form = Some(form);
+    }
+}
+
+/// Bentuk markup yang tampil, untuk digambar ke salinan PDF.
+pub fn drawings(data: &markup::Data) -> Vec<(usize, Vec<Item>)> {
+    let mut pages = std::collections::BTreeMap::<usize, Vec<Item>>::new();
+    if !data.show {
+        return Vec::new();
+    }
+    for a in data.items.iter().filter(|a| !a.hidden) {
+        let color = rgb(a.color());
+        let line = |points: Vec<Point>| Item::Path {
+            points,
+            closed: false,
+            color,
+            width: 2.0,
+            fill: false,
+        };
+        let [x0, y0, x1, y1] = a.bounds();
+        let list = pages.entry(a.page).or_default();
+        match (a.kind.as_str(), a.pts.as_slice()) {
+            ("pen", points) => list.push(line(points.to_vec())),
+            ("cloud", &[from, until, ..]) => list.push(line(markup::cloud(from, until))),
+            ("stamp", _) => {
+                list.push(line(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]));
+                let size = a.size.unwrap_or(STAMP_SIZE);
+                list.push(Item::Text {
+                    at: [x0 + 8.0, y0 + 5.0 + size],
+                    text: a.text.clone().unwrap_or_default(),
+                    size,
+                    color,
+                    halo: false,
+                });
+            }
+            ("note", &[at, ..]) => {
+                list.push(Item::Point {
+                    at,
+                    radius: 7.0,
+                    square: false,
+                    color,
+                });
+                // Isi catatan ditulis di sampingnya agar ikut tercetak.
+                for (i, text) in a.text.iter().flat_map(|t| t.lines()).enumerate() {
+                    list.push(Item::Text {
+                        at: [at[0] + 12.0, at[1] + 4.0 + i as f64 * 12.0],
+                        text: text.to_owned(),
+                        size: 10.0,
+                        color: [20, 20, 20],
+                        halo: true,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    pages.into_iter().filter(|(_, l)| !l.is_empty()).collect()
+}

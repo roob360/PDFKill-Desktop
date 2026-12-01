@@ -213,6 +213,15 @@ pub fn footer(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut U
 
 /// Isian satu baris setinggi 32. `width` boleh `f32::INFINITY`.
 pub fn field(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> egui::Response {
+    input(ui, value, hint, width, false)
+}
+
+/// Isian sandi selebar dialog.
+pub fn password_field(ui: &mut Ui, value: &mut String, hint: &str) -> egui::Response {
+    input(ui, value, hint, f32::INFINITY, true)
+}
+
+fn input(ui: &mut Ui, value: &mut String, hint: &str, width: f32, secret: bool) -> egui::Response {
     let t = palette(ui.ctx());
     ui.scope(|ui| {
         let visuals = ui.visuals_mut();
@@ -222,6 +231,7 @@ pub fn field(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> egui::R
         }
         TextEdit::singleline(value)
             .hint_text(hint)
+            .password(secret)
             .desired_width(width)
             .min_size(vec2(0.0, tokens::CONTROL_MD))
             .align(egui::Align2::LEFT_CENTER)
