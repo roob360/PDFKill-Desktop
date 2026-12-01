@@ -17,8 +17,12 @@ use crate::takeoff::{
     DimKind, Item, Kind, Unit, format_number, format_quantity, parse_length, parse_ratio,
     polyline_length, ratio_of,
 };
+use crate::takeoff_list::{self, View};
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::{Mode, PanelTab, Viewer};
+
+/// Judul kelompok (id, nama) dan item di dalamnya.
+type Section = (Option<(u64, String)>, Vec<Item>);
 
 pub const WIDTH: f32 = 300.0;
 const TOAST: Duration = Duration::from_secs(5);
@@ -53,10 +57,12 @@ struct Properties {
     id: u64,
     title: String,
     name: String,
+    location: String,
     height: String,
     thickness: String,
     waste: String,
     multiplier: String,
+    pitch: String,
 }
 
 pub struct Toast {
@@ -224,10 +230,11 @@ impl Viewer {
         ui.add_space(tokens::SPACE_2);
         self.scale_box(ui);
         ui.add_space(tokens::SPACE_2);
+        self.list_controls(ui);
 
-        let bottom = 44.0
+        let bottom = 80.0
             + if self.drawing.selected.is_some() {
-                96.0
+                120.0
             } else {
                 0.0
             };
@@ -237,8 +244,14 @@ impl Viewer {
             .min_scrolled_height(list)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                self.item_list(ui);
-                self.dimension_list(ui);
+                if self.takeoff_state.view == View::Item {
+                    self.item_list(ui);
+                    self.dimension_list(ui);
+                } else if self.takeoff_state.view == View::Measures {
+                    self.measure_list(ui);
+                } else {
+                    self.summary_list(ui);
+                }
             });
         self.selected_box(ui);
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
@@ -258,6 +271,144 @@ impl Viewer {
                 self.ask_export(Report::Takeoff);
             }
         });
+    }
+
+    /// Pilihan tampilan daftar, kotak cari, dan tombol kelompok baru.
+    fn list_controls(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 1.0;
+            for (view, label, width) in [
+                (View::Item, "Item", 40.0),
+                (View::Page, "Halaman", 60.0),
+                (View::Group, "Kelompok", 66.0),
+                (View::Location, "Lokasi", 48.0),
+                (View::Measures, "Ukuran", 52.0),
+            ] {
+                let selected = self.takeoff_state.view == view;
+                if crate::sidebar::tab_button(ui, label, width, selected, true).clicked() {
+                    self.takeoff_state.view = view;
+                }
+            }
+        });
+        if self.takeoff_state.view != View::Item {
+            return;
+        }
+        let mut add = false;
+        ui.horizontal(|ui| {
+            let width = ui.available_width() - 34.0;
+            let query = &mut self.takeoff_state.query;
+            dialog::field(ui, query, "Cari item", width);
+            add = icons::button(ui, Icon::Library, "Kelompok baru", false, true).clicked();
+        });
+        if add {
+            self.open_group_form(None);
+        }
+    }
+
+    /// Semua ukuran satu per satu; klik untuk melompat ke sana.
+    fn measure_list(&mut self, ui: &mut Ui) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        let takeoff = &project.takeoff;
+        if takeoff.data.measures.is_empty() {
+            ui.add_space(tokens::SPACE_4);
+            note(ui, "Belum ada ukuran.");
+            return;
+        }
+        let mut jump = None;
+        // Hanya baris yang terlihat yang disusun; proyek besar punya ribuan ukuran.
+        let rows = &takeoff.data.measures;
+        for m in rows {
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
+            if response.clicked() {
+                jump = Some((m.id, m.item_id, m.page));
+            }
+            if !ui.is_rect_visible(rect) {
+                continue;
+            }
+            let Some(item) = takeoff.item(m.item_id) else {
+                continue;
+            };
+            let t = palette(ui.ctx());
+            if self.drawing.selected == Some(m.id) || response.hovered() {
+                ui.painter()
+                    .rect_filled(rect, tokens::RADIUS_CONTROL, color(t.hover));
+            }
+            let tag = m.extra.get("tag").and_then(|v| v.as_str()).unwrap_or("");
+            let name = format!("{} · {} {tag}", m.page + 1, item.name);
+            let value = takeoff.quantity(m).map_or("tanpa skala".to_owned(), |q| {
+                format_quantity(q, item.kind.unit())
+            });
+            let sign = if m.deduct { "−" } else { "" };
+            let font = theme::body(tokens::FONT_LABEL);
+            let left = Rect::from_min_max(rect.min, pos2(rect.right() - 90.0, rect.bottom()));
+            ui.painter_at(left).text(
+                pos2(rect.left() + 6.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                name,
+                font.clone(),
+                color(t.text),
+            );
+            ui.painter().text(
+                pos2(rect.right() - 6.0, rect.center().y),
+                Align2::RIGHT_CENTER,
+                format!("{sign}{value}"),
+                font,
+                color(t.text),
+            );
+        }
+        if let Some((id, item, page)) = jump {
+            self.drawing.selected = Some(id);
+            if let Some(project) = &mut self.project {
+                project.takeoff.set_active(item);
+            }
+            self.go_to(page);
+        }
+    }
+
+    /// Total per halaman, kelompok, atau lokasi.
+    fn summary_list(&mut self, ui: &mut Ui) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        let sections = takeoff_list::sections(&project.takeoff, self.takeoff_state.view);
+        if sections.is_empty() {
+            ui.add_space(tokens::SPACE_4);
+            note(ui, "Belum ada ukuran berskala untuk diringkas.");
+            return;
+        }
+        let mut jump = None;
+        for section in sections {
+            ui.add_space(tokens::SPACE_2);
+            let title = egui::RichText::new(&section.title).font(theme::strong(tokens::FONT_BODY));
+            ui.label(title);
+            for (id, name, amount, unit) in &section.rows {
+                let response = ui
+                    .horizontal(|ui| {
+                        let label = egui::Label::new(name).truncate().sense(Sense::click());
+                        let clicked = ui.add(label).clicked();
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(format_quantity(*amount, *unit));
+                        });
+                        clicked
+                    })
+                    .inner;
+                if response {
+                    jump = Some(*id);
+                }
+            }
+            for (unit, sum) in section.totals() {
+                value_row(ui, "Jumlah", format_quantity(sum, unit));
+            }
+        }
+        if let Some(id) = jump
+            && let Some(project) = &mut self.project
+        {
+            project.takeoff.set_active(id);
+            self.takeoff_state.view = View::Item;
+        }
     }
 
     fn scale_box(&mut self, ui: &mut Ui) {
@@ -323,29 +474,46 @@ impl Viewer {
         let known = |id: Option<u64>| id.filter(|id| groups.iter().any(|g| g.id == *id));
         let sections = groups
             .iter()
-            .map(|g| (Some(g.name.clone()), Some(g.id)))
+            .map(|g| (Some((g.id, g.name.clone())), Some(g.id)))
             .chain([(None, None)]);
-        let rows: Vec<(Option<String>, Vec<Item>)> = sections
+        let query = &self.takeoff_state.query;
+        let rows: Vec<Section> = sections
             .map(|(title, id)| {
                 let items = takeoff
                     .data
                     .items
                     .iter()
                     .filter(|i| known(i.group_id) == id)
+                    .filter(|i| takeoff_list::matches(takeoff, i, query))
                     .cloned()
                     .collect();
                 (title, items)
             })
             .collect();
+        let searching = !query.trim().is_empty();
         let active = takeoff.data.active_item;
+        let mut rename = None;
         for (title, items) in rows {
-            if let Some(title) = title {
+            if searching && items.is_empty() {
+                continue;
+            }
+            if let Some((id, title)) = title {
                 ui.add_space(tokens::SPACE_2);
-                ui.label(egui::RichText::new(title).font(theme::strong(tokens::FONT_BODY)));
+                let text = egui::RichText::new(title).font(theme::strong(tokens::FONT_BODY));
+                let label = ui.add(egui::Label::new(text).sense(Sense::click()));
+                if label
+                    .on_hover_text("Klik untuk mengubah kelompok")
+                    .clicked()
+                {
+                    rename = Some(id);
+                }
             }
             for item in items {
                 self.item_row(ui, &item, active == Some(item.id));
             }
+        }
+        if rename.is_some() {
+            self.open_group_form(rename);
         }
     }
 
@@ -458,8 +626,54 @@ impl Viewer {
                 self.set_tool(Tool::for_kind(item.kind));
             }
         }
+        self.item_menu(&response, item);
         if active {
             self.item_actions(ui, item);
+        }
+    }
+
+    /// Menu klik kanan: pindah kelompok.
+    fn item_menu(&mut self, response: &egui::Response, item: &Item) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        let groups: Vec<(u64, String)> = project
+            .takeoff
+            .data
+            .groups
+            .iter()
+            .map(|g| (g.id, g.name.clone()))
+            .collect();
+        let mut target = None;
+        let (mut parts, mut keep) = (false, false);
+        response.context_menu(|ui| {
+            if ui.button("Komponen…").clicked() {
+                parts = true;
+                ui.close();
+            }
+            if ui.button("Simpan ke pustaka").clicked() {
+                keep = true;
+                ui.close();
+            }
+            note(ui, "Pindahkan ke kelompok");
+            let choices = groups.iter().map(|(id, name)| (Some(*id), name.as_str()));
+            for (id, name) in choices.chain([(None, "Tanpa kelompok")]) {
+                if ui.selectable_label(item.group_id == id, name).clicked() {
+                    target = Some(id);
+                    ui.close();
+                }
+            }
+        });
+        if let Some(group) = target
+            && let Some(project) = &mut self.project
+        {
+            project.takeoff.update_item(item.id, |i| i.group_id = group);
+        }
+        if parts {
+            self.open_components(item.id);
+        }
+        if keep {
+            self.save_to_library(item.id);
         }
     }
 
@@ -481,8 +695,18 @@ impl Viewer {
                     .takeoff
                     .update_item(item.id, |i| i.locked = !i.locked);
             }
+            let solo = self.takeoff_state.solo == Some(item.id);
+            if icons::button(ui, Icon::Extents, "Tampilkan hanya item ini", solo, true).clicked() {
+                self.takeoff_state.solo = (!solo).then_some(item.id);
+            }
             if icons::button(ui, Icon::Gear, "Properti item", false, true).clicked() {
                 self.dialogs.properties = Some(Properties {
+                    location: item
+                        .extra
+                        .get("location")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_owned(),
                     id: item.id,
                     title: format!("Properti: {}", item.name),
                     name: item.name.clone(),
@@ -490,6 +714,7 @@ impl Viewer {
                     thickness: number_field(item.thickness),
                     waste: number_field(item.waste),
                     multiplier: number_field(item.multiplier),
+                    pitch: number_field(item.extra.get("pitch").and_then(|v| v.as_f64())),
                 });
                 self.dialogs.error.clear();
             }
@@ -502,6 +727,19 @@ impl Viewer {
                 self.toast(format!("Item \"{}\" dihapus", item.name), true);
             }
         });
+        let extra = match (&self.project, item.kind) {
+            (Some(project), Kind::Count) => project.takeoff.duplicate_points(item.id),
+            _ => 0,
+        };
+        if extra > 0 {
+            let tint = color(palette(ui.ctx()).warning);
+            let text = format!("{extra} titik tampak dobel");
+            ui.label(
+                egui::RichText::new(text)
+                    .color(tint)
+                    .size(tokens::FONT_CAPTION),
+            );
+        }
     }
 
     fn selected_box(&mut self, ui: &mut Ui) {
@@ -540,7 +778,16 @@ impl Viewer {
         if let Some(around) = around {
             value_row(ui, "Keliling", format_quantity(around, Unit::Metre));
         }
-        if ui.button("Hapus ukuran").clicked() {
+        let id = self.drawing.selected;
+        let (mut detail, mut remove) = (false, false);
+        ui.horizontal(|ui| {
+            remove = ui.button("Hapus ukuran").clicked();
+            detail = ui.button("Rincian…").clicked();
+        });
+        if detail && let Some(id) = id {
+            self.open_measure_form(id);
+        }
+        if remove {
             self.delete_selected();
         }
     }
@@ -678,6 +925,9 @@ impl Viewer {
         self.sheet_dialog(ctx);
         self.page_dialog(ctx);
         self.properties_dialog(ctx);
+        self.takeoff_tool_dialog(ctx);
+        self.progress_tool_dialog(ctx);
+        self.report_dialog(ctx);
         self.unsaved_dialog(ctx);
         self.recovery_dialog(ctx);
     }
@@ -827,10 +1077,12 @@ impl Viewer {
         let response = dialog::show(ctx, "properti", Size::Medium, &title, |ui| {
             for (label, value) in [
                 ("Nama", &mut form.name),
+                ("Lokasi atau fase", &mut form.location),
                 ("Tinggi (m)", &mut form.height),
                 ("Tebal atau kedalaman (m)", &mut form.thickness),
                 ("Sisa (%)", &mut form.waste),
                 ("Pengali", &mut form.multiplier),
+                ("Kemiringan (derajat)", &mut form.pitch),
             ] {
                 dialog::form_row(ui, label, value);
             }
@@ -860,17 +1112,31 @@ impl Viewer {
             Ok((
                 form.id,
                 name,
+                form.location.trim().chars().take(60).collect::<String>(),
                 parse_field(&form.height)?,
                 parse_field(&form.thickness)?,
                 parse_field(&form.waste)?,
                 parse_field(&form.multiplier)?,
+                match parse_field(&form.pitch)? {
+                    Some(p) if p >= 89.0 => return Err("Kemiringan harus di bawah 89°".to_owned()),
+                    p => p,
+                },
             ))
         })();
         match parsed {
-            Ok((id, name, height, thickness, waste, multiplier)) => {
+            Ok((id, name, location, height, thickness, waste, multiplier, pitch)) => {
                 if let Some(project) = &mut self.project {
                     project.takeoff.update_item(id, |i| {
                         i.name = name;
+                        match pitch.filter(|&p| p > 0.0) {
+                            Some(p) => i.extra.insert("pitch".into(), p.into()),
+                            None => i.extra.remove("pitch"),
+                        };
+                        if location.is_empty() {
+                            i.extra.remove("location");
+                        } else {
+                            i.extra.insert("location".into(), location.into());
+                        }
                         i.height = height;
                         i.thickness = thickness;
                         i.waste = Some(waste.unwrap_or(0.0));

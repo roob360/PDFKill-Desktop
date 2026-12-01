@@ -188,6 +188,26 @@ pub const PALETTE: [&str; 12] = [
 /// Warna bila tanggal tidak dibedakan.
 pub const SINGLE_COLOR: &str = "#f26b73";
 
+/// Pilihan warna tunggal (nama, warna), sama dengan aplikasi lama.
+pub const SINGLE_COLORS: [(&str, &str); 4] = [
+    ("Merah", "#e0201b"),
+    ("Merah muda", SINGLE_COLOR),
+    ("Oranye", "#f58231"),
+    ("Hijau", "#2fa84f"),
+];
+
+thread_local! {
+    static SINGLE: std::cell::Cell<usize> = const { std::cell::Cell::new(1) };
+}
+
+pub fn set_single_color(index: usize) {
+    SINGLE.set(index.min(SINGLE_COLORS.len() - 1));
+}
+
+pub fn single_color() -> &'static str {
+    SINGLE_COLORS[SINGLE.get()].1
+}
+
 /// Cara mewarnai penanda. Pilihan tampilan; tidak ikut tersimpan.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum ColorMode {
@@ -230,8 +250,8 @@ impl ColorMode {
     pub fn date_color(self, iso: &str) -> &'static str {
         let key = self.group(iso);
         let index = match self {
-            ColorMode::Stage | ColorMode::Single => return SINGLE_COLOR,
-            _ if key.is_empty() => return SINGLE_COLOR,
+            ColorMode::Stage | ColorMode::Single => return single_color(),
+            _ if key.is_empty() => return single_color(),
             ColorMode::Day => day_number(&key),
             ColorMode::Week => day_number(&key).div_euclid(7),
             ColorMode::Month => {
@@ -525,7 +545,7 @@ impl Progress {
     }
 
     /// Satu langkah urungkan berisi keadaan sebelum perubahan.
-    fn change(&mut self, label: &'static str, apply: impl FnOnce(&mut Data)) -> bool {
+    pub(crate) fn change(&mut self, label: &'static str, apply: impl FnOnce(&mut Data)) -> bool {
         let before = Snapshot {
             items: self.data.items.clone(),
             sheets: self.data.sheets.clone(),
@@ -643,6 +663,36 @@ impl Progress {
                 }
             }
         })
+    }
+
+    /// Ukuran (0,5 sampai 4) dan letak legenda per halaman; tampilan saja.
+    pub fn place_legend(&mut self, page: usize, at: Option<Point>, scale: Option<f64>) {
+        let legend = self
+            .data
+            .extra
+            .entry("legend")
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !legend.is_object() {
+            *legend = Value::Object(Map::new());
+        }
+        let before = legend.clone();
+        if let Some(at) = at {
+            if !legend["pos"].is_object() {
+                legend["pos"] = Value::Object(Map::new());
+            }
+            legend["pos"][page.to_string()] = serde_json::json!(at);
+        }
+        if let Some(scale) = scale {
+            legend["scale"] = Value::from(scale.clamp(0.5, 4.0));
+        }
+        if *legend != before {
+            self.revision += 1;
+        }
+    }
+
+    pub fn legend_scale(&self) -> f64 {
+        let legend = self.data.extra.get("legend");
+        legend.and_then(|l| l["scale"].as_f64()).unwrap_or(1.0)
     }
 
     /// Tampil atau sembunyi legenda; ikut tersimpan, bukan langkah urungkan.

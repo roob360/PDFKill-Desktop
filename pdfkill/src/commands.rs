@@ -8,9 +8,10 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 
-use crate::pages::PageOp;
+use crate::pages::{PageForm, PageOp};
 use crate::progress::{self, Shape, StageInput, Stamp};
 use crate::report::Report;
+use crate::report_tools::Output;
 use crate::takeoff::{Kind, M_PER_PAPER_PT, Point};
 use crate::viewer::{Mode, PanelTab, Viewer};
 
@@ -83,16 +84,35 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "page.edit",
-        help: "Buat PDF baru: rotate, delete, extract, atau duplicate halaman terpilih",
+        help: "Buat berkas baru dari operasi halaman; path .pkp membawa takeoff dan progres",
         params: &[
             (
                 "op",
                 "string",
                 true,
-                "rotate, delete, extract, atau duplicate",
+                "rotate, delete, extract, duplicate, reorder, blank, insert, mirror_x, mirror_y, crop, number, header, watermark",
             ),
-            ("pages", "string", true, "Nomor halaman, mis. 1-3,5"),
-            ("path", "string", true, "Berkas .pdf hasil"),
+            (
+                "pages",
+                "string",
+                true,
+                "Nomor halaman; urutan baru (reorder); posisi (insert)",
+            ),
+            ("path", "string", true, "Berkas hasil .pdf atau .pkp"),
+            ("files", "array", false, "Untuk insert: PDF yang disisipkan"),
+            (
+                "margins",
+                "string",
+                false,
+                "Untuk crop: kiri, atas, kanan, bawah (mm)",
+            ),
+            (
+                "text",
+                "string",
+                false,
+                "Header, pola nomor ({n}, {N}), atau watermark",
+            ),
+            ("footer", "string", false, "Untuk header: tulisan bawah"),
             (
                 "degrees",
                 "integer",
@@ -167,6 +187,91 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        id: "takeoff.add_group",
+        help: "Buat kelompok item takeoff",
+        params: &[("name", "string", false, "Nama kelompok")],
+    },
+    Command {
+        id: "takeoff.set_item",
+        help: "Ubah kelompok, lokasi, sembunyi, atau kunci satu item",
+        params: &[
+            ("id", "integer", true, "Id item"),
+            ("group", "integer", false, "Id kelompok; 0 = tanpa kelompok"),
+            (
+                "location",
+                "string",
+                false,
+                "Lokasi atau fase; kosong = hapus",
+            ),
+            ("hidden", "boolean", false, "Sembunyikan di gambar"),
+            ("locked", "boolean", false, "Kunci ukuran"),
+            ("price", "number", false, "Harga satuan (Rp) untuk RAB"),
+        ],
+    },
+    Command {
+        id: "takeoff.copy_pages",
+        help: "Salin semua ukuran satu halaman ke halaman lain",
+        params: &[PAGE, ("to", "string", true, "Halaman tujuan, mis. 2-4,7")],
+    },
+    Command {
+        id: "takeoff.measures",
+        help: "Daftar ukuran satu per satu beserta id",
+        params: &[("page", "integer", false, "Hanya halaman ini")],
+    },
+    Command {
+        id: "takeoff.set_measure",
+        help: "Ubah tinggi, kedalaman, lokasi, atau tag satu ukuran",
+        params: &[
+            ("id", "integer", true, "Id ukuran"),
+            ("height", "number", false, "Meter; 0 = ikut item"),
+            ("depth", "number", false, "Meter; 0 = ikut item"),
+            ("location", "string", false, "Kosong = hapus"),
+            ("tag", "string", false, "Kosong = hapus"),
+        ],
+    },
+    Command {
+        id: "takeoff.add_region",
+        help: "Tambah kotak berskala sendiri",
+        params: &[
+            PAGE,
+            POINTS,
+            ("ratio", "number", true, "n pada 1:n"),
+            ("name", "string", false, "Nama region"),
+        ],
+    },
+    Command {
+        id: "report.takeoff",
+        help: "RAB (.xlsx), laporan PDF, PDF bermarkup, atau anotasi ukuran",
+        params: &[
+            (
+                "kind",
+                "string",
+                true,
+                "rab, report, markup, atau annotations",
+            ),
+            ("path", "string", true, "Path lengkap berkas hasil"),
+            (
+                "overwrite",
+                "boolean",
+                false,
+                "Izinkan menimpa berkas yang sudah ada",
+            ),
+        ],
+    },
+    Command {
+        id: "report.csv",
+        help: "Ekspor rekap takeoff ke .csv",
+        params: &[
+            ("path", "string", true, "Path lengkap berkas .csv"),
+            (
+                "overwrite",
+                "boolean",
+                false,
+                "Izinkan menimpa berkas yang sudah ada",
+            ),
+        ],
+    },
+    Command {
         id: "progress.summary",
         help: "Persen selesai dan jumlah per tahap tiap halaman",
         params: &[],
@@ -234,6 +339,16 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        id: "progress.from_count",
+        help: "Buat elemen titik dari titik Hitung Takeoff di satu halaman",
+        params: &[PAGE],
+    },
+    Command {
+        id: "progress.split",
+        help: "Pecah penanda garis menjadi dua sisi sejajar",
+        params: &[IDS, ("distance", "number", true, "Jarak antar sisi, meter")],
+    },
+    Command {
         id: "progress.remove",
         help: "Hapus penanda",
         params: &[IDS],
@@ -246,10 +361,13 @@ fn changes(id: &str) -> bool {
         id,
         "app.state"
             | "takeoff.summary"
+            | "takeoff.measures"
             | "progress.summary"
             | "progress.list"
             | "view.page"
             | "report.excel"
+            | "report.csv"
+            | "report.takeoff"
             | "report.pdf"
             | "page.edit"
             | "page.merge"
@@ -352,6 +470,197 @@ impl Viewer {
                 self.export_report(report, &path)?;
                 Ok(json!({ "saved": path.display().to_string() }))
             }
+            "report.csv" => {
+                let path = PathBuf::from(params.need_text("path")?);
+                if !path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("csv"))
+                {
+                    return Err("Nama berkas harus berakhiran .csv".into());
+                }
+                if path.exists() && !params.flag("overwrite") {
+                    return Err("Berkas sudah ada; pakai overwrite=true untuk menimpa".into());
+                }
+                self.export_csv(&path)?;
+                Ok(json!({ "saved": path.display().to_string() }))
+            }
+            "report.takeoff" => {
+                let kind = match params.need_text("kind")?.as_str() {
+                    "rab" => Output::Rab,
+                    "report" => Output::Report,
+                    "markup" => Output::Markup,
+                    "annotations" => Output::Annotations,
+                    _ => return Err("kind harus rab, report, markup, atau annotations".into()),
+                };
+                let path = PathBuf::from(params.need_text("path")?);
+                if !path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case(kind.extension()))
+                {
+                    return Err(format!(
+                        "Nama berkas harus berakhiran .{}",
+                        kind.extension()
+                    ));
+                }
+                if path.exists() && !params.flag("overwrite") {
+                    return Err("Berkas sudah ada; pakai overwrite=true untuk menimpa".into());
+                }
+                let message = self.write_output(kind, &path)?;
+                Ok(json!({ "saved": path.display().to_string(), "message": message }))
+            }
+            "takeoff.measures" => {
+                let page = match params.0.contains_key("page") {
+                    true => Some(self.page_param(&params)?),
+                    false => None,
+                };
+                let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+                let takeoff = &project.takeoff;
+                let list: Vec<Value> = takeoff
+                    .data
+                    .measures
+                    .iter()
+                    .filter(|m| page.is_none_or(|p| p == m.page))
+                    .map(|m| {
+                        json!({
+                            "id": m.id, "item": m.item_id, "page": m.page + 1,
+                            "deduct": m.deduct, "value": takeoff.quantity(m),
+                            "height": m.height, "depth": m.depth,
+                            "location": m.extra.get("location"), "tag": m.extra.get("tag"),
+                        })
+                    })
+                    .collect();
+                Ok(json!({ "measures": list }))
+            }
+            "takeoff.set_measure" => {
+                let id = params
+                    .0
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .ok_or("Parameter id wajib")?;
+                let number = |key: &str| {
+                    params
+                        .0
+                        .get(key)
+                        .and_then(Value::as_f64)
+                        .filter(|v| v.is_finite() && *v >= 0.0)
+                };
+                let (height, depth) = (number("height"), number("depth"));
+                let texts = [
+                    ("location", params.text("location")),
+                    ("tag", params.text("tag")),
+                ];
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                if !project.takeoff.data.measures.iter().any(|m| m.id == id) {
+                    return Err(format!("Ukuran {id} tidak ada"));
+                }
+                let changed = project.takeoff.edit_measure(id, |m| {
+                    if let Some(h) = height {
+                        m.height = (h > 0.0).then_some(h);
+                    }
+                    if let Some(d) = depth {
+                        m.depth = (d > 0.0).then_some(d);
+                    }
+                    for (key, text) in &texts {
+                        match text.as_deref().map(str::trim) {
+                            Some("") => {
+                                m.extra.remove(*key);
+                            }
+                            Some(text) => {
+                                let text: String = text.chars().take(60).collect();
+                                m.extra.insert((*key).into(), text.into());
+                            }
+                            None => {}
+                        }
+                    }
+                });
+                Ok(json!({ "changed": changed }))
+            }
+            "takeoff.add_region" => {
+                let page = self.page_param(&params)?;
+                let &[a, b] = params.points()?.as_slice() else {
+                    return Err("Parameter points harus dua sudut".into());
+                };
+                let ratio = params
+                    .0
+                    .get("ratio")
+                    .and_then(Value::as_f64)
+                    .filter(|r| r.is_finite() && *r > 0.0)
+                    .ok_or("Parameter ratio harus angka lebih dari 0")?;
+                let name = params.text("name").unwrap_or_default();
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                if !project
+                    .takeoff
+                    .add_region(page, [a, b], &name, ratio * M_PER_PAPER_PT)
+                {
+                    return Err("Kotak region terlalu kecil".into());
+                }
+                Ok(self.takeoff_value())
+            }
+            "takeoff.add_group" => {
+                let name = params.text("name").unwrap_or_default();
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                Ok(json!({ "id": project.takeoff.add_group(&name) }))
+            }
+            "takeoff.set_item" => {
+                let number = |key: &str| params.0.get(key).and_then(Value::as_u64);
+                let flag = |key: &str| params.0.get(key).and_then(Value::as_bool);
+                let id = number("id").ok_or("Parameter id wajib")?;
+                let (group, location) = (number("group"), params.text("location"));
+                let (hidden, locked) = (flag("hidden"), flag("locked"));
+                let price = params
+                    .0
+                    .get("price")
+                    .and_then(Value::as_f64)
+                    .filter(|p| p.is_finite() && *p >= 0.0);
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                if project.takeoff.item(id).is_none() {
+                    return Err(format!("Item {id} tidak ada"));
+                }
+                if let Some(g) = group.filter(|&g| g != 0)
+                    && !project.takeoff.data.groups.iter().any(|x| x.id == g)
+                {
+                    return Err(format!("Kelompok {g} tidak ada"));
+                }
+                project.takeoff.update_item(id, |item| {
+                    if let Some(g) = group {
+                        item.group_id = (g != 0).then_some(g);
+                    }
+                    match location.as_deref().map(str::trim) {
+                        Some("") => {
+                            item.extra.remove("location");
+                        }
+                        Some(text) => {
+                            item.extra.insert("location".into(), text.into());
+                        }
+                        None => {}
+                    }
+                    if let Some(price) = price {
+                        item.extra.insert("price".into(), price.into());
+                    }
+                    item.hidden = hidden.unwrap_or(item.hidden);
+                    item.locked = locked.unwrap_or(item.locked);
+                });
+                Ok(json!({ "id": id }))
+            }
+            "takeoff.copy_pages" => {
+                let from = self.page_param(&params)?;
+                let copied = self.copy_measures(from, &params.need_text("to")?)?;
+                Ok(json!({ "copied": copied }))
+            }
+            "progress.from_count" => {
+                let page = self.page_param(&params)?;
+                Ok(json!({ "added": self.marks_from_count(page) }))
+            }
+            "progress.split" => {
+                let ids: Vec<u64> = params.list("ids")?;
+                let metres = params
+                    .0
+                    .get("distance")
+                    .and_then(Value::as_f64)
+                    .filter(|d| d.is_finite() && *d > 0.0)
+                    .ok_or("Parameter distance harus angka lebih dari 0")?;
+                Ok(json!({ "created": self.split_marks(&ids, metres)? }))
+            }
             "report.pdf" => {
                 let path = PathBuf::from(params.need_text("path")?);
                 if !path
@@ -370,31 +679,43 @@ impl Viewer {
                 let path = PathBuf::from(params.need_text("path")?);
                 if !path
                     .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+                    .is_some_and(|e| e.eq_ignore_ascii_case("pdf") || e.eq_ignore_ascii_case("pkp"))
                 {
-                    return Err("Nama berkas harus berakhiran .pdf".into());
+                    return Err("Nama berkas harus berakhiran .pdf atau .pkp".into());
                 }
                 if path.exists() && !params.flag("overwrite") {
                     return Err("Berkas sudah ada; pakai overwrite=true untuk menimpa".into());
                 }
-                if id == "page.merge" {
-                    let files: Vec<PathBuf> = params.list("files")?;
-                    self.write_pages(PageOp::Merge, "", 0, &files, &path)?;
+                let op = if id == "page.merge" {
+                    PageOp::Merge
                 } else {
-                    let op = match params.need_text("op")?.as_str() {
-                        "rotate" => PageOp::Rotate,
-                        "delete" => PageOp::Delete,
-                        "extract" => PageOp::Extract,
-                        "duplicate" => PageOp::Duplicate,
-                        _ => return Err("op harus rotate, delete, extract, atau duplicate".into()),
-                    };
-                    let degrees = params
-                        .0
-                        .get("degrees")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(90);
-                    self.write_pages(op, &params.need_text("pages")?, degrees, &[], &path)?;
+                    let name = params.need_text("op")?;
+                    PageOp::ALL
+                        .iter()
+                        .find(|(n, op)| *n == name && *op != PageOp::Merge)
+                        .map(|&(_, op)| op)
+                        .ok_or("op tidak dikenal; lihat keterangan parameter")?
+                };
+                let mut form = PageForm::new(op);
+                if op != PageOp::Merge {
+                    form.pages = params.need_text("pages")?;
                 }
+                if params.0.contains_key("files") {
+                    form.others = params.list("files")?;
+                }
+                if let Some(text) = params.text("text") {
+                    form.text = text;
+                }
+                if let Some(footer) = params.text("footer") {
+                    form.footer = footer;
+                }
+                if let Some(margins) = params.text("margins") {
+                    form.margins = margins;
+                }
+                if let Some(degrees) = params.0.get("degrees").and_then(Value::as_i64) {
+                    form.degrees = degrees;
+                }
+                self.write_pages(&form, &path)?;
                 Ok(json!({ "saved": path.display().to_string() }))
             }
             "view.page" => {
@@ -642,6 +963,9 @@ impl Viewer {
                     "id": item.id, "name": item.name, "kind": item.kind, "count": t.count,
                     "unscaled": t.unscaled, "value": t.value, "final": t.amount,
                     "unit": t.unit.map(|u| u.label()),
+                    "group": item.group_id, "location": item.extra.get("location"),
+                    "hidden": item.hidden, "locked": item.locked,
+                    "duplicates": takeoff.duplicate_points(item.id),
                 })
             })
             .collect();
@@ -651,7 +975,7 @@ impl Viewer {
                 Some(((page + 1).to_string(), json!(ratio)))
             })
             .collect();
-        json!({ "scaleRatio": scales, "items": items })
+        json!({ "scaleRatio": scales, "items": items, "groups": takeoff.data.groups })
     }
 
     fn progress_value(&self) -> Value {

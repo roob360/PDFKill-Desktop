@@ -285,9 +285,23 @@ impl Viewer {
             let at = pos2(canvas.left() + self.left_inset(), bottom);
             area("pil-snap", Align2::LEFT_BOTTOM, at).show(ui.ctx(), |ui| {
                 floating(ui).show(ui, |ui| {
-                    if icons::button(ui, Icon::Snap, "Snap (F9)", self.snap_on, true).clicked() {
-                        self.snap_on = !self.snap_on;
-                    }
+                    ui.horizontal(|ui| {
+                        if icons::button(ui, Icon::Snap, "Snap (F9)", self.snap_on, true).clicked()
+                        {
+                            self.snap_on = !self.snap_on;
+                        }
+                        let ortho = ui.selectable_label(self.ortho_on, "Ortho");
+                        if ortho
+                            .on_hover_text("Garis mendatar atau tegak (Shift)")
+                            .clicked()
+                        {
+                            self.ortho_on = !self.ortho_on;
+                        }
+                        let polar = ui.selectable_label(self.polar_on, "Polar");
+                        if polar.on_hover_text("Bantu sudut kelipatan 45°").clicked() {
+                            self.polar_on = !self.polar_on;
+                        }
+                    });
                 });
             });
         }

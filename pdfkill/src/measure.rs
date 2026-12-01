@@ -36,6 +36,10 @@ pub enum Tool {
     Arc,
     Dimension(DimKind),
     Calibrate,
+    /// Periksa skala dengan jarak yang diketahui.
+    Verify,
+    /// Kotak berskala sendiri.
+    Region,
     /// Penanda progres.
     Mark(MarkTool),
 }
@@ -72,7 +76,7 @@ impl Tool {
     /// Jumlah klik yang langsung menyelesaikan gambar; `None` bila ditutup dengan Enter.
     fn fixed_points(self) -> Option<usize> {
         match self {
-            Tool::Segment | Tool::Circle | Tool::Calibrate => Some(2),
+            Tool::Segment | Tool::Circle | Tool::Calibrate | Tool::Verify | Tool::Region => Some(2),
             Tool::Arc => Some(3),
             Tool::Dimension(kind) => Some(kind.points()),
             Tool::Mark(mark) => mark.clicks(),
@@ -93,13 +97,16 @@ impl Tool {
             Tool::Dimension(DimKind::Distance) => "Dimensi",
             Tool::Dimension(kind) => kind.label(),
             Tool::Calibrate => "Kalibrasi",
+            Tool::Verify => "Verifikasi skala",
+            Tool::Region => "Region berskala",
             Tool::Mark(mark) => mark.label(),
         }
     }
 
     pub fn hint(self) -> &'static str {
         match self {
-            Tool::Calibrate => "Klik dua titik yang jaraknya diketahui",
+            Tool::Calibrate | Tool::Verify => "Klik dua titik yang jaraknya diketahui",
+            Tool::Region => "Klik dua sudut berseberangan",
             Tool::Count => "Klik tiap benda",
             Tool::Segment => "Tiap dua klik satu ruas",
             Tool::Circle => "Klik pusat, lalu tepi",
@@ -224,8 +231,17 @@ pub(crate) fn fill_polygon(painter: &Painter, points: &[Pos2], tint: Color32) {
     painter.add(Shape::mesh(mesh));
 }
 
+// Per utas, seperti format angka: tampilan hanya di satu utas.
+thread_local! {
+    static LABEL_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+pub(crate) fn set_label_scale(scale: f32) {
+    LABEL_SCALE.set(scale.clamp(0.5, 3.0));
+}
+
 pub(crate) fn chip(painter: &Painter, at: Pos2, text: &str) {
-    let font = theme::body(tokens::FONT_LABEL);
+    let font = theme::body(tokens::FONT_LABEL * LABEL_SCALE.get());
     let galley = painter.layout_no_wrap(text.to_owned(), font, Color32::WHITE);
     let area = Rect::from_center_size(at, galley.size() + vec2(12.0, 6.0));
     painter.rect_filled(area, tokens::RADIUS_SM, Color32::from_black_alpha(215));
@@ -299,21 +315,31 @@ impl Viewer {
     ) -> Option<(usize, Point, Option<crate::snap::Kind>)> {
         let (page, raw) = self.locate(view, pointer)?;
         let (alt, shift) = ui.input(|i| (i.modifiers.alt, i.modifiers.shift));
-        if shift
-            && let Some(&previous) = self.drawing.points.last()
-            && page == self.drawing.page
+        let previous = self
+            .drawing
+            .points
+            .last()
+            .copied()
+            .filter(|_| page == self.drawing.page);
+        if (shift || self.ortho_on)
+            && let Some(previous) = previous
         {
             return Some((page, takeoff::ortho(previous, raw), None));
         }
+        // Polar: dikunci ke kelipatan 45 derajat bila sudah dekat; snap tetap didahulukan.
+        let free = match previous {
+            Some(previous) if self.polar_on => takeoff::polar(previous, raw),
+            _ => raw,
+        };
         if self.mode != Mode::Engineering || !self.snap_on || alt {
-            return Some((page, raw, None));
+            return Some((page, free, None));
         }
         match self.snaps.get(&page) {
             Some(index) => {
                 let radius = SNAP_RADIUS / self.zoom;
                 match index.nearest(kurbo::Point::new(raw[0], raw[1]), radius) {
                     Some((q, kind)) => Some((page, [q.x, q.y], Some(kind))),
-                    None => Some((page, raw, None)),
+                    None => Some((page, free, None)),
                 }
             }
             None => {
@@ -321,7 +347,7 @@ impl Viewer {
                     self.analyzing = Some(page);
                     self.send(Request::Analyze(page));
                 }
-                Some((page, raw, None))
+                Some((page, free, None))
             }
         }
     }
@@ -478,7 +504,17 @@ impl Viewer {
         if tool.fixed_points() != Some(self.drawing.points.len()) {
             return;
         }
-        if tool == Tool::Calibrate {
+        if tool == Tool::Region {
+            let pts = [self.drawing.points[0], self.drawing.points[1]];
+            self.drawing.points.clear();
+            self.open_region(page, pts);
+        } else if tool == Tool::Verify {
+            let length = distance(self.drawing.points[0], self.drawing.points[1]);
+            self.drawing.points.clear();
+            if length > 0.0 {
+                self.open_verify(page, length);
+            }
+        } else if tool == Tool::Calibrate {
             let length = distance(self.drawing.points[0], self.drawing.points[1]);
             self.drawing.points.clear();
             if length > 0.0 {
@@ -490,6 +526,19 @@ impl Viewer {
         }
     }
 
+    /// Posisi titik, mengikuti seretan yang belum dilepas.
+    fn dragged(&self, id: u64, index: usize, p: Point) -> Point {
+        match self.drawing.drag {
+            Some((on, i, _, to)) if on == id && i == index => to,
+            _ => p,
+        }
+    }
+
+    /// Item yang digambar: tidak disembunyikan dan lolos "solo".
+    fn item_visible(&self, item: &takeoff::Item) -> bool {
+        !item.hidden && self.takeoff_state.solo.is_none_or(|id| id == item.id)
+    }
+
     /// Titik sebuah ukuran di layar, termasuk titik yang sedang diseret.
     fn screen_points(&self, view: &Projection, measure: &takeoff::Measure) -> Vec<Pos2> {
         measure
@@ -497,10 +546,7 @@ impl Viewer {
             .iter()
             .enumerate()
             .map(|(i, &p)| {
-                let p = match self.drawing.drag {
-                    Some((id, index, _, to)) if id == measure.id && index == i => to,
-                    _ => p,
-                };
+                let p = self.dragged(measure.id, i, p);
                 self.to_screen(view, measure.page, p)
             })
             .collect()
@@ -525,8 +571,8 @@ impl Viewer {
             }
         }
         takeoff.data.measures.iter().rev().find_map(|m| {
-            let item = takeoff.item(m.item_id).filter(|i| !i.hidden)?;
-            if m.page >= self.sizes.len() {
+            let item = takeoff.item(m.item_id).filter(|i| self.item_visible(i))?;
+            if m.page >= self.sizes.len() || (m.deduct && !takeoff.deduct_shown()) {
                 return None;
             }
             let pts = self.screen_points(view, m);
@@ -563,7 +609,8 @@ impl Viewer {
         let p: Vec<Pos2> = d
             .pts
             .iter()
-            .map(|&p| self.to_screen(view, d.page, p))
+            .enumerate()
+            .map(|(i, &p)| self.to_screen(view, d.page, self.dragged(d.id, i, p)))
             .collect();
         if kind == DimKind::Angle {
             let [a, v, b] = [p[0], p[1], p[2]];
@@ -657,6 +704,23 @@ impl Viewer {
                 return true;
             }
         }
+        if self.tab == PanelTab::Takeoff && self.takeoff_legend_drag(ui, response, view) {
+            return true;
+        }
+        if response.drag_started()
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+            && let Some(id) = self.drawing.selected
+            && let Some(project) = &self.project
+            && let Some(d) = project.takeoff.data.dimensions.iter().find(|d| d.id == id)
+        {
+            let handle = d
+                .pts
+                .iter()
+                .position(|&p| self.to_screen(view, d.page, p).distance(origin) <= GRAB);
+            if let Some(index) = handle {
+                self.drawing.drag = Some((id, index, d.page, d.pts[index]));
+            }
+        }
         if response.drag_started()
             && let Some(origin) = ui.input(|i| i.pointer.press_origin())
             && let Some(id) = self.drawing.selected
@@ -682,8 +746,9 @@ impl Viewer {
             if response.drag_stopped()
                 && let Some((id, index, _, p)) = self.drawing.drag.take()
                 && let Some(project) = &mut self.project
+                && !project.takeoff.move_point(id, index, p)
             {
-                project.takeoff.move_point(id, index, p);
+                project.takeoff.move_dimension_point(id, index, p);
             }
             return true;
         }
@@ -741,6 +806,7 @@ impl Viewer {
         if self.mode == Mode::Engineering && !takeoff_tab {
             self.draw_markers(painter, view, pages.clone());
             self.draw_sweep(painter, view);
+            self.draw_box_select(ui, painter);
         }
         if self.mode == Mode::Engineering
             && takeoff_tab
@@ -748,10 +814,13 @@ impl Viewer {
         {
             let takeoff = &project.takeoff;
             for m in &takeoff.data.measures {
-                let Some(item) = takeoff.item(m.item_id).filter(|i| !i.hidden) else {
+                let Some(item) = takeoff.item(m.item_id).filter(|i| self.item_visible(i)) else {
                     continue;
                 };
-                if !pages.contains(&m.page) || m.pts.is_empty() {
+                if !pages.contains(&m.page)
+                    || m.pts.is_empty()
+                    || (m.deduct && !takeoff.deduct_shown())
+                {
                     continue;
                 }
                 let pts = self.screen_points(view, m);
@@ -798,10 +867,13 @@ impl Viewer {
                     }
                 }
                 if item.kind != Kind::Count
+                    && takeoff.labels_shown()
                     && let Some(q) = takeoff.quantity(m)
                 {
                     let sign = if m.deduct { "−" } else { "" };
-                    let text = format!("{sign}{}", format_quantity(q, item.kind.unit()));
+                    let tag = m.extra.get("tag").and_then(|v| v.as_str());
+                    let tag = tag.map_or(String::new(), |t| format!("{t}: "));
+                    let text = format!("{tag}{sign}{}", format_quantity(q, item.kind.unit()));
                     let at = match item.kind {
                         Kind::Circle => pts[0],
                         Kind::Arc => {
@@ -843,7 +915,25 @@ impl Viewer {
             }
         }
 
+        if self.mode == Mode::Engineering && takeoff_tab {
+            self.draw_regions(painter, view, &pages);
+            self.draw_takeoff_legends(painter, view, &pages);
+        }
         self.draw_draft(painter, view, aim.map(|(page, p, _)| (page, p)));
+
+        if self.ribbon.settings.crosshair
+            && self.measuring()
+            && let Some((page, p, _)) = aim
+        {
+            let at = self.to_screen(view, page, p);
+            let area = painter.clip_rect();
+            let stroke = Stroke::new(
+                1.0,
+                color(palette(painter.ctx()).accent).gamma_multiply(0.7),
+            );
+            painter.hline(area.x_range(), at.y, stroke);
+            painter.vline(at.x, area.y_range(), stroke);
+        }
 
         if let Some((page, p, Some(kind))) = aim {
             crate::viewer::marker(painter, self.to_screen(view, page, p), kind);
@@ -961,7 +1051,9 @@ impl Viewer {
         let pressed = |key| ctx.input(|i| i.key_pressed(key));
         if command {
             let shift = ctx.input(|i| i.modifiers.shift);
-            if pressed(Key::Z) && !shift {
+            if pressed(Key::A) && self.mode == Mode::Engineering && self.tab == PanelTab::Progress {
+                self.select_marks(shift, false);
+            } else if pressed(Key::Z) && !shift {
                 self.undo();
             } else if pressed(Key::Y) || (pressed(Key::Z) && shift) {
                 self.redo();

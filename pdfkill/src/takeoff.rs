@@ -4,6 +4,7 @@
 //! bagian `takeoff` di berkas `.pkp`; isian yang belum dikenal disimpan apa adanya.
 //! Koordinat: satuan PDF, asal kiri atas halaman. Skala: meter per satuan PDF.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
@@ -306,6 +307,21 @@ enum Step {
     },
     AddDimension(Dimension),
     RemoveDimension(Dimension, usize),
+    AddMeasures(Vec<Measure>),
+    EditDimension {
+        before: Dimension,
+        after: Dimension,
+    },
+    /// Isi `regions` sebelum dan sesudah.
+    Regions {
+        before: Option<Value>,
+        after: Option<Value>,
+    },
+    /// Susunan kelompok beserta keanggotaan item.
+    Groups {
+        before: (Vec<Group>, Vec<Item>),
+        after: (Vec<Group>, Vec<Item>),
+    },
 }
 
 impl Step {
@@ -320,6 +336,10 @@ impl Step {
             Step::Scales { .. } => "atur skala",
             Step::AddDimension(_) => "tambah dimensi",
             Step::RemoveDimension(..) => "hapus dimensi",
+            Step::AddMeasures(_) => "salin ukuran",
+            Step::Groups { .. } => "ubah kelompok",
+            Step::EditDimension { .. } => "ubah dimensi",
+            Step::Regions { .. } => "ubah region skala",
         }
     }
 }
@@ -634,6 +654,11 @@ impl Takeoff {
     }
 
     pub fn totals(&self, item_id: u64) -> Totals {
+        self.totals_where(item_id, |_| true)
+    }
+
+    /// Total sebagian pengukuran item, mis. satu halaman atau satu lokasi.
+    pub fn totals_where(&self, item_id: u64, keep: impl Fn(&Measure) -> bool) -> Totals {
         let mut t = Totals::default();
         let Some(item) = self.item(item_id) else {
             return t;
@@ -645,7 +670,8 @@ impl Takeoff {
         let (item_height, item_depth) = (positive(item.height), positive(item.thickness));
         let (mut wall, mut own_height) = (0.0, false);
         let (mut volume, mut own_depth) = (0.0, false);
-        for m in self.data.measures.iter().filter(|m| m.item_id == item_id) {
+        let measures = self.data.measures.iter();
+        for m in measures.filter(|m| m.item_id == item_id && keep(m)) {
             t.count += 1;
             let Some(q) = self.quantity(m) else {
                 t.unscaled += 1;
@@ -721,6 +747,267 @@ impl Takeoff {
         t
     }
 
+    fn regroup(&mut self, change: impl FnOnce(&mut Vec<Group>, &mut Vec<Item>)) {
+        let before = (self.data.groups.clone(), self.data.items.clone());
+        let mut after = before.clone();
+        change(&mut after.0, &mut after.1);
+        if after != before {
+            self.push(Step::Groups { before, after });
+        }
+    }
+
+    /// Nama kosong menjadi "Kelompok n".
+    pub fn add_group(&mut self, name: &str) -> u64 {
+        let id = self.id();
+        let name = match name.trim() {
+            "" => format!("Kelompok {}", self.data.groups.len() + 1),
+            name => name.to_owned(),
+        };
+        self.regroup(|groups, _| {
+            groups.push(Group {
+                id,
+                name,
+                extra: Map::new(),
+            });
+        });
+        id
+    }
+
+    pub fn rename_group(&mut self, id: u64, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        self.regroup(|groups, _| {
+            if let Some(group) = groups.iter_mut().find(|g| g.id == id) {
+                name.clone_into(&mut group.name);
+            }
+        });
+    }
+
+    /// Item di dalamnya tidak ikut terhapus; menjadi tanpa kelompok.
+    pub fn remove_group(&mut self, id: u64) {
+        self.regroup(|groups, items| {
+            groups.retain(|g| g.id != id);
+            for item in items.iter_mut().filter(|i| i.group_id == Some(id)) {
+                item.group_id = None;
+            }
+        });
+    }
+
+    /// Lokasi pengukuran mengalahkan lokasi item; kosong bila tidak diisi.
+    pub fn location_of<'a>(&'a self, m: &'a Measure) -> &'a str {
+        fn text(extra: &Map<String, Value>) -> Option<&str> {
+            let text = extra.get("location").and_then(Value::as_str)?.trim();
+            (!text.is_empty()).then_some(text)
+        }
+        text(&m.extra)
+            .or_else(|| self.item(m.item_id).and_then(|i| text(&i.extra)))
+            .unwrap_or("")
+    }
+
+    /// Jumlah titik Hitung yang berlebih: berjarak paling jauh 3 pt dari titik lain.
+    pub fn duplicate_points(&self, item_id: u64) -> usize {
+        const TOLERANCE: f64 = 3.0;
+        let mut seen: BTreeMap<(usize, i64, i64), Vec<Point>> = BTreeMap::new();
+        let mut extra = 0;
+        let measures = self.data.measures.iter();
+        for m in measures.filter(|m| m.item_id == item_id) {
+            for &p in &m.pts {
+                let cell = |v: f64| (v / TOLERANCE).floor() as i64;
+                let (x, y) = (cell(p[0]), cell(p[1]));
+                let hit = (x - 1..=x + 1).any(|a| {
+                    (y - 1..=y + 1).any(|b| {
+                        seen.get(&(m.page, a, b))
+                            .is_some_and(|l| l.iter().any(|&q| distance(p, q) <= TOLERANCE))
+                    })
+                });
+                if hit {
+                    extra += 1;
+                } else {
+                    seen.entry((m.page, x, y)).or_default().push(p);
+                }
+            }
+        }
+        extra
+    }
+
+    /// Salin semua ukuran halaman `from` ke halaman `targets` (satu langkah urungkan).
+    /// Item terkunci dilewati. Mengembalikan jumlah salinan.
+    pub fn copy_to_pages(&mut self, from: usize, targets: &[usize]) -> usize {
+        let source: Vec<Measure> = self
+            .data
+            .measures
+            .iter()
+            .filter(|m| m.page == from && !self.locked(m))
+            .cloned()
+            .collect();
+        let mut copies = Vec::new();
+        for &page in targets.iter().filter(|&&p| p != from) {
+            for m in &source {
+                let mut copy = m.clone();
+                copy.id = self.id();
+                copy.page = page;
+                copies.push(copy);
+            }
+        }
+        let count = copies.len();
+        if count > 0 {
+            self.push(Step::AddMeasures(copies));
+        }
+        count
+    }
+
+    /// Ubah tinggi, kedalaman, atau keterangan satu ukuran (satu langkah urungkan).
+    pub fn edit_measure(&mut self, id: u64, change: impl FnOnce(&mut Measure)) -> bool {
+        let Some(before) = self.data.measures.iter().find(|m| m.id == id).cloned() else {
+            return false;
+        };
+        if self.locked(&before) {
+            return false;
+        }
+        let mut after = before.clone();
+        change(&mut after);
+        if after == before {
+            return false;
+        }
+        self.push(Step::EditMeasure { before, after });
+        true
+    }
+
+    pub fn move_dimension_point(&mut self, id: u64, index: usize, to: Point) -> bool {
+        let Some(before) = self.data.dimensions.iter().find(|d| d.id == id).cloned() else {
+            return false;
+        };
+        if before.pts.get(index).is_none_or(|&p| p == to) {
+            return false;
+        }
+        let mut after = before.clone();
+        after.pts[index] = to;
+        self.push(Step::EditDimension { before, after });
+        true
+    }
+
+    /// Region berskala sendiri: (id, halaman, sudut, nama, skala).
+    pub fn regions(&self) -> Vec<(u64, usize, [Point; 2], String, f64)> {
+        let list = self.data.extra.get("regions").and_then(Value::as_array);
+        list.into_iter()
+            .flatten()
+            .filter_map(|r| {
+                let corner = |i: usize| Some([r["pts"][i][0].as_f64()?, r["pts"][i][1].as_f64()?]);
+                Some((
+                    r["id"].as_u64()?,
+                    r["page"].as_u64()? as usize,
+                    [corner(0)?, corner(1)?],
+                    r["name"].as_str().unwrap_or("").to_owned(),
+                    r["scale"].as_f64().filter(|&s| s > 0.0)?,
+                ))
+            })
+            .collect()
+    }
+
+    fn change_regions(&mut self, change: impl FnOnce(&mut Vec<Value>)) {
+        let before = self.data.extra.get("regions").cloned();
+        let mut list = before
+            .as_ref()
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        change(&mut list);
+        let after = Some(Value::Array(list));
+        if after != before {
+            self.push(Step::Regions { before, after });
+        }
+    }
+
+    /// `false` bila kotaknya kosong atau skalanya tidak sah.
+    pub fn add_region(&mut self, page: usize, pts: [Point; 2], name: &str, scale: f64) -> bool {
+        let empty = (pts[0][0] - pts[1][0]).abs() < 1.0 || (pts[0][1] - pts[1][1]).abs() < 1.0;
+        if empty || !(scale.is_finite() && scale > 0.0) {
+            return false;
+        }
+        let id = self.id();
+        let name = name.trim().to_owned();
+        self.change_regions(|list| {
+            list.push(serde_json::json!({
+                "id": id, "page": page, "pts": pts, "name": name, "scale": scale,
+            }));
+        });
+        true
+    }
+
+    pub fn remove_region(&mut self, id: u64) {
+        self.change_regions(|list| list.retain(|r| r["id"].as_u64() != Some(id)));
+    }
+
+    /// Letak legenda takeoff di halaman ini.
+    pub fn legend_at(&self, page: usize) -> Option<Point> {
+        let list = self.data.extra.get("legends")?.as_array()?;
+        let legend = list
+            .iter()
+            .find(|l| l["page"].as_u64() == Some(page as u64))?;
+        Some([legend["pts"][0][0].as_f64()?, legend["pts"][0][1].as_f64()?])
+    }
+
+    /// Pasang, pindahkan, atau (`None`) hapus legenda. Tampilan saja, bukan langkah urungkan.
+    pub fn set_legend(&mut self, page: usize, at: Option<Point>) {
+        if self.legend_at(page) == at {
+            return;
+        }
+        let id = self.id();
+        let list = self
+            .data
+            .extra
+            .entry("legends")
+            .or_insert_with(|| Value::Array(Vec::new()));
+        if !list.is_array() {
+            *list = Value::Array(Vec::new());
+        }
+        if let Value::Array(list) = list {
+            list.retain(|l| l["page"].as_u64() != Some(page as u64));
+            if let Some(at) = at {
+                list.push(serde_json::json!({ "id": id, "page": page, "pts": [at] }));
+            }
+        }
+        self.revision += 1;
+    }
+
+    /// PPN dan pembulatan RAB; ikut tersimpan, bukan langkah urungkan.
+    pub fn set_rab(&mut self, ppn: f64, step: f64) {
+        let value = serde_json::json!({ "ppnPct": ppn, "roundStep": step });
+        if self.data.extra.get("rab") != Some(&value) {
+            self.data.extra.insert("rab".into(), value);
+            self.revision += 1;
+        }
+    }
+
+    pub fn labels_shown(&self) -> bool {
+        self.data.extra.get("showLabels").and_then(Value::as_bool) != Some(false)
+    }
+
+    pub fn show_labels(&mut self, shown: bool) {
+        if shown != self.labels_shown() {
+            self.data
+                .extra
+                .insert("showLabels".into(), Value::Bool(shown));
+            self.revision += 1;
+        }
+    }
+
+    pub fn deduct_shown(&self) -> bool {
+        self.data.extra.get("showDeduct").and_then(Value::as_bool) != Some(false)
+    }
+
+    /// Ikut tersimpan, tetapi bukan langkah urungkan.
+    pub fn show_deduct(&mut self, shown: bool) {
+        if shown != self.deduct_shown() {
+            self.data
+                .extra
+                .insert("showDeduct".into(), Value::Bool(shown));
+            self.revision += 1;
+        }
+    }
+
     fn apply(&mut self, step: &Step, forward: bool) {
         let data = &mut self.data;
         match (step, forward) {
@@ -771,6 +1058,27 @@ impl Takeoff {
             (Step::RemoveDimension(d, at), false) => {
                 data.dimensions
                     .insert((*at).min(data.dimensions.len()), d.clone());
+            }
+            (Step::AddMeasures(list), true) => data.measures.extend(list.iter().cloned()),
+            (Step::AddMeasures(list), false) => {
+                data.measures.retain(|x| !list.iter().any(|m| m.id == x.id));
+            }
+            (Step::EditDimension { before, after }, _) => {
+                let wanted = if forward { after } else { before };
+                if let Some(d) = data.dimensions.iter_mut().find(|d| d.id == wanted.id) {
+                    *d = wanted.clone();
+                }
+            }
+            (Step::Regions { before, after }, _) => {
+                match if forward { after } else { before } {
+                    Some(value) => data.extra.insert("regions".into(), value.clone()),
+                    None => data.extra.remove("regions"),
+                };
+            }
+            (Step::Groups { before, after }, _) => {
+                let (groups, items) = if forward { after } else { before };
+                data.groups.clone_from(groups);
+                data.items.clone_from(items);
             }
             (Step::Scales { before, after }, _) => {
                 data.scales = if forward { after } else { before }.clone();
@@ -913,6 +1221,22 @@ pub fn ortho(previous: Point, p: Point) -> Point {
     }
 }
 
+/// Kunci ke kelipatan 45 derajat bila arahnya sudah dalam 5 derajat.
+pub fn polar(previous: Point, p: Point) -> Point {
+    let (dx, dy) = (p[0] - previous[0], p[1] - previous[1]);
+    let length = dx.hypot(dy);
+    let angle = dy.atan2(dx);
+    let step = PI / 4.0;
+    let nearest = (angle / step).round() * step;
+    if length == 0.0 || (angle - nearest).abs() > 5f64.to_radians() {
+        return p;
+    }
+    [
+        previous[0] + length * nearest.cos(),
+        previous[1] + length * nearest.sin(),
+    ]
+}
+
 /// Jarak nyata ("5 m", "250cm", "12,5 ft", "3") dalam meter.
 pub fn parse_length(text: &str) -> Result<f64, String> {
     let text = text.trim();
@@ -1001,10 +1325,59 @@ pub fn format_number(value: f64, digits: u32) -> String {
     out
 }
 
+/// Cara angka ditampilkan. Data tetap metrik.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct NumberFormat {
+    pub imperial: bool,
+    pub decimals: u32,
+    /// -1 ke bawah, 0 ke terdekat, 1 ke atas.
+    pub rounding: i8,
+}
+
+impl Default for NumberFormat {
+    fn default() -> Self {
+        Self {
+            imperial: false,
+            decimals: 2,
+            rounding: 0,
+        }
+    }
+}
+
+// Per utas agar tes yang berjalan bersamaan tidak saling memengaruhi; tampilan hanya di satu utas.
+thread_local! {
+    static NUMBER_FORMAT: Cell<NumberFormat> = Cell::new(NumberFormat::default());
+}
+
+pub fn set_number_format(format: NumberFormat) {
+    NUMBER_FORMAT.set(format);
+}
+
 /// "12,35 m²"; buah tanpa desimal.
 pub fn format_quantity(value: f64, unit: Unit) -> String {
-    let digits = if unit == Unit::Each { 0 } else { 2 };
-    format!("{} {}", format_number(value, digits), unit.label())
+    format_with(value, unit, NUMBER_FORMAT.get())
+}
+
+fn format_with(value: f64, unit: Unit, format: NumberFormat) -> String {
+    if unit == Unit::Each {
+        return format!("{} {}", format_number(value, 0), unit.label());
+    }
+    const FOOT: f64 = 0.3048;
+    let (value, label) = match (format.imperial, unit) {
+        (true, Unit::Metre) => (value / FOOT, "ft"),
+        (true, Unit::Square) => (value / (FOOT * FOOT), "ft²"),
+        (true, Unit::Cubic) => (value / (FOOT * FOOT * FOOT), "ft³"),
+        _ => (value, unit.label()),
+    };
+    let factor = 10f64.powi(format.decimals as i32);
+    let scaled = value * factor;
+    let slack = 1e-9 * scaled.abs().max(1.0);
+    let value = match format.rounding {
+        1 => (scaled - slack).ceil() / factor,
+        -1 => (scaled + slack).floor() / factor,
+        _ => value,
+    };
+    format!("{} {label}", format_number(value, format.decimals))
 }
 
 #[cfg(test)]
@@ -1021,6 +1394,76 @@ mod tests {
 
     fn square(side: f64) -> Vec<Point> {
         vec![[0., 0.], [side, 0.], [side, side], [0., side]]
+    }
+
+    #[test]
+    fn groups_duplicates_copy_and_number_format() {
+        let mut t = Takeoff::default();
+        let c = t.add_item(Kind::Count);
+        t.add_measure(c, 0, vec![[10., 10.]], false);
+        t.add_measure(c, 0, vec![[11., 10.]], false);
+        t.add_measure(c, 0, vec![[40., 40.]], false);
+        assert_eq!(t.duplicate_points(c), 1);
+
+        assert_eq!(t.copy_to_pages(0, &[0, 1, 2]), 6);
+        assert_eq!(t.totals(c).value, 9.0);
+        assert_eq!(t.totals_where(c, |m| m.page == 1).value, 3.0);
+        t.undo();
+        assert_eq!(t.totals(c).value, 3.0);
+
+        let g = t.add_group("  ");
+        assert_eq!(t.data.groups[0].name, "Kelompok 1");
+        t.update_item(c, |i| i.group_id = Some(g));
+        t.rename_group(g, "Pondasi");
+        t.remove_group(g);
+        assert_eq!(t.item(c).unwrap().group_id, None);
+        t.undo();
+        assert_eq!(t.item(c).unwrap().group_id, Some(g));
+        assert_eq!(t.data.groups[0].name, "Pondasi");
+
+        let up = NumberFormat {
+            imperial: false,
+            decimals: 1,
+            rounding: 1,
+        };
+        assert_eq!(format_with(12.31, Unit::Metre, up), "12,4 m");
+        assert_eq!(format_with(12.3, Unit::Metre, up), "12,3 m");
+        let feet = NumberFormat {
+            imperial: true,
+            decimals: 2,
+            rounding: 0,
+        };
+        assert_eq!(format_with(0.3048, Unit::Metre, feet), "1 ft");
+    }
+
+    #[test]
+    fn regions_legend_and_measure_edits() {
+        let mut t = Takeoff::default();
+        let l = t.add_item(Kind::Linear);
+        let m = t
+            .add_measure(l, 0, vec![[10., 10.], [20., 10.]], false)
+            .unwrap();
+        assert!(t.add_region(0, [[0., 0.], [100., 100.]], "Detail", 2.0));
+        assert!(!t.add_region(0, [[0., 0.], [0., 100.]], "", 2.0));
+        assert_eq!(t.totals(l).value, 20.0);
+        assert!(t.edit_measure(m, |m| m.height = Some(3.0)));
+        assert_eq!(t.totals(l).wall_area, Some(60.0));
+        t.remove_region(t.regions()[0].0);
+        assert!(t.regions().is_empty());
+        t.undo();
+        assert_eq!(t.regions().len(), 1);
+
+        t.set_legend(0, Some([5., 6.]));
+        t.set_legend(0, Some([7., 8.]));
+        assert_eq!(t.legend_at(0), Some([7., 8.]));
+        t.set_legend(0, None);
+        assert_eq!(t.legend_at(0), None);
+
+        t.add_dimension(0, vec![[0., 0.], [1., 0.]], DimKind::Distance);
+        let d = t.data.dimensions[0].id;
+        assert!(t.move_dimension_point(d, 1, [4., 0.]));
+        t.undo();
+        assert_eq!(t.data.dimensions[0].pts[1], [1., 0.]);
     }
 
     #[test]

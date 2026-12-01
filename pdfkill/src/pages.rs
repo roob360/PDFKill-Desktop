@@ -1,17 +1,21 @@
-//! Alat halaman: putar, hapus, ekstrak, duplikat, dan gabung.
+//! Alat halaman: putar, hapus, ekstrak, duplikat, gabung, susun ulang, halaman kosong,
+//! sisipkan dari PDF, cermin, dan pangkas.
 //!
-//! Hasilnya selalu berkas PDF baru; dokumen yang terbuka dan berkas aslinya tidak diubah.
-//! Ini juga menjaga takeoff dan progres, yang terikat pada nomor halaman.
+//! Hasilnya selalu berkas baru; dokumen yang terbuka dan berkas aslinya tidak diubah.
+//! Hasil `.pkp` membawa takeoff, skala, dan progres yang ikut bergeser (`remap.rs`).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align, Layout, vec2};
-use lopdf::{Document, Object, ObjectId};
+use lopdf::{Document, Object, ObjectId, Stream, dictionary};
 
 use crate::dialog::{self, Kind as Button, Size};
 use crate::edit::{self, err};
 use crate::merge;
+use crate::overlay_text::{self, Place};
+use crate::project;
+use crate::remap::{self, Move, Source};
 use crate::report::export_name;
 use crate::theme::tokens;
 use crate::viewer::Viewer;
@@ -23,9 +27,35 @@ pub enum PageOp {
     Extract,
     Duplicate,
     Merge,
+    Reorder,
+    Blank,
+    InsertPdf,
+    MirrorX,
+    MirrorY,
+    Crop,
+    Number,
+    Header,
+    Watermark,
 }
 
 impl PageOp {
+    pub const ALL: [(&'static str, PageOp); 14] = [
+        ("rotate", PageOp::Rotate),
+        ("delete", PageOp::Delete),
+        ("extract", PageOp::Extract),
+        ("duplicate", PageOp::Duplicate),
+        ("merge", PageOp::Merge),
+        ("reorder", PageOp::Reorder),
+        ("blank", PageOp::Blank),
+        ("insert", PageOp::InsertPdf),
+        ("mirror_x", PageOp::MirrorX),
+        ("mirror_y", PageOp::MirrorY),
+        ("crop", PageOp::Crop),
+        ("number", PageOp::Number),
+        ("header", PageOp::Header),
+        ("watermark", PageOp::Watermark),
+    ];
+
     pub fn title(self) -> &'static str {
         match self {
             PageOp::Rotate => "Putar halaman",
@@ -33,6 +63,15 @@ impl PageOp {
             PageOp::Extract => "Ekstrak halaman",
             PageOp::Duplicate => "Duplikat halaman",
             PageOp::Merge => "Gabung PDF",
+            PageOp::Reorder => "Susun ulang halaman",
+            PageOp::Blank => "Halaman kosong",
+            PageOp::InsertPdf => "Sisipkan dari PDF",
+            PageOp::MirrorX => "Cermin kiri-kanan",
+            PageOp::MirrorY => "Cermin atas-bawah",
+            PageOp::Crop => "Pangkas halaman",
+            PageOp::Number => "Nomor halaman",
+            PageOp::Header => "Header dan footer",
+            PageOp::Watermark => "Watermark",
         }
     }
 
@@ -44,8 +83,84 @@ impl PageOp {
             PageOp::Extract => "ekstrak",
             PageOp::Duplicate => "duplikat",
             PageOp::Merge => "gabungan",
+            PageOp::Reorder => "disusun",
+            PageOp::Blank | PageOp::InsertPdf => "disisipi",
+            PageOp::MirrorX | PageOp::MirrorY => "dicermin",
+            PageOp::Crop => "dipangkas",
+            PageOp::Number => "bernomor",
+            PageOp::Header => "berheader",
+            PageOp::Watermark => "berwatermark",
         }
     }
+
+    fn takes_files(self) -> bool {
+        matches!(self, PageOp::Merge | PageOp::InsertPdf)
+    }
+}
+
+/// Permintaan satu operasi halaman; juga isian dialognya.
+pub struct PageForm {
+    pub op: PageOp,
+    /// Daftar halaman; urutan baru untuk susun ulang; posisi untuk sisipkan.
+    pub pages: String,
+    pub degrees: i64,
+    pub others: Vec<PathBuf>,
+    /// Pangkasan kiri, atas, kanan, bawah menurut tampilan, dalam mm.
+    pub margins: String,
+    /// Header, pola nomor halaman, atau tulisan watermark.
+    pub text: String,
+    pub footer: String,
+    open_result: bool,
+    error: String,
+}
+
+impl PageForm {
+    pub fn new(op: PageOp) -> Self {
+        Self {
+            op,
+            pages: String::new(),
+            degrees: 90,
+            others: Vec::new(),
+            margins: "10, 10, 10, 10".into(),
+            text: match op {
+                PageOp::Number => "{n} / {N}".into(),
+                _ => String::new(),
+            },
+            footer: String::new(),
+            open_result: false,
+            error: String::new(),
+        }
+    }
+}
+
+/// Urutan baru: setiap halaman disebut tepat sekali, mis. "3, 1, 4-6, 2".
+pub fn parse_order(text: &str, count: usize) -> Result<Vec<u32>, String> {
+    let mut order = Vec::new();
+    for part in text.split([',', ';']).filter(|p| !p.trim().is_empty()) {
+        order.extend(parse_pages(part, count)?);
+    }
+    let mut sorted = order.clone();
+    sorted.sort_unstable();
+    if sorted != (1..=count as u32).collect::<Vec<_>>() {
+        return Err(format!("Sebut tiap halaman 1 sampai {count} tepat sekali"));
+    }
+    Ok(order)
+}
+
+/// "kiri, atas, kanan, bawah" dalam mm menjadi satuan PDF.
+pub fn parse_margins(text: &str) -> Result<[f64; 4], String> {
+    let values: Vec<f64> = text
+        .split([',', ';'])
+        .filter_map(|v| v.trim().parse().ok())
+        .filter(|v: &f64| v.is_finite() && *v >= 0.0)
+        .collect();
+    let four: [f64; 4] = values
+        .try_into()
+        .map_err(|_| "Isi empat angka mm: kiri, atas, kanan, bawah".to_owned())?;
+    if four == [0.0; 4] {
+        return Err("Semua pangkasan nol".into());
+    }
+    Ok(four.map(|mm| mm * 72.0 / 25.4))
 }
 
 /// "1-3, 5, 8-" menjadi nomor halaman (mulai 1), urut dan tanpa kembar.
@@ -189,32 +304,248 @@ fn bytes_of(mut doc: Document) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Terapkan operasi satu dokumen. `degrees` hanya untuk putar.
-pub fn apply(pdf: &[u8], op: PageOp, pages: &[u32], degrees: i64) -> Result<Vec<u8>, String> {
+fn page_ids(doc: &Document) -> Vec<ObjectId> {
+    doc.get_pages().values().copied().collect()
+}
+
+/// Jadikan `order` satu-satunya susunan halaman, tanpa pohon bertingkat.
+fn arrange(doc: &mut Document, order: &[ObjectId]) -> Result<(), String> {
+    let root = doc
+        .catalog()
+        .and_then(|c| c.get(b"Pages"))
+        .and_then(Object::as_reference)
+        .map_err(err)?;
+    for &id in order {
+        // Atribut warisan dipindah ke halaman sebelum induknya berubah.
+        let inherited: Vec<(&str, Object)> = ["MediaBox", "CropBox", "Rotate", "Resources"]
+            .into_iter()
+            .filter_map(|key| Some((key, edit::inherited(doc, id, key.as_bytes())?)))
+            .collect();
+        let page = doc
+            .get_object_mut(id)
+            .and_then(Object::as_dict_mut)
+            .map_err(err)?;
+        for (key, value) in inherited {
+            page.set(key, value);
+        }
+        page.set("Parent", root);
+    }
+    let pages = doc
+        .get_object_mut(root)
+        .and_then(Object::as_dict_mut)
+        .map_err(err)?;
+    let kids: Vec<Object> = order.iter().map(|&id| id.into()).collect();
+    pages.set("Count", kids.len() as i64);
+    pages.set("Kids", kids);
+    pages.remove(b"Parent");
+    Ok(())
+}
+
+/// Kotak yang tampil (CropBox, kalau tidak MediaBox) dan putaran halaman.
+fn view_box(doc: &Document, id: ObjectId) -> Result<([f64; 4], i64), String> {
+    let value = edit::inherited(doc, id, b"CropBox")
+        .or_else(|| edit::inherited(doc, id, b"MediaBox"))
+        .ok_or("Ukuran halaman tidak ditemukan")?;
+    let list = doc
+        .dereference(&value)
+        .map_err(err)?
+        .1
+        .as_array()
+        .map_err(err)?;
+    let mut n = [0.0; 4];
+    for (slot, entry) in n.iter_mut().zip(list) {
+        let entry = doc.dereference(entry).map_err(err)?.1;
+        *slot = entry.as_float().map_err(err)? as f64;
+    }
+    let area = [
+        n[0].min(n[2]),
+        n[1].min(n[3]),
+        n[0].max(n[2]),
+        n[1].max(n[3]),
+    ];
+    let rotate = edit::inherited(doc, id, b"Rotate")
+        .and_then(|o| o.as_i64().ok())
+        .unwrap_or(0);
+    Ok((area, rotate.rem_euclid(360)))
+}
+
+fn real(v: f64) -> Object {
+    Object::Real(v as f32)
+}
+
+/// Cerminkan isi halaman menurut tampilan. Anotasi dan isian formulir tidak ikut.
+fn mirror(doc: &mut Document, number: u32, horizontal: bool) -> Result<(), String> {
+    let id = *doc
+        .get_pages()
+        .get(&number)
+        .ok_or_else(|| format!("halaman {number} tidak ada"))?;
+    let ([x0, y0, x1, y1], rotate) = view_box(doc, id)?;
+    // Pada halaman terputar 90 atau 270, mendatar di layar = tegak di PDF.
+    let flip_x = horizontal != (rotate % 180 == 90);
+    let matrix = if flip_x {
+        format!("q -1 0 0 1 {} 0 cm\n", x0 + x1)
+    } else {
+        format!("q 1 0 0 -1 0 {} cm\n", y0 + y1)
+    };
+    let before = doc.add_object(Stream::new(dictionary! {}, matrix.into_bytes()));
+    let after = doc.add_object(Stream::new(dictionary! {}, b"\nQ".to_vec()));
+    let mut contents: Vec<Object> = vec![before.into()];
+    contents.extend(doc.get_page_contents(id).into_iter().map(Object::from));
+    contents.push(after.into());
+    doc.get_object_mut(id)
+        .and_then(Object::as_dict_mut)
+        .map_err(err)?
+        .set("Contents", contents);
+    Ok(())
+}
+
+/// Pangkas menurut tampilan: `margins` = kiri, atas, kanan, bawah dalam satuan PDF.
+fn crop(doc: &mut Document, number: u32, margins: [f64; 4]) -> Result<(), String> {
+    let id = *doc
+        .get_pages()
+        .get(&number)
+        .ok_or_else(|| format!("halaman {number} tidak ada"))?;
+    let ([x0, y0, x1, y1], rotate) = view_box(doc, id)?;
+    let turns = (rotate / 90) as usize;
+    // Sisi PDF (kiri, atas, kanan, bawah) yang tampil di sisi layar tertentu.
+    let side = |i: usize| margins[(i + turns) % 4];
+    let area = [x0 + side(0), y0 + side(3), x1 - side(2), y1 - side(1)];
+    if area[2] - area[0] < 36.0 || area[3] - area[1] < 36.0 {
+        return Err(format!("Pangkasan terlalu besar untuk halaman {number}"));
+    }
+    doc.get_object_mut(id)
+        .and_then(Object::as_dict_mut)
+        .map_err(err)?
+        .set("CropBox", area.map(real).to_vec());
+    Ok(())
+}
+
+/// Jalankan operasi. Hasil: PDF baru dan asal tiap halamannya.
+pub fn apply(pdf: &[u8], form: &PageForm) -> Result<(Vec<u8>, Vec<Source>), String> {
     let mut doc = load(pdf)?;
-    let count = doc.get_pages().len() as u32;
-    match op {
+    let count = doc.get_pages().len();
+    let kept: Vec<Source> = (0..count).map(Source::kept).collect();
+    let mut map = kept.clone();
+    let selected = || parse_pages(&form.pages, count);
+    match form.op {
         PageOp::Rotate => {
-            for &n in pages {
-                edit::rotate(&mut doc, n, degrees)?;
+            for n in selected()? {
+                edit::rotate(&mut doc, n, form.degrees)?;
+                map[n as usize - 1].change = Move::Turn(form.degrees);
             }
         }
-        PageOp::Delete => edit::delete(&mut doc, pages)?,
+        PageOp::Delete => {
+            let pages = selected()?;
+            edit::delete(&mut doc, &pages)?;
+            map.retain(|s| !pages.contains(&(s.old.unwrap_or(0) as u32 + 1)));
+        }
         PageOp::Extract => {
-            let others: Vec<u32> = (1..=count).filter(|n| !pages.contains(n)).collect();
+            let pages = selected()?;
+            let others: Vec<u32> = (1..=count as u32).filter(|n| !pages.contains(n)).collect();
             if !others.is_empty() {
                 edit::delete(&mut doc, &others)?;
             }
+            map = pages.iter().map(|&n| kept[n as usize - 1]).collect();
         }
         PageOp::Duplicate => {
             // Dari belakang agar nomor yang belum diproses tidak bergeser.
-            for &n in pages.iter().rev() {
+            for n in selected()?.into_iter().rev() {
                 duplicate(&mut doc, n)?;
+                let copy = Source {
+                    copy: true,
+                    ..kept[n as usize - 1]
+                };
+                map.insert(n as usize, copy);
             }
         }
-        PageOp::Merge => return Err("Gabung memakai merge_files".into()),
+        PageOp::Reorder => {
+            let order = parse_order(&form.pages, count)?;
+            let ids = page_ids(&doc);
+            let ids: Vec<ObjectId> = order.iter().map(|&n| ids[n as usize - 1]).collect();
+            arrange(&mut doc, &ids)?;
+            map = order.iter().map(|&n| kept[n as usize - 1]).collect();
+        }
+        PageOp::Blank => {
+            let after = selected()?;
+            let mut ids = page_ids(&doc);
+            for &n in after.iter().rev() {
+                let (area, rotate) = view_box(&doc, ids[n as usize - 1])?;
+                let blank = doc.add_object(dictionary! {
+                    "Type" => "Page",
+                    "MediaBox" => area.map(real).to_vec(),
+                    "Rotate" => rotate,
+                    "Resources" => dictionary! {},
+                });
+                ids.insert(n as usize, blank);
+                map.insert(n as usize, Source::default());
+            }
+            arrange(&mut doc, &ids)?;
+        }
+        PageOp::InsertPdf => {
+            let after: usize = form
+                .pages
+                .trim()
+                .parse()
+                .ok()
+                .filter(|&n| n <= count)
+                .ok_or_else(|| format!("Isi nomor halaman 0 sampai {count}; 0 = di awal"))?;
+            if form.others.is_empty() {
+                return Err("Tambahkan minimal satu PDF".into());
+            }
+            doc = load(&merge_files(pdf, &form.others)?)?;
+            let mut ids = page_ids(&doc);
+            let added: Vec<ObjectId> = ids.split_off(count);
+            map.splice(after..after, added.iter().map(|_| Source::default()));
+            ids.splice(after..after, added);
+            arrange(&mut doc, &ids)?;
+        }
+        PageOp::MirrorX | PageOp::MirrorY => {
+            let horizontal = form.op == PageOp::MirrorX;
+            for n in selected()? {
+                mirror(&mut doc, n, horizontal)?;
+                map[n as usize - 1].change = if horizontal {
+                    Move::MirrorX
+                } else {
+                    Move::MirrorY
+                };
+            }
+        }
+        PageOp::Crop => {
+            let margins = parse_margins(&form.margins)?;
+            for n in selected()? {
+                crop(&mut doc, n, margins)?;
+                map[n as usize - 1].change = Move::Shift(margins[0], margins[1]);
+            }
+        }
+        PageOp::Number | PageOp::Header | PageOp::Watermark => {
+            let blank = form.text.trim().is_empty()
+                && (form.op != PageOp::Header || form.footer.trim().is_empty());
+            if blank {
+                return Err("Isi tulisannya dulu".into());
+            }
+            for n in selected()? {
+                let id = page_ids(&doc)[n as usize - 1];
+                let (area, rotate) = view_box(&doc, id)?;
+                let write = |pattern: &str| overlay_text::fill(pattern.trim(), n, count);
+                let lines = match form.op {
+                    PageOp::Number => vec![(Place::BottomRight, write(&form.text), 10.0)],
+                    PageOp::Header => vec![
+                        (Place::TopCenter, write(&form.text), 10.0),
+                        (Place::BottomCenter, write(&form.footer), 10.0),
+                    ],
+                    _ => vec![(Place::Diagonal, write(&form.text), 72.0)],
+                };
+                overlay_text::stamp(&mut doc, n, area, rotate, &lines)?;
+            }
+        }
+        PageOp::Merge => {
+            let bytes = merge_files(pdf, &form.others)?;
+            let total = load(&bytes)?.get_pages().len();
+            map.resize(total, Source::default());
+            return Ok((bytes, map));
+        }
     }
-    bytes_of(doc)
+    Ok((bytes_of(doc)?, map))
 }
 
 /// Gabungkan dokumen yang terbuka dengan berkas lain, berurutan.
@@ -230,57 +561,47 @@ pub fn merge_files(first: &[u8], others: &[PathBuf]) -> Result<Vec<u8>, String> 
     bytes_of(merge::merge(documents)?)
 }
 
-/// Isian dialog alat halaman.
-pub struct PageForm {
-    op: PageOp,
-    pages: String,
-    degrees: i64,
-    others: Vec<PathBuf>,
-    open_result: bool,
-    error: String,
-}
-
 impl Viewer {
     pub(crate) fn open_page_tool(&mut self, op: PageOp) {
         if self.project.is_none() || self.sizes.is_empty() {
             return;
         }
         let page = self.page_at(self.center.1) + 1;
-        self.dialogs.pages = Some(PageForm {
-            op,
-            pages: page.to_string(),
-            degrees: 90,
-            others: Vec::new(),
-            open_result: false,
-            error: String::new(),
-        });
+        let mut form = PageForm::new(op);
+        form.pages = match op {
+            PageOp::Reorder | PageOp::Number | PageOp::Header | PageOp::Watermark => {
+                format!("1-{}", self.sizes.len())
+            }
+            _ => page.to_string(),
+        };
+        self.dialogs.pages = Some(form);
     }
 
-    /// Susun hasil dan tulis ke `target`. Dipakai dialog dan perintah.
-    pub(crate) fn write_pages(
-        &mut self,
-        op: PageOp,
-        pages: &str,
-        degrees: i64,
-        others: &[PathBuf],
-        target: &Path,
-    ) -> Result<(), String> {
-        let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+    fn has_page_data(&self) -> bool {
+        self.project.as_ref().is_some_and(|p| {
+            !p.takeoff.data.measures.is_empty()
+                || !p.takeoff.data.scales.is_empty()
+                || !p.progress.is_empty()
+        })
+    }
+
+    /// Susun hasil dan tulis ke `target` (`.pdf`, atau `.pkp` agar datanya ikut).
+    /// Dipakai dialog dan perintah.
+    pub(crate) fn write_pages(&mut self, form: &PageForm, target: &Path) -> Result<(), String> {
+        let current = self.project.as_ref().ok_or("Belum ada dokumen")?;
         let same =
             |a: &Path| target.exists() && a.canonicalize().ok() == target.canonicalize().ok();
-        if same(&project.source_path) || others.iter().any(|o| same(o)) {
+        if same(&current.source_path) || form.others.iter().any(|o| same(o)) {
             return Err("Pilih nama lain; berkas sumber tidak boleh ditimpa".into());
         }
-        let bytes = if op == PageOp::Merge {
-            merge_files(&project.pdf, others)?
-        } else {
-            apply(
-                &project.pdf,
-                op,
-                &parse_pages(pages, self.sizes.len())?,
-                degrees,
-            )?
-        };
+        let (mut bytes, map) = apply(&current.pdf, form)?;
+        if project::is_project(target) {
+            let takeoff = remap::apply(&current.takeoff.data, &map, &self.sizes)?;
+            let progress = remap::apply(&current.progress.data, &map, &self.sizes)?;
+            let name = target.with_extension("pdf");
+            let name = name.file_name().unwrap_or_default().to_string_lossy();
+            bytes = current.variant(bytes, takeoff, progress, &name, map.len())?;
+        }
         std::fs::write(target, bytes)
             .map_err(|e| format!("Tidak bisa menulis (mungkin sedang terbuka di pembaca PDF): {e}"))
     }
@@ -290,17 +611,24 @@ impl Viewer {
             return;
         };
         let count = self.sizes.len();
+        let carries = self.has_page_data();
         let (mut run, mut cancel) = (false, false);
         let title = form.op.title();
         let response = dialog::show(ctx, "alat-halaman", Size::Medium, title, |ui| {
-            dialog::text(ui, "Hasilnya berkas PDF baru; berkas asli tidak diubah.");
-            if self.project.as_ref().is_some_and(|p| {
-                !p.takeoff.data.measures.is_empty() || !p.progress.data.items.is_empty()
-            }) {
-                dialog::warning(ui, "Takeoff dan progres tidak ikut ke berkas hasil.");
+            dialog::text(ui, "Hasilnya berkas baru; berkas asli tidak diubah.");
+            if carries {
+                dialog::text(ui, "Simpan sebagai .pkp agar takeoff dan progres ikut.");
             }
-            if form.op == PageOp::Merge {
-                ui.label("Dokumen ini, lalu:");
+            if matches!(form.op, PageOp::MirrorX | PageOp::MirrorY) {
+                dialog::warning(ui, "Anotasi dan isian formulir tidak ikut dicerminkan.");
+            }
+            if form.op.takes_files() {
+                if form.op == PageOp::InsertPdf {
+                    ui.label(format!("Sisipkan sesudah halaman (0 sampai {count})"));
+                    dialog::wide_field(ui, &mut form.pages, "0 = di awal");
+                } else {
+                    ui.label("Dokumen ini, lalu:");
+                }
                 let mut remove = None;
                 for (i, path) in form.others.iter().enumerate() {
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -325,11 +653,36 @@ impl Viewer {
                     form.others.extend(files);
                 }
             } else {
-                ui.label(format!("Halaman (dokumen punya {count}), mis. 1-3, 5"));
+                ui.label(match form.op {
+                    PageOp::Reorder => format!("Urutan baru ({count} halaman), mis. 3, 1, 2"),
+                    PageOp::Blank => format!("Sisipkan sesudah halaman (dokumen punya {count})"),
+                    _ => format!("Halaman (dokumen punya {count}), mis. 1-3, 5"),
+                });
                 dialog::wide_field(ui, &mut form.pages, "1-3, 5");
                 if form.op == PageOp::Rotate {
                     let turns = [(90, "Kanan 90°"), (-90, "Kiri 90°"), (180, "180°")];
                     dialog::choices(ui, &mut form.degrees, &turns);
+                }
+                match form.op {
+                    PageOp::Number => {
+                        ui.label("Pola: {n} = halaman, {N} = jumlah halaman");
+                        dialog::wide_field(ui, &mut form.text, "{n} / {N}");
+                    }
+                    PageOp::Header => {
+                        ui.label("Header (atas tengah)");
+                        dialog::wide_field(ui, &mut form.text, "mis. Proyek Gedung A");
+                        ui.label("Footer (bawah tengah)");
+                        dialog::wide_field(ui, &mut form.footer, "mis. Halaman {n}");
+                    }
+                    PageOp::Watermark => {
+                        ui.label("Tulisan watermark");
+                        dialog::wide_field(ui, &mut form.text, "mis. DRAF");
+                    }
+                    _ => {}
+                }
+                if form.op == PageOp::Crop {
+                    ui.label("Pangkas (mm): kiri, atas, kanan, bawah");
+                    dialog::wide_field(ui, &mut form.margins, "10, 10, 10, 10");
                 }
             }
             dialog::check(ui, &mut form.open_result, "Buka hasilnya");
@@ -349,30 +702,37 @@ impl Viewer {
             return;
         }
         if run {
-            // Periksa isian sebelum menanyakan tempat simpan.
-            let valid = if form.op == PageOp::Merge {
-                (!form.others.is_empty())
-                    .then_some(())
-                    .ok_or_else(|| "Tambahkan minimal satu PDF".to_owned())
-            } else {
-                parse_pages(&form.pages, count).map(|_| ())
-            };
+            // Periksa isian dengan menjalankannya sebelum menanyakan tempat simpan.
+            let valid = self
+                .project
+                .as_ref()
+                .ok_or_else(|| "Belum ada dokumen".to_owned())
+                .and_then(|p| apply(&p.pdf, &form).map(|_| ()));
             if let Err(error) = valid {
                 form.error = error;
-            } else if let Some(target) = rfd::FileDialog::new()
-                .add_filter("PDF", &["pdf"])
-                .set_file_name(export_name(&self.name, form.op.suffix(), "pdf"))
-                .save_file()
-            {
-                match self.write_pages(form.op, &form.pages, form.degrees, &form.others, &target) {
-                    Ok(()) => {
-                        self.toast("PDF baru disimpan".into(), false);
-                        if form.open_result {
-                            self.request_open(target);
+            } else {
+                let mut picker = rfd::FileDialog::new();
+                let extension = if carries {
+                    picker = picker.add_filter("Proyek PDFKill (data ikut)", &["pkp"]);
+                    "pkp"
+                } else {
+                    "pdf"
+                };
+                let picked = picker
+                    .add_filter("PDF", &["pdf"])
+                    .set_file_name(export_name(&self.name, form.op.suffix(), extension))
+                    .save_file();
+                if let Some(target) = picked {
+                    match self.write_pages(&form, &target) {
+                        Ok(()) => {
+                            self.toast("Berkas baru disimpan".into(), false);
+                            if form.open_result {
+                                self.request_open(target);
+                            }
+                            return;
                         }
-                        return;
+                        Err(error) => form.error = error,
                     }
-                    Err(error) => form.error = error,
                 }
             }
         }
@@ -418,8 +778,8 @@ mod tests {
             .map(|&id| {
                 let page = doc.get_dictionary(id).unwrap();
                 page.get(b"MediaBox").unwrap().as_array().unwrap()[2]
-                    .as_i64()
-                    .unwrap()
+                    .as_float()
+                    .unwrap() as i64
             })
             .collect()
     }
@@ -433,16 +793,23 @@ mod tests {
         }
     }
 
+    fn run(pdf: &[u8], op: PageOp, pages: &str, degrees: i64) -> Result<Vec<u8>, String> {
+        let mut form = PageForm::new(op);
+        form.pages = pages.into();
+        form.degrees = degrees;
+        apply(pdf, &form).map(|(bytes, _)| bytes)
+    }
+
     #[test]
     fn extract_delete_duplicate_rotate_merge() {
         let source = sample(4);
-        let out = apply(&source, PageOp::Extract, &[2, 4], 0).unwrap();
+        let out = run(&source, PageOp::Extract, "2,4", 0).unwrap();
         assert_eq!(widths(&out), [102, 104]);
-        let out = apply(&source, PageOp::Delete, &[1, 2], 0).unwrap();
+        let out = run(&source, PageOp::Delete, "1-2", 0).unwrap();
         assert_eq!(widths(&out), [103, 104]);
-        assert!(apply(&source, PageOp::Delete, &[1, 2, 3, 4], 0).is_err());
+        assert!(run(&source, PageOp::Delete, "1-4", 0).is_err());
 
-        let out = apply(&source, PageOp::Duplicate, &[1, 3], 0).unwrap();
+        let out = run(&source, PageOp::Duplicate, "1,3", 0).unwrap();
         assert_eq!(widths(&out), [101, 101, 102, 103, 103, 104]);
         let doc = Document::load_mem(&out).unwrap();
         let ids: Vec<_> = doc.get_pages().values().copied().collect();
@@ -451,7 +818,7 @@ mod tests {
         assert_eq!(doc.get_page_annotations(ids[1]).unwrap().len(), 1);
         assert_eq!(doc.get_page_annotations(ids[0]).unwrap().len(), 2);
 
-        let out = apply(&source, PageOp::Rotate, &[2], -90).unwrap();
+        let out = run(&source, PageOp::Rotate, "2", -90).unwrap();
         let doc = Document::load_mem(&out).unwrap();
         let second = doc.get_pages()[&2];
         let turn = doc.get_dictionary(second).unwrap().get(b"Rotate").unwrap();
@@ -459,9 +826,46 @@ mod tests {
 
         let other = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/uji-gabung-b.pdf");
         std::fs::write(&other, sample(2)).unwrap();
-        let out = merge_files(&source, &[other]).unwrap();
+        let out = merge_files(&source, std::slice::from_ref(&other)).unwrap();
         assert_eq!(widths(&out), [101, 102, 103, 104, 101, 102]);
         assert!(merge_files(&source, &[]).is_err());
+
+        let mut form = PageForm::new(PageOp::InsertPdf);
+        form.pages = "1".into();
+        form.others = vec![other];
+        let (out, map) = apply(&source, &form).unwrap();
+        assert_eq!(widths(&out), [101, 101, 102, 102, 103, 104]);
+        assert_eq!(map[1].old, None);
+        assert_eq!(map[3].old, Some(1));
+    }
+
+    #[test]
+    fn reorder_blank_mirror_crop() {
+        let source = sample(3);
+        let out = run(&source, PageOp::Reorder, "3,1,2", 0).unwrap();
+        assert_eq!(widths(&out), [103, 101, 102]);
+        assert!(run(&source, PageOp::Reorder, "1,2", 0).is_err());
+        assert!(run(&source, PageOp::Reorder, "1,1,2,3", 0).is_err());
+
+        let out = run(&source, PageOp::Blank, "1", 0).unwrap();
+        assert_eq!(widths(&out), [101, 101, 102, 103]);
+
+        let out = run(&source, PageOp::MirrorX, "2", 0).unwrap();
+        let doc = Document::load_mem(&out).unwrap();
+        let content = doc.get_page_content(doc.get_pages()[&2]);
+        assert!(String::from_utf8_lossy(&content).starts_with("q -1 0 0 1 102 0 cm"));
+
+        let mut form = PageForm::new(PageOp::Crop);
+        form.pages = "1".into();
+        form.margins = "2, 4, 0, 0".into();
+        let (out, map) = apply(&source, &form).unwrap();
+        let doc = Document::load_mem(&out).unwrap();
+        let page = doc.get_dictionary(doc.get_pages()[&1]).unwrap();
+        let area = page.get(b"CropBox").unwrap().as_array().unwrap();
+        assert!((area[0].as_float().unwrap() - 5.669).abs() < 0.01);
+        assert!(matches!(map[0].change, Move::Shift(..)));
+        assert!(parse_margins("1,2,3").is_err());
+        assert!(parse_margins("0,0,0,0").is_err());
     }
 
     /// Hasil tiap operasi pada PDF sungguhan, untuk diperiksa pembaca lain.
@@ -481,7 +885,7 @@ mod tests {
             ("extract", PageOp::Extract),
             ("duplicate", PageOp::Duplicate),
         ] {
-            let out = apply(&pdf, op, &[2, 3], 90).unwrap();
+            let out = run(&pdf, op, "2,3", 90).unwrap();
             std::fs::write(folder.join(format!("{name}.pdf")), out).unwrap();
         }
     }

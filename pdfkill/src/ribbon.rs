@@ -9,9 +9,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::dock::{self, Action};
 use crate::icons::{self, Icon};
-use crate::measure::Tool;
+use crate::measure::{self, Tool};
 use crate::pages::PageOp;
+use crate::progress;
 use crate::progress::MarkTool;
+use crate::report;
+use crate::takeoff::{self, NumberFormat};
+use crate::takeoff_tools;
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::{Mode, PanelTab, Viewer};
 
@@ -219,20 +223,25 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
                 vec![
                     item(Icon::Duplicate, "Duplikat", Action::Page(PageOp::Duplicate)),
                     item(Icon::Delete, "Hapus halaman", Action::Page(PageOp::Delete)),
+                    item(
+                        Icon::Duplicate,
+                        "Susun ulang",
+                        Action::Page(PageOp::Reorder),
+                    ),
                     item(Icon::RotateRight, "Putar", Action::Page(PageOp::Rotate)),
-                    soon(Icon::Blank, "Halaman kosong"),
-                    soon(Icon::InsertPdf, "Sisipkan dari PDF"),
+                    item(Icon::Blank, "Halaman kosong", Action::PageBlank),
+                    item(Icon::InsertPdf, "Sisipkan dari PDF", Action::PageInsert),
                     soon(Icon::CropPage, "Potong jadi halaman"),
                 ],
             ),
             group(
                 "Rapikan",
                 Icon::Crop,
-                vec![soon(Icon::Crop, "Pangkas")],
+                vec![item(Icon::Crop, "Pangkas", Action::PageCrop)],
                 vec![
                     soon(Icon::Deskew, "Luruskan dan ratakan"),
-                    soon(Icon::Compare, "Cermin kiri-kanan"),
-                    soon(Icon::Compare, "Cermin atas-bawah"),
+                    item(Icon::Compare, "Cermin kiri-kanan", Action::PageMirrorX),
+                    item(Icon::Compare, "Cermin atas-bawah", Action::PageMirrorY),
                 ],
             ),
             group(
@@ -257,9 +266,21 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
                 "Tiap halaman",
                 Icon::Header,
                 vec![
-                    soon(Icon::PageNumber, "Nomor halaman"),
-                    soon(Icon::Header, "Header dan footer"),
-                    soon(Icon::Watermark, "Watermark"),
+                    item(
+                        Icon::PageNumber,
+                        "Nomor halaman",
+                        Action::Page(PageOp::Number),
+                    ),
+                    item(
+                        Icon::Header,
+                        "Header dan footer",
+                        Action::Page(PageOp::Header),
+                    ),
+                    item(
+                        Icon::Watermark,
+                        "Watermark",
+                        Action::Page(PageOp::Watermark),
+                    ),
                 ],
                 Vec::new(),
             ),
@@ -327,7 +348,7 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
                 Icon::Pen,
                 vec![
                     item(Icon::Merge, "Gabung", Action::Page(PageOp::Merge)),
-                    soon(Icon::Crop, "Pangkas"),
+                    item(Icon::Crop, "Pangkas", Action::PageCrop),
                     soon(Icon::Highlight, "Sorot"),
                     soon(Icon::Sign, "Tanda tangan"),
                 ],
@@ -358,7 +379,8 @@ fn groups(tab: Tab) -> Vec<Group> {
                 vec![item(Icon::Scale, "Kalibrasi", Action::Calibrate)],
                 vec![
                     item(Icon::Ratio, "Skala 1:n", Action::Ratio),
-                    soon(Icon::Verify, "Verifikasi"),
+                    item(Icon::Verify, "Verifikasi", Action::Verify),
+                    item(Icon::ZoomArea, "Region", Action::Region),
                 ],
             ),
             group(
@@ -374,8 +396,9 @@ fn groups(tab: Tab) -> Vec<Group> {
                     item(Icon::Circle, "Lingkaran", Action::Circle),
                     item(Icon::Arc, "Busur", Action::Arc),
                     item(Icon::Deduct, "Deduct", Action::Deduct),
-                    soon(Icon::Assembly, "Assembly"),
-                    soon(Icon::Library, "Pustaka"),
+                    item(Icon::Library, "Pustaka", Action::Library),
+                    item(Icon::Assembly, "Komponen", Action::Components),
+                    item(Icon::Area, "Segitiga", Action::Triangle),
                 ],
             ),
             group(
@@ -395,7 +418,20 @@ fn groups(tab: Tab) -> Vec<Group> {
                     item(Icon::Excel, "Ekspor Excel", Action::ExcelTakeoff),
                     item(Icon::CopyTable, "Salin tabel", Action::CopyTable),
                 ],
-                Vec::new(),
+                vec![item(Icon::Csv, "Ekspor CSV", Action::ExportCsv)],
+            ),
+            group(
+                "Atur",
+                Icon::Eye,
+                vec![item(
+                    Icon::Eye,
+                    "Tampilan dan satuan",
+                    Action::TakeoffOptions,
+                )],
+                vec![
+                    item(Icon::Duplicate, "Salin ke halaman", Action::CopyPages),
+                    item(Icon::CopyTable, "Legenda", Action::TakeoffLegend),
+                ],
             ),
         ],
         Tab::Progress => vec![
@@ -423,7 +459,21 @@ fn groups(tab: Tab) -> Vec<Group> {
                 vec![
                     item(Icon::Gear, "Atur lembar", Action::SheetSetup),
                     other(Icon::CalendarFilter, "Sampai tanggal", Act::Until),
-                    soon(Icon::SplitTag, "Pecah dua sisi"),
+                    item(Icon::SplitTag, "Pecah dua sisi", Action::SplitSides),
+                ],
+            ),
+            group(
+                "Elemen",
+                Icon::Select,
+                vec![item(Icon::Select, "Pilih semua", Action::SelectMarks)],
+                vec![
+                    item(
+                        Icon::CalendarFilter,
+                        "Belum bertanggal",
+                        Action::SelectPending,
+                    ),
+                    item(Icon::Count, "Dari titik Hitung", Action::FromCount),
+                    item(Icon::Gear, "Ukuran penanda", Action::MarkSize),
                 ],
             ),
             group(
@@ -447,7 +497,16 @@ fn groups(tab: Tab) -> Vec<Group> {
             .collect(),
         Tab::Auto => from_dock(Mode::Engineering, "Otomatis"),
         Tab::Markup => from_dock(Mode::Engineering, "Markup"),
-        Tab::Report => from_dock(Mode::Engineering, "Laporan"),
+        Tab::Report => {
+            let mut list = from_dock(Mode::Engineering, "Laporan");
+            list.push(group(
+                "Atur",
+                Icon::Gear,
+                vec![item(Icon::Gear, "Nama berkas", Action::Naming)],
+                Vec::new(),
+            ));
+            list
+        }
         Tab::View => view_tab(Mode::Engineering),
         Tab::Pages | Tab::Insert | Tab::Annotate | Tab::Document => Vec::new(),
     }
@@ -487,6 +546,32 @@ pub struct Settings {
     pub accent: String,
     /// Alat di akses cepat, sebagai "Tab/Label". Bawaan kosong.
     pub favorites: Vec<String>,
+    /// Garis silang penuh saat mengukur.
+    pub crosshair: bool,
+    pub imperial: bool,
+    /// Kosong = 2.
+    pub decimals: Option<u32>,
+    /// -1 ke bawah, 0 ke terdekat, 1 ke atas.
+    pub rounding: i8,
+    /// Ukuran angka di gambar dalam persen; kosong = 100.
+    pub label_size: Option<u32>,
+    /// Pilihan warna tunggal progres; kosong = merah muda.
+    pub single_color: Option<usize>,
+    /// Pustaka item takeoff.
+    pub library: Vec<serde_json::Value>,
+    /// Pola nama berkas ekspor; kosong = bawaan.
+    pub export_pattern: String,
+    pub export_folder: Option<PathBuf>,
+}
+
+impl Settings {
+    pub fn label_percent(&self) -> u32 {
+        self.label_size.unwrap_or(100).clamp(50, 300)
+    }
+
+    pub fn number_format(&self) -> NumberFormat {
+        takeoff_tools::number_format(self.imperial, self.decimals, self.rounding)
+    }
 }
 
 #[derive(Default)]
@@ -510,16 +595,57 @@ impl Ribbon {
                     .join("PDFKill-Rust")
                     .join("pengaturan.json")
             });
-        let settings = file
+        let settings: Settings = file
             .as_deref()
             .and_then(|f| std::fs::read_to_string(f).ok())
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
+        takeoff::set_number_format(settings.number_format());
+        measure::set_label_scale(settings.label_percent() as f32 / 100.0);
+        progress::set_single_color(settings.single_color.unwrap_or(1));
+        report::set_name_pattern(&settings.export_pattern);
         Self {
             settings,
             file,
             ..Self::default()
         }
+    }
+
+    pub fn set_export_pattern(&mut self, pattern: &str) {
+        self.settings.export_pattern = pattern.to_owned();
+        report::set_name_pattern(pattern);
+        self.save();
+    }
+
+    pub fn set_export_folder(&mut self, folder: Option<PathBuf>) {
+        self.settings.export_folder = folder;
+        self.save();
+    }
+
+    pub fn set_label_percent(&mut self, percent: u32) {
+        self.settings.label_size = Some(percent);
+        measure::set_label_scale(self.settings.label_percent() as f32 / 100.0);
+        self.save();
+    }
+
+    pub fn set_single_color(&mut self, index: usize) {
+        self.settings.single_color = Some(index);
+        progress::set_single_color(index);
+        self.save();
+    }
+
+    pub fn edit_library(&mut self, change: impl FnOnce(&mut Vec<serde_json::Value>)) {
+        change(&mut self.settings.library);
+        self.save();
+    }
+
+    pub fn set_takeoff_view(&mut self, crosshair: bool, format: NumberFormat) {
+        self.settings.crosshair = crosshair;
+        self.settings.imperial = format.imperial;
+        self.settings.decimals = Some(format.decimals);
+        self.settings.rounding = format.rounding;
+        takeoff::set_number_format(format);
+        self.save();
     }
 
     fn save(&self) {

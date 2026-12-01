@@ -157,6 +157,32 @@ impl Opened {
         })
     }
 
+    /// Proyek baru dari yang terbuka: PDF lain dengan takeoff dan progres yang disesuaikan.
+    /// Anotasi proyek asal terikat nomor halaman lama, jadi tidak dibawa.
+    pub fn variant(
+        &self,
+        pdf: Vec<u8>,
+        takeoff: Data,
+        marks: progress::Data,
+        pdf_name: &str,
+        page_count: usize,
+    ) -> Result<Vec<u8>, String> {
+        let mut source = self.source.clone();
+        if !source.is_null() {
+            source["annotations"] = json!({ "items": [], "show": true, "nextId": 1 });
+        }
+        Opened {
+            source,
+            takeoff: Takeoff::new(takeoff),
+            progress: Progress::new(marks),
+            pdf: Arc::new(pdf),
+            path: None,
+            source_path: self.source_path.clone(),
+            saved: 0,
+        }
+        .encode(pdf_name, page_count)
+    }
+
     /// Tulis ke `path`. Berkas lama baru diganti setelah isi baru tertulis utuh.
     pub fn save(&mut self, path: &Path, pdf_name: &str, page_count: usize) -> Result<(), String> {
         let bytes = self.encode(pdf_name, page_count)?;

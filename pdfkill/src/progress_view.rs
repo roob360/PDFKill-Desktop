@@ -14,7 +14,7 @@ use crate::brush::{PALE, Sweep, stage_dots};
 use crate::labels::{Box2, Placer};
 use crate::measure::{Projection, chip, contains, fill_polygon, segment_distance, swatch};
 use crate::pdf_export::{self, Item, Rgb};
-use crate::progress::{ColorMode, Marker, Progress, Shape as MarkShape, Sheet, is_iso_date};
+use crate::progress::{self, ColorMode, Marker, Progress, Shape as MarkShape, Sheet, is_iso_date};
 use crate::progress_dialog::field_date;
 use crate::report::{Report, export_name};
 use crate::takeoff::Point;
@@ -76,6 +76,12 @@ pub struct ProgressView {
     pub focus_name: bool,
     pub prefix: String,
     pub start: String,
+    /// Letak legenda di layar pada bingkai terakhir.
+    pub legend_areas: std::cell::RefCell<Vec<(usize, Rect)>>,
+    /// (halaman, titik pegang di legenda, letak sekarang)
+    pub legend_drag: Option<(usize, Vec2, Point)>,
+    /// Titik awal kotak pilih (Shift + seret), dalam titik layar.
+    pub box_from: Option<Pos2>,
 }
 
 impl Default for ProgressView {
@@ -100,6 +106,9 @@ impl Default for ProgressView {
             focus_name: false,
             prefix: "D-".into(),
             start: "1".into(),
+            legend_areas: Default::default(),
+            legend_drag: None,
+            box_from: None,
         }
     }
 }
@@ -493,6 +502,9 @@ impl Viewer {
         response: &egui::Response,
         view: &Projection,
     ) -> bool {
+        if self.progress_legend_drag(ui, response, view) || self.box_select(ui, response, view) {
+            return true;
+        }
         if response.drag_started_by(egui::PointerButton::Primary)
             && let Some(origin) = ui.input(|i| i.pointer.press_origin())
         {
@@ -531,6 +543,99 @@ impl Viewer {
             self.marks.drag = Some(drag);
         }
         true
+    }
+
+    fn progress_legend_drag(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        view: &Projection,
+    ) -> bool {
+        if response.drag_started_by(egui::PointerButton::Primary)
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+        {
+            let hit = self
+                .marks
+                .legend_areas
+                .borrow()
+                .iter()
+                .find(|(_, area)| area.contains(origin))
+                .copied();
+            if let Some((page, area)) = hit
+                && let Some((_, at)) = self.locate(view, area.min)
+            {
+                self.marks.legend_drag = Some((page, origin - area.min, at));
+            }
+        }
+        let Some((page, grab, mut to)) = self.marks.legend_drag else {
+            return false;
+        };
+        if let Some(pointer) = response.interact_pointer_pos()
+            && let Some((on, p)) = self.locate(view, pointer - grab)
+            && on == page
+        {
+            to = p;
+        }
+        if response.drag_stopped() {
+            self.marks.legend_drag = None;
+            if let Some(project) = &mut self.project {
+                project.progress.place_legend(page, Some(to), None);
+            }
+        } else {
+            self.marks.legend_drag = Some((page, grab, to));
+        }
+        true
+    }
+
+    /// Shift + seret: pilih semua penanda yang seluruh titiknya di dalam kotak.
+    fn box_select(&mut self, ui: &Ui, response: &egui::Response, view: &Projection) -> bool {
+        if response.drag_started_by(egui::PointerButton::Primary) && ui.input(|i| i.modifiers.shift)
+        {
+            self.marks.box_from = ui.input(|i| i.pointer.press_origin());
+        }
+        let Some(from) = self.marks.box_from else {
+            return false;
+        };
+        let Some(to) = ui.input(|i| i.pointer.latest_pos()) else {
+            return true;
+        };
+        let area = Rect::from_two_pos(from, to);
+        if response.drag_stopped() {
+            self.marks.box_from = None;
+            let Some(project) = &self.project else {
+                return true;
+            };
+            let inside: Vec<u64> = project
+                .progress
+                .data
+                .items
+                .iter()
+                .filter(|m| m.page < self.sizes.len() && self.marks.visible(m))
+                .filter(|m| {
+                    m.pts
+                        .iter()
+                        .all(|&p| area.contains(self.to_screen(view, m.page, p)))
+                })
+                .map(|m| m.id)
+                .collect();
+            self.marks.selected.extend(inside);
+        }
+        true
+    }
+
+    pub(crate) fn draw_box_select(&self, ui: &Ui, painter: &Painter) {
+        if let Some(from) = self.marks.box_from
+            && let Some(to) = ui.input(|i| i.pointer.latest_pos())
+        {
+            let tint = theme::selection(painter.ctx());
+            painter.rect(
+                Rect::from_two_pos(from, to),
+                0.0,
+                tint.gamma_multiply(0.12),
+                Stroke::new(1.0, tint),
+                StrokeKind::Inside,
+            );
+        }
     }
 
     /// Apa yang bisa diseret dari titik layar ini.
@@ -764,6 +869,7 @@ impl Viewer {
         };
         let progress = &project.progress;
         let legend = progress.data.extra.get("legend");
+        self.marks.legend_areas.borrow_mut().clear();
         if !progress.legend_shown() {
             return;
         }
@@ -799,10 +905,15 @@ impl Viewer {
                     (PENDING, format!("Belum mulai ({fresh})")),
                 ];
             }
-            let at = legend
+            let mut at = legend
                 .map(|l| &l["pos"][page.to_string()])
                 .and_then(|p| Some([p[0].as_f64()?, p[1].as_f64()?]))
                 .unwrap_or([12.0, 12.0]);
+            if let Some((on, _, to)) = self.marks.legend_drag
+                && on == page
+            {
+                at = to;
+            }
             let origin = self.to_screen(view, page, at);
             let font = theme::body(12.0 * scale);
             let title =
@@ -827,6 +938,7 @@ impl Viewer {
                 let down = self.marks.strip.bottom() + 6.0 - area.top();
                 area = area.translate(vec2(0.0, down));
             }
+            self.marks.legend_areas.borrow_mut().push((page, area));
             painter.rect(
                 area,
                 6.0,
@@ -850,6 +962,38 @@ impl Viewer {
         ui.label("Warna");
         for (mode, label) in ColorMode::ALL {
             ui.radio_value(&mut self.marks.mode, mode, label);
+        }
+        let current = self.ribbon.settings.single_color.unwrap_or(1);
+        let mut single = current;
+        ui.horizontal(|ui| {
+            ui.label("Warna tunggal");
+            for (i, (name, hex)) in progress::SINGLE_COLORS.iter().enumerate() {
+                let dot = egui::RichText::new("⏺").color(swatch(hex));
+                if ui
+                    .selectable_label(single == i, dot)
+                    .on_hover_text(*name)
+                    .clicked()
+                {
+                    single = i;
+                }
+            }
+        });
+        if single != current {
+            self.ribbon.set_single_color(single);
+        }
+        if let Some(project) = &mut self.project {
+            let now = project.progress.legend_scale();
+            let mut scale = now;
+            ui.horizontal(|ui| {
+                ui.label("Ukuran legenda");
+                for (value, name) in [(0.75, "Kecil"), (1.0, "Biasa"), (1.5, "Besar"), (2.0, "2×")]
+                {
+                    ui.selectable_value(&mut scale, value, name);
+                }
+            });
+            if scale != now {
+                project.progress.place_legend(0, None, Some(scale));
+            }
         }
         ui.separator();
         ui.checkbox(&mut self.marks.labels, "Tanggal di gambar");

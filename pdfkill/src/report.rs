@@ -8,6 +8,7 @@ use std::path::Path;
 
 use crate::progress::{self, Marker, Progress, Shape, is_iso_date};
 use crate::takeoff::Takeoff;
+use crate::takeoff_list::{self, View};
 use crate::viewer::Viewer;
 use crate::xlsx::{self, Cell, Sheet, Style, column};
 
@@ -488,7 +489,61 @@ pub fn takeoff_sheets(takeoff: &Takeoff) -> Vec<Sheet> {
         ],
         format!("A1:L{end}"),
     );
-    vec![recap, list]
+    let mut sheets = vec![recap, list];
+    sheets.extend(
+        [
+            ("Per halaman", View::Page),
+            ("Per kelompok", View::Group),
+            ("Per lokasi", View::Location),
+        ]
+        .into_iter()
+        .filter_map(|(name, view)| section_sheet(takeoff, name, view)),
+    );
+    sheets
+}
+
+/// Rincian per bagian; `None` bila tidak ada pembagian yang berarti.
+fn section_sheet(takeoff: &Takeoff, name: &str, view: View) -> Option<Sheet> {
+    let sections = takeoff_list::sections(takeoff, view);
+    let meaningful = match view {
+        View::Group => !takeoff.data.groups.is_empty(),
+        View::Location => takeoff
+            .data
+            .measures
+            .iter()
+            .any(|m| !takeoff.location_of(m).is_empty()),
+        _ => true,
+    };
+    if sections.is_empty() || !meaningful {
+        return None;
+    }
+    let mut rows = vec![head(&["Bagian", "Item", "Kuantitas", "Satuan"])];
+    for section in sections {
+        for (_, item, amount, unit) in &section.rows {
+            rows.push(vec![
+                Cell::text(section.title.clone(), Style::Text),
+                Cell::text(item.clone(), Style::Text),
+                Cell::number(*amount, Style::Dec),
+                Cell::text(unit.label(), Style::Text),
+            ]);
+        }
+    }
+    let end = rows.len();
+    Some(plain(
+        name,
+        rows,
+        vec![24.0, 34.0, 16.0, 10.0],
+        format!("A1:D{end}"),
+    ))
+}
+
+thread_local! {
+    static PATTERN: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Pola nama berkas ekspor; kosong = bawaan.
+pub fn set_name_pattern(pattern: &str) {
+    PATTERN.with_borrow_mut(|p| pattern.clone_into(p));
 }
 
 /// Nama bawaan berkas ekspor: "<nama>-<jenis>", tanpa mengulang jenis yang sudah ada di ujung.
@@ -497,6 +552,17 @@ pub fn export_name(document: &str, kind: &str, extension: &str) -> String {
         .file_stem()
         .unwrap_or_default()
         .to_string_lossy();
+    let pattern = PATTERN.with_borrow(Clone::clone);
+    if !pattern.is_empty() {
+        let today = crate::project::iso_time(std::time::SystemTime::now());
+        let name = pattern
+            .replace("{nama}", &stem)
+            .replace("{jenis}", kind)
+            .replace("{tanggal}", &today[..10]);
+        // Tanda yang dilarang Windows di nama berkas.
+        let clean = name.replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "-");
+        return format!("{clean}.{extension}");
+    }
     if stem.to_lowercase().ends_with(kind) {
         format!("{stem}.{extension}")
     } else {
@@ -534,11 +600,7 @@ impl Viewer {
             Report::Takeoff => "takeoff",
             Report::Progress => "progres",
         };
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("Excel", &["xlsx"])
-            .set_file_name(export_name(&self.name, suffix, "xlsx"))
-            .save_file()
-        else {
+        let Some(path) = self.save_picker(suffix, "xlsx") else {
             return;
         };
         match self.export_report(report, &path) {
@@ -554,6 +616,9 @@ mod tests {
 
     #[test]
     fn export_names_do_not_repeat() {
+        set_name_pattern("{jenis}: {nama}");
+        assert_eq!(export_name("denah.pkp", "rab", "xlsx"), "rab- denah.xlsx");
+        set_name_pattern("");
         assert_eq!(
             export_name("denah.pkp", "progres", "xlsx"),
             "denah-progres.xlsx"

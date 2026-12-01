@@ -1,0 +1,196 @@
+//! Tulisan di atas halaman: nomor halaman, header dan footer, watermark.
+//!
+//! Memakai Helvetica bawaan PDF (WinAnsi), jadi tidak ada fon yang ditanam. Letak mengikuti
+//! tampilan halaman, termasuk halaman yang diputar.
+
+use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
+
+use crate::edit::{self, err};
+
+const FONT: &str = "PKHelv";
+const STATE: &str = "PKFade";
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Place {
+    TopCenter,
+    BottomCenter,
+    BottomRight,
+    /// Miring di tengah halaman, memudar.
+    Diagonal,
+}
+
+/// Lebar huruf Helvetica per 1000, spasi (32) sampai `~` (126).
+const WIDTHS: [u16; 95] = [
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
+    611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+    667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500,
+    222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+];
+
+/// Teks menjadi byte WinAnsi; huruf di luar jangkauan ditolak, bukan diganti diam-diam.
+fn encode(text: &str) -> Result<Vec<u8>, String> {
+    text.chars()
+        .map(|c| match c as u32 {
+            32..=126 | 160..=255 => Ok(c as u8),
+            _ => Err(format!(
+                "Huruf \"{c}\" tidak bisa ditulis; pakai huruf Latin biasa"
+            )),
+        })
+        .collect()
+}
+
+fn width(bytes: &[u8], size: f64) -> f64 {
+    let units: u32 = bytes
+        .iter()
+        .map(|&b| {
+            let i = (b as usize).wrapping_sub(32);
+            WIDTHS.get(i).copied().unwrap_or(556) as u32
+        })
+        .sum();
+    units as f64 * size / 1000.0
+}
+
+/// Teks sebagai string PDF heksadesimal, aman untuk kurung dan garis miring.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02X}")).collect()
+}
+
+/// Matriks dari koordinat tampilan (asal kiri bawah layar) ke koordinat PDF, beserta
+/// lebar dan tinggi tampilan.
+fn display_matrix([x0, y0, x1, y1]: [f64; 4], rotate: i64) -> ([f64; 6], f64, f64) {
+    let (w, h) = (x1 - x0, y1 - y0);
+    match rotate {
+        90 => ([0.0, 1.0, -1.0, 0.0, x1, y0], h, w),
+        180 => ([-1.0, 0.0, 0.0, -1.0, x1, y1], w, h),
+        270 => ([0.0, -1.0, 1.0, 0.0, x0, y1], h, w),
+        _ => ([1.0, 0.0, 0.0, 1.0, x0, y0], w, h),
+    }
+}
+
+/// Perintah gambar satu tulisan pada bidang tampilan `w` x `h`.
+fn drawing(bytes: &[u8], place: Place, size: f64, w: f64, h: f64) -> String {
+    const EDGE: f64 = 24.0;
+    let text = hex(bytes);
+    if place == Place::Diagonal {
+        let angle = (h / w).atan();
+        let (sin, cos) = angle.sin_cos();
+        // Dikecilkan bila lebih panjang daripada 90% diagonal.
+        let room = (w * w + h * h).sqrt() * 0.9;
+        let size = size.min(size * room / width(bytes, size).max(1.0));
+        let along = width(bytes, size) / 2.0;
+        let up = size * 0.35;
+        let x = w / 2.0 - cos * along + sin * up;
+        let y = h / 2.0 - sin * along - cos * up;
+        return format!(
+            "/{STATE} gs 0.5 g BT /{FONT} {size:.2} Tf {cos:.4} {sin:.4} {:.4} {cos:.4} {x:.2} {y:.2} Tm <{text}> Tj ET",
+            -sin
+        );
+    }
+    let long = width(bytes, size);
+    let x = match place {
+        Place::BottomRight => w - EDGE - long,
+        _ => (w - long) / 2.0,
+    };
+    let y = match place {
+        Place::TopCenter => h - EDGE - size * 0.72,
+        _ => EDGE,
+    };
+    format!("0 g BT /{FONT} {size:.2} Tf {x:.2} {y:.2} Td <{text}> Tj ET")
+}
+
+/// Tambahkan fon dan keadaan gambar ke `Resources` halaman (disalin, tidak berbagi).
+fn add_resources(doc: &mut Document, page: ObjectId) -> Result<(), String> {
+    let owned = |doc: &Document, value: Option<Object>| -> Dictionary {
+        value
+            .and_then(|v| {
+                doc.dereference(&v)
+                    .ok()
+                    .and_then(|(_, o)| o.as_dict().ok().cloned())
+            })
+            .unwrap_or_default()
+    };
+    let mut resources = owned(doc, edit::inherited(doc, page, b"Resources"));
+    let font = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+        "Encoding" => "WinAnsiEncoding",
+    });
+    let mut fonts = owned(doc, resources.get(b"Font").ok().cloned());
+    fonts.set(FONT, font);
+    resources.set("Font", fonts);
+    let mut states = owned(doc, resources.get(b"ExtGState").ok().cloned());
+    states.set(
+        STATE,
+        dictionary! { "Type" => "ExtGState", "ca" => Object::Real(0.3) },
+    );
+    resources.set("ExtGState", states);
+    doc.get_object_mut(page)
+        .and_then(Object::as_dict_mut)
+        .map_err(err)?
+        .set("Resources", resources);
+    Ok(())
+}
+
+/// Tulis `lines` (letak, teks, ukuran) di halaman `number`. `area` dan `rotate` dari halaman.
+pub fn stamp(
+    doc: &mut Document,
+    number: u32,
+    area: [f64; 4],
+    rotate: i64,
+    lines: &[(Place, String, f64)],
+) -> Result<(), String> {
+    let id = *doc
+        .get_pages()
+        .get(&number)
+        .ok_or_else(|| format!("halaman {number} tidak ada"))?;
+    let (m, w, h) = display_matrix(area, rotate);
+    let mut body = String::new();
+    for (place, text, size) in lines {
+        let bytes = encode(text)?;
+        if !bytes.is_empty() {
+            body.push_str(&format!("q {} Q\n", drawing(&bytes, *place, *size, w, h)));
+        }
+    }
+    if body.is_empty() {
+        return Ok(());
+    }
+    add_resources(doc, id)?;
+    // Isi lama dibungkus q/Q agar sisa keadaan gambarnya tidak menggeser tulisan.
+    let open = doc.add_object(Stream::new(dictionary! {}, b"q\n".to_vec()));
+    let tail = format!(
+        "\nQ\nq {} {} {} {} {:.3} {:.3} cm\n{body}Q\n",
+        m[0], m[1], m[2], m[3], m[4], m[5]
+    );
+    let close = doc.add_object(Stream::new(dictionary! {}, tail.into_bytes()));
+    let mut contents: Vec<Object> = vec![open.into()];
+    contents.extend(doc.get_page_contents(id).into_iter().map(Object::from));
+    contents.push(close.into());
+    doc.get_object_mut(id)
+        .and_then(Object::as_dict_mut)
+        .map_err(err)?
+        .set("Contents", contents);
+    Ok(())
+}
+
+/// Ganti `{n}` dengan nomor halaman dan `{N}` dengan jumlah halaman.
+pub fn fill(pattern: &str, number: u32, count: usize) -> String {
+    pattern
+        .replace("{n}", &number.to_string())
+        .replace("{N}", &count.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_rules() {
+        assert_eq!(fill("Hal {n} dari {N}", 2, 9), "Hal 2 dari 9");
+        assert!(encode("Rahasia (1) é").is_ok());
+        assert!(encode("漢").is_err());
+        // Pojok kiri bawah tampilan jatuh di pojok PDF yang benar.
+        let (m, w, h) = display_matrix([0., 0., 100., 200.], 90);
+        assert_eq!(([m[4], m[5]], w, h), ([100., 0.], 200., 100.));
+        assert!((width(b"AA", 10.0) - 13.34).abs() < 1e-9);
+    }
+}

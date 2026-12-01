@@ -1474,6 +1474,102 @@ fn foto_baca_edit() {
 }
 
 #[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_laporan() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut app = engineering();
+    click(&mut app, "Tambah item Garis");
+    tap(&mut app, [100.0, 300.0]);
+    tap(&mut app, [200.0, 300.0]);
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    click(&mut app, "Laporan");
+    for name in ["ribbon", "rab", "nama"] {
+        match name {
+            "rab" => viewer_mut(&mut app).open_rab(),
+            "nama" => viewer_mut(&mut app).open_naming(),
+            _ => {}
+        }
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        app.render()
+            .expect("render")
+            .save(folder.join(format!("{name}.png")))
+            .unwrap();
+    }
+}
+
+#[test]
+fn takeoff_commands_for_groups_measures_and_regions() {
+    use serde_json::json;
+    let mut app = app();
+    let viewer = viewer_mut(&mut app);
+    viewer
+        .execute("takeoff.set_scale", &json!({ "page": 1, "ratio": 100 }))
+        .unwrap();
+    let line = json!({ "page": 1, "kind": "linear", "points": [[10, 10], [110, 10]] });
+    viewer.execute("takeoff.add", &line).unwrap();
+    let list = viewer.execute("takeoff.measures", &json!({})).unwrap();
+    let id = list["measures"][0]["id"].as_u64().unwrap();
+    let item = list["measures"][0]["item"].as_u64().unwrap();
+
+    let set = json!({ "id": id, "height": 3, "tag": "K1" });
+    assert_eq!(
+        viewer.execute("takeoff.set_measure", &set).unwrap()["changed"],
+        true
+    );
+    let group = viewer
+        .execute("takeoff.add_group", &json!({ "name": "Dinding" }))
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let change = json!({ "id": item, "group": group, "location": "Lantai 1" });
+    viewer.execute("takeoff.set_item", &change).unwrap();
+    assert!(
+        viewer
+            .execute("takeoff.set_item", &json!({ "id": item, "group": 999 }))
+            .is_err()
+    );
+    viewer
+        .execute("takeoff.copy_pages", &json!({ "page": 1, "to": "2" }))
+        .unwrap();
+    let region = json!({ "page": 1, "points": [[0, 0], [200, 200]], "ratio": 50 });
+    viewer.execute("takeoff.add_region", &region).unwrap();
+
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/uji-takeoff.csv");
+    let _ = std::fs::remove_file(&out);
+    viewer
+        .execute("report.csv", &json!({ "path": out }))
+        .unwrap();
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(text.contains("Dinding") && text.contains("Lantai 1"));
+
+    viewer
+        .execute("takeoff.set_item", &json!({ "id": item, "price": 1000 }))
+        .unwrap();
+    for (kind, name) in [
+        ("rab", "uji-rab.xlsx"),
+        ("report", "uji-laporan.pdf"),
+        ("markup", "uji-markup.pdf"),
+        ("annotations", "uji-anotasi.pdf"),
+    ] {
+        let path = out.with_file_name(name);
+        let _ = std::fs::remove_file(&path);
+        viewer
+            .execute("report.takeoff", &json!({ "kind": kind, "path": path }))
+            .unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() > 500, "{kind}");
+    }
+    assert!(
+        viewer
+            .execute("report.takeoff", &json!({ "kind": "rab", "path": "x.pdf" }))
+            .is_err()
+    );
+}
+
+#[test]
 fn page_tools_write_new_files_only() {
     use serde_json::json;
     let mut app = app();
@@ -1481,7 +1577,7 @@ fn page_tools_write_new_files_only() {
     let before = std::fs::read(sample()).unwrap();
 
     click(&mut app, "Hapus halaman");
-    app.get_by_label("Hasilnya berkas PDF baru; berkas asli tidak diubah.");
+    app.get_by_label("Hasilnya berkas baru; berkas asli tidak diubah.");
     click(&mut app, "Batal");
     assert!(!viewer(&app).dialogs.any_open());
 
@@ -1535,6 +1631,13 @@ fn foto_dialog() {
         "gabung",
         "putar",
         "tentang",
+        "tampilan-takeoff",
+        "rincian",
+        "komponen",
+        "segitiga",
+        "ukuran-penanda",
+        "header",
+        "pangkas",
     ];
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         for name in names {
@@ -1564,6 +1667,25 @@ fn foto_dialog() {
                 "lembar" => viewer_mut(&mut app).open_sheet_setup(),
                 "gabung" => viewer_mut(&mut app).open_page_tool(PageOp::Merge),
                 "putar" => viewer_mut(&mut app).open_page_tool(PageOp::Rotate),
+                "tampilan-takeoff" => viewer_mut(&mut app).open_takeoff_options(),
+                "rincian" | "komponen" => {
+                    click(&mut app, "Tambah item Garis");
+                    tap(&mut app, [100.0, 300.0]);
+                    tap(&mut app, [200.0, 300.0]);
+                    press(&mut app, Modifiers::NONE, Key::Enter);
+                    let viewer = viewer_mut(&mut app);
+                    let data = &viewer.project.as_ref().unwrap().takeoff.data;
+                    let (measure, item) = (data.measures[0].id, data.measures[0].item_id);
+                    if name == "rincian" {
+                        viewer.open_measure_form(measure);
+                    } else {
+                        viewer.open_components(item);
+                    }
+                }
+                "segitiga" => viewer_mut(&mut app).open_triangle(),
+                "ukuran-penanda" => viewer_mut(&mut app).open_mark_size(),
+                "header" => viewer_mut(&mut app).open_page_tool(PageOp::Header),
+                "pangkas" => viewer_mut(&mut app).open_page_tool(PageOp::Crop),
                 _ => viewer_mut(&mut app).about = true,
             }
             for _ in 0..40 {

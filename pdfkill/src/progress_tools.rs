@@ -1,0 +1,372 @@
+//! Alat Progres tambahan: pilih banyak, elemen dari titik Hitung Takeoff, pecah garis
+//! menjadi dua sisi, dan ukuran penanda.
+
+use eframe::egui;
+use serde_json::{Map, Value};
+
+use crate::dialog::{self, Kind as Button, Size};
+use crate::progress::{Marker, Progress, Shape, point_extra};
+use crate::takeoff::{Kind, Point, distance, parse_length};
+use crate::viewer::{PanelTab, Viewer};
+
+/// Polyline digeser sejauh `d` ke samping (y ke bawah, normal = (-dy, dx)); sudut runcing
+/// dibatasi 2,5 kali `d`. Aturan `PDFKill/src/progress/offset.js`.
+pub fn offset(points: &[Point], d: f64) -> Vec<Point> {
+    const MITER: f64 = 2.5;
+    let mut p: Vec<Point> = Vec::new();
+    for &point in points {
+        if p.last().is_none_or(|&last| distance(last, point) > 1e-6) {
+            p.push(point);
+        }
+    }
+    if p.len() < 2 {
+        return Vec::new();
+    }
+    let normals: Vec<Point> = p
+        .windows(2)
+        .map(|w| {
+            let length = distance(w[0], w[1]);
+            [-(w[1][1] - w[0][1]) / length, (w[1][0] - w[0][0]) / length]
+        })
+        .collect();
+    let shift = |at: Point, v: Point| [at[0] + d * v[0], at[1] + d * v[1]];
+    (0..p.len())
+        .map(|i| {
+            if i == 0 {
+                return shift(p[i], normals[0]);
+            }
+            if i == p.len() - 1 {
+                return shift(p[i], normals[i - 1]);
+            }
+            let (a, b) = (normals[i - 1], normals[i]);
+            let under = 1.0 + a[0] * b[0] + a[1] * b[1];
+            if under < 1e-9 {
+                return shift(p[i], b);
+            }
+            let mut v = [(a[0] + b[0]) / under, (a[1] + b[1]) / under];
+            let length = v[0].hypot(v[1]);
+            if length > MITER {
+                v = [v[0] * MITER / length, v[1] * MITER / length];
+            }
+            shift(p[i], v)
+        })
+        .collect()
+}
+
+impl Progress {
+    /// Elemen titik di tiap tempat yang belum ditempati (satu langkah urungkan).
+    pub fn add_points(&mut self, page: usize, at: &[Point], radius: f64) -> Vec<u64> {
+        let mut fresh: Vec<Point> = Vec::new();
+        for &p in at {
+            let taken = self.point_at(page, p, radius).is_some()
+                || fresh.iter().any(|&q| distance(p, q) < radius);
+            if !taken {
+                fresh.push(p);
+            }
+        }
+        let ids: Vec<u64> = (0..fresh.len() as u64)
+            .map(|i| self.data.next_id + i)
+            .collect();
+        if ids.is_empty() {
+            return ids;
+        }
+        self.data.next_id += ids.len() as u64;
+        self.change("tambah penanda", |data| {
+            for (&id, &p) in ids.iter().zip(&fresh) {
+                data.items.push(Marker {
+                    id,
+                    page,
+                    shape: Shape::Point,
+                    pts: vec![p],
+                    date: None,
+                    st: Default::default(),
+                    label: None,
+                    extra: point_extra(radius),
+                });
+            }
+        });
+        ids
+    }
+
+    /// Ganti tiap garis terpilih dengan dua sisi berjarak `gap` (satuan PDF) yang mewarisi
+    /// tanggal dan tebalnya. Mengembalikan id garis baru.
+    pub fn split_sides(&mut self, ids: &[u64], gap: f64) -> Vec<u64> {
+        if !(gap.is_finite() && gap > 0.0) {
+            return Vec::new();
+        }
+        let mut made = Vec::new();
+        let mut replaced = Vec::new();
+        let mut next = self.data.next_id;
+        for m in &self.data.items {
+            if !ids.contains(&m.id) || m.shape != Shape::Line {
+                continue;
+            }
+            let sides: Vec<Vec<Point>> = [1.0, -1.0]
+                .iter()
+                .map(|sign| offset(&m.pts, sign * gap / 2.0))
+                .collect();
+            if sides.iter().any(|s| s.len() < 2) {
+                continue;
+            }
+            for (suffix, pts) in ["A", "B"].iter().zip(sides) {
+                let mut side = m.clone();
+                side.id = next;
+                side.pts = pts;
+                side.label = Some(format!("{} {suffix}", m.name()));
+                next += 1;
+                made.push(side);
+            }
+            replaced.push(m.id);
+        }
+        let new: Vec<u64> = made.iter().map(|m| m.id).collect();
+        if new.is_empty() {
+            return new;
+        }
+        self.data.next_id = next;
+        self.change("pecah dua sisi", |data| {
+            data.items.retain(|m| !replaced.contains(&m.id));
+            data.items.extend(made);
+        });
+        new
+    }
+
+    /// Setengah lebar titik (`r`) dan tebal garis (`w`) dalam satuan PDF; `None` tidak diubah.
+    pub fn set_size(&mut self, ids: &[u64], radius: Option<f64>, width: Option<f64>) -> bool {
+        let valid = |v: Option<f64>| v.filter(|v| v.is_finite() && *v > 0.0 && *v <= 200.0);
+        let (radius, width) = (valid(radius), valid(width));
+        self.change("ubah ukuran penanda", |data| {
+            for m in data.items.iter_mut().filter(|m| ids.contains(&m.id)) {
+                let (key, value) = match m.shape {
+                    Shape::Point => ("r", radius),
+                    Shape::Line => ("w", width),
+                    Shape::Poly => continue,
+                };
+                if let Some(value) = value {
+                    let extra: &mut Map<String, Value> = &mut m.extra;
+                    extra.insert(key.into(), value.into());
+                }
+            }
+        })
+    }
+}
+
+pub enum ProgressForm {
+    Split {
+        gap: String,
+        error: String,
+    },
+    Size {
+        radius: String,
+        width: String,
+        error: String,
+    },
+}
+
+impl Viewer {
+    fn selected_marks(&self) -> Vec<u64> {
+        self.marks.selected.iter().copied().collect()
+    }
+
+    /// Pilih penanda di halaman ini atau semua lembar; `pending` = hanya yang belum bertanggal.
+    pub(crate) fn select_marks(&mut self, all_sheets: bool, pending: bool) {
+        let page = self.page_at(self.center.1);
+        let Some(project) = &self.project else {
+            return;
+        };
+        let chosen = project
+            .progress
+            .data
+            .items
+            .iter()
+            .filter(|m| all_sheets || m.page == page)
+            .filter(|m| !pending || m.date.is_none())
+            .map(|m| m.id)
+            .collect();
+        self.show_tab(PanelTab::Progress);
+        self.marks.selected = chosen;
+        let count = self.marks.selected.len();
+        self.toast(format!("{count} penanda dipilih"), false);
+    }
+
+    /// Buat elemen titik dari titik Hitung Takeoff di halaman `page`.
+    pub(crate) fn marks_from_count(&mut self, page: usize) -> usize {
+        let Some(&(w, h)) = self.sizes.get(page) else {
+            return 0;
+        };
+        let Some(project) = &mut self.project else {
+            return 0;
+        };
+        let takeoff = &project.takeoff;
+        let points: Vec<Point> = takeoff
+            .data
+            .measures
+            .iter()
+            .filter(|m| m.page == page && !m.deduct)
+            .filter(|m| {
+                let item = takeoff.item(m.item_id);
+                item.is_some_and(|i| i.kind == Kind::Count && !i.hidden)
+            })
+            .flat_map(|m| m.pts.iter().copied())
+            .collect();
+        let radius = project.progress.auto_radius(page, (w as f64, h as f64));
+        let ids = project.progress.add_points(page, &points, radius);
+        if !ids.is_empty() {
+            project.progress.set_shown(true);
+        }
+        let count = ids.len();
+        self.marks.selected = ids.into_iter().collect();
+        count
+    }
+
+    pub(crate) fn take_count_points(&mut self) {
+        let page = self.page_at(self.center.1);
+        self.show_tab(PanelTab::Progress);
+        match self.marks_from_count(page) {
+            0 => self.toast("Tidak ada titik Hitung baru di halaman ini".into(), false),
+            count => self.toast(format!("{count} elemen dibuat dari titik Hitung"), true),
+        }
+    }
+
+    /// Pecah garis terpilih; `metres` = jarak nyata antara kedua sisi.
+    pub(crate) fn split_marks(&mut self, ids: &[u64], metres: f64) -> Result<usize, String> {
+        let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+        let page = project
+            .progress
+            .data
+            .items
+            .iter()
+            .find(|m| ids.contains(&m.id) && m.shape == Shape::Line)
+            .map(|m| m.page)
+            .ok_or("Pilih penanda garis dulu")?;
+        let scale = project
+            .takeoff
+            .scale_of(page)
+            .ok_or("Atur skala halaman ini dulu")?;
+        let made = project.progress.split_sides(ids, metres / scale);
+        let count = made.len();
+        self.marks.selected = made.into_iter().collect();
+        Ok(count)
+    }
+
+    pub(crate) fn open_split(&mut self) {
+        self.progress_form = Some(ProgressForm::Split {
+            gap: "0,15 m".into(),
+            error: String::new(),
+        });
+    }
+
+    pub(crate) fn open_mark_size(&mut self) {
+        self.progress_form = Some(ProgressForm::Size {
+            radius: String::new(),
+            width: String::new(),
+            error: String::new(),
+        });
+    }
+
+    pub(crate) fn progress_tool_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut form) = self.progress_form.take() else {
+            return;
+        };
+        let (mut apply, mut cancel) = (false, false);
+        let title = match form {
+            ProgressForm::Split { .. } => "Pecah jadi dua sisi",
+            ProgressForm::Size { .. } => "Ukuran penanda",
+        };
+        let selected = self.marks.selected.len();
+        let response = dialog::show(ctx, "alat-progres", Size::Small, title, |ui| {
+            dialog::text(ui, &format!("{selected} penanda terpilih."));
+            let error = match &mut form {
+                ProgressForm::Split { gap, error } => {
+                    ui.label("Jarak antar sisi");
+                    let field = dialog::wide_field(ui, gap, "mis. 15 cm");
+                    dialog::autofocus(ui, &field);
+                    error
+                }
+                ProgressForm::Size {
+                    radius,
+                    width,
+                    error,
+                } => {
+                    ui.label("Setengah lebar titik (kosong = tetap)");
+                    dialog::wide_field(ui, radius, "mis. 4");
+                    ui.label("Tebal garis (kosong = tetap)");
+                    dialog::wide_field(ui, width, "mis. 3");
+                    error
+                }
+            };
+            apply |= dialog::enter(ui);
+            dialog::error(ui, error);
+            dialog::footer(
+                ui,
+                |_| {},
+                |ui| {
+                    apply |= dialog::button(ui, Button::Primary, "Terapkan").clicked();
+                    cancel = dialog::button(ui, Button::Text, "Batal").clicked();
+                },
+            );
+        });
+        if cancel || response.should_close() {
+            return;
+        }
+        if apply {
+            let ids = self.selected_marks();
+            let result = match &form {
+                ProgressForm::Split { gap, .. } => {
+                    parse_length(gap).and_then(|m| match self.split_marks(&ids, m)? {
+                        0 => Err("Tidak ada garis yang bisa dipecah".into()),
+                        _ => Ok(()),
+                    })
+                }
+                ProgressForm::Size { radius, width, .. } => {
+                    let number = |text: &str| text.trim().replace(',', ".").parse::<f64>().ok();
+                    let (radius, width) = (number(radius), number(width));
+                    let changed = self
+                        .project
+                        .as_mut()
+                        .is_some_and(|p| p.progress.set_size(&ids, radius, width));
+                    changed
+                        .then_some(())
+                        .ok_or_else(|| "Tidak ada yang berubah; pilih titik atau garis".to_owned())
+                }
+            };
+            match result {
+                Ok(()) => return,
+                Err(message) => match &mut form {
+                    ProgressForm::Split { error, .. } | ProgressForm::Size { error, .. } => {
+                        *error = message;
+                    }
+                },
+            }
+        }
+        self.progress_form = Some(form);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn points_split_and_size() {
+        let mut p = Progress::default();
+        let ids = p.add_points(0, &[[10., 10.], [11., 10.], [50., 50.]], 5.0);
+        assert_eq!(ids.len(), 2);
+        assert!(p.add_points(0, &[[10., 10.]], 5.0).is_empty());
+
+        let line = p
+            .add(0, Shape::Line, vec![[0., 0.], [10., 0.]], Map::new(), None)
+            .unwrap();
+        let sides = p.split_sides(&[line, ids[0]], 4.0);
+        assert_eq!(sides.len(), 2);
+        assert!(p.marker(line).is_none());
+        assert_eq!(p.marker(sides[0]).unwrap().pts, [[0., 2.], [10., 2.]]);
+        assert_eq!(p.marker(sides[1]).unwrap().pts, [[0., -2.], [10., -2.]]);
+
+        assert!(p.set_size(&[ids[0], sides[0]], Some(7.0), Some(3.0)));
+        assert_eq!(p.marker(ids[0]).unwrap().extra["r"], 7.0);
+        assert_eq!(p.marker(sides[0]).unwrap().extra["w"], 3.0);
+        p.undo();
+        p.undo();
+        assert!(p.marker(line).is_some());
+    }
+}

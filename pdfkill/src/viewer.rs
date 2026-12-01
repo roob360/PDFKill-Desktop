@@ -14,13 +14,16 @@ use hayro::kurbo;
 use crate::control;
 use crate::measure::{Drawing, Projection, Tool};
 use crate::panel::{Dialogs, Toast};
+use crate::progress_tools::ProgressForm;
 use crate::progress_view::ProgressView;
 use crate::project::{self, Opened};
 use crate::recovery;
 use crate::render::Region;
+use crate::report_tools::ReportForm;
 use crate::ribbon::Ribbon;
 use crate::sidebar::Sidebar;
 use crate::snap::{Kind, SnapIndex};
+use crate::takeoff_tools::TakeoffState;
 use crate::theme::{self, color, palette};
 use crate::timing;
 use crate::worker::{self, Job, Reply, Request};
@@ -116,6 +119,9 @@ pub struct Viewer {
     pub(crate) ribbon: Ribbon,
     pub(crate) drawing: Drawing,
     pub(crate) dialogs: Dialogs,
+    pub(crate) takeoff_state: TakeoffState,
+    pub(crate) progress_form: Option<ProgressForm>,
+    pub(crate) report_form: Option<ReportForm>,
     /// Server kendali luar; `None` bila tidak diminta.
     pub(crate) control: Option<control::Server>,
     pub(crate) toast: Option<Toast>,
@@ -163,6 +169,8 @@ pub struct Viewer {
     pub(crate) diagnostics: bool,
     document: u64,
     pub(crate) snap_on: bool,
+    pub(crate) ortho_on: bool,
+    pub(crate) polar_on: bool,
     pub(crate) snaps: HashMap<usize, Arc<SnapIndex>>,
     pub(crate) analyzing: Option<usize>,
     pub(crate) find: Find,
@@ -183,6 +191,9 @@ impl Viewer {
             ribbon,
             drawing: Drawing::default(),
             dialogs: Dialogs::default(),
+            takeoff_state: TakeoffState::default(),
+            progress_form: None,
+            report_form: None,
             control: None,
             toast: None,
             right_panel: true,
@@ -218,6 +229,8 @@ impl Viewer {
             last_render: None,
             document: 0,
             snap_on: true,
+            ortho_on: false,
+            polar_on: false,
             snaps: HashMap::new(),
             analyzing: None,
             find: Find::default(),
@@ -245,6 +258,9 @@ impl Viewer {
         self.marks = ProgressView::default();
         self.drawing = Drawing::default();
         self.dialogs = Dialogs::default();
+        self.takeoff_state = TakeoffState::default();
+        self.progress_form = None;
+        self.report_form = None;
         self.toast = None;
         self.recoverable = None;
         self.recorded = None;
