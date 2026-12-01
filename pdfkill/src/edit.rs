@@ -1,6 +1,6 @@
 //! Tulis balik PDF dengan `lopdf`: hapus, putar halaman, tambah anotasi. Gabung ada di `merge.rs`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use lopdf::{Document, Object, ObjectId, Stream, dictionary};
 
@@ -55,9 +55,44 @@ pub fn delete(doc: &mut Document, numbers: &[u32]) -> Result<()> {
     if numbers.len() >= doc.get_pages().len() {
         return Err("tidak boleh menghapus semua halaman".into());
     }
+    let pages = doc.get_pages();
+    let gone = numbers
+        .iter()
+        .filter_map(|n| pages.get(n).map(|&id| (id, None)))
+        .collect();
+    // Lebih dulu: `delete_pages` hanya membuang rujukannya dan menyisakan tujuan rusak.
+    retarget(doc, &gone);
     doc.delete_pages(numbers);
     doc.prune_objects();
     Ok(())
+}
+
+/// Alihkan tujuan bookmark dan tautan: ke halaman pengganti, atau kosong bila halamannya dibuang.
+pub(crate) fn retarget(doc: &mut Document, pages: &HashMap<ObjectId, Option<ObjectId>>) {
+    fn walk(object: &mut Object, pages: &HashMap<ObjectId, Option<ObjectId>>) {
+        match object {
+            Object::Array(items) => {
+                // Tujuan = [halaman /XYZ ...] atau [halaman /Fit... ...].
+                let target = match items.as_slice() {
+                    [Object::Reference(page), Object::Name(fit), ..]
+                        if fit == b"XYZ" || fit.starts_with(b"Fit") =>
+                    {
+                        pages.get(page).copied()
+                    }
+                    _ => None,
+                };
+                match target {
+                    Some(Some(new)) => items[0] = new.into(),
+                    Some(None) => *object = Object::Null,
+                    None => items.iter_mut().for_each(|o| walk(o, pages)),
+                }
+            }
+            Object::Dictionary(dict) => dict.iter_mut().for_each(|(_, o)| walk(o, pages)),
+            Object::Stream(stream) => stream.dict.iter_mut().for_each(|(_, o)| walk(o, pages)),
+            _ => {}
+        }
+    }
+    doc.objects.values_mut().for_each(|o| walk(o, pages));
 }
 
 /// Anotasi kotak merah dengan tampilan (AP) sendiri agar tampil di semua pembaca.
@@ -149,6 +184,29 @@ mod tests {
             270
         );
         assert!(rotate(&mut sample(1, 300), 1, 45).is_err());
+    }
+
+    #[test]
+    fn destinations_follow_deleted_and_replaced_pages() {
+        let mut doc = sample(3, 300);
+        let [one, two, three] = [1, 2, 3].map(|n| page_id(&doc, n).unwrap());
+        let to = |page: ObjectId| Object::Array(vec![page.into(), "Fit".into()]);
+        let dead = doc.add_object(dictionary! { "Dest" => to(two) });
+        // Tujuan lewat aksi, dengan lariknya sebagai objek sendiri.
+        let shared = doc.add_object(to(three));
+        let live =
+            doc.add_object(dictionary! { "A" => dictionary! { "S" => "GoTo", "D" => shared } });
+        let root = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+        let catalog = doc.get_object_mut(root).unwrap().as_dict_mut().unwrap();
+        catalog.set("Uji", vec![dead.into(), live.into()]);
+
+        delete(&mut doc, &[2]).unwrap();
+        let dest = doc.get_dictionary(dead).unwrap().get(b"Dest").unwrap();
+        assert!(matches!(dest, Object::Null));
+        assert_eq!(doc.get_object(shared).unwrap(), &to(three));
+
+        retarget(&mut doc, &HashMap::from([(three, Some(one))]));
+        assert_eq!(doc.get_object(shared).unwrap(), &to(one));
     }
 
     #[test]

@@ -559,6 +559,7 @@ pub fn apply(pdf: &[u8], form: &PageForm) -> Result<(Vec<u8>, Vec<Source>), Stri
                 .get(at)
                 .or_else(|| added.first())
                 .ok_or("PDF revisi tidak punya halaman")?;
+            edit::retarget(&mut doc, &[(ids[at], Some(new))].into());
             ids[at] = new;
             arrange(&mut doc, &ids)?;
             doc.prune_objects();
