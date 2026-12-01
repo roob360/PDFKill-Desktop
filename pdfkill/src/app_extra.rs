@@ -1,0 +1,519 @@
+//! Pemakaian harian: terakhir dibuka dan posisi per dokumen, Pengaturan, palet perintah,
+//! daftar pintasan, cetak, mode fokus, serta alat seret di mode Baca (pilih teks, salin
+//! area sebagai gambar, zoom area).
+
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use eframe::egui::{self, CursorIcon, Key, Painter, Rect, Stroke, StrokeKind, Ui};
+
+use crate::dialog::{self, Kind as Button, Size};
+use crate::dock::{self, Action};
+use crate::measure::Projection;
+use crate::viewer::{Mode, Viewer};
+use crate::worker::{Grab, Request};
+use crate::{markup_export, pdf_export, theme};
+
+/// Alat yang memakai seretan kotak di atas halaman.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum DragTool {
+    Text,
+    Image,
+    Zoom,
+}
+
+pub enum AppForm {
+    Settings,
+    Palette { query: String },
+    Shortcuts,
+    Print,
+}
+
+/// Yang dicetak selain dokumen.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum PrintWith {
+    Plain,
+    Takeoff,
+    Progress,
+}
+
+/// Daftar terbaru di depan, tanpa kembar, paling banyak `limit`.
+pub fn remember<T>(list: &mut Vec<T>, entry: T, same: impl Fn(&T) -> bool, limit: usize) {
+    list.retain(|e| !same(e));
+    list.insert(0, entry);
+    list.truncate(limit);
+}
+
+/// (nama alat, mode, tindakan) semua alat yang sudah bisa dipakai.
+pub fn palette_entries() -> Vec<(&'static str, Mode, Action)> {
+    let mut found: Vec<(&str, Mode, Action)> = Vec::new();
+    for mode in [Mode::Engineering, Mode::Edit, Mode::Read] {
+        for group in dock::groups(mode) {
+            for tool in group.tools {
+                if let Some(action) = tool.action
+                    && !found.iter().any(|(_, _, a)| *a == action)
+                {
+                    found.push((tool.label, mode, action));
+                }
+            }
+        }
+    }
+    found
+}
+
+pub fn palette_matches(label: &str, query: &str) -> bool {
+    let label = label.to_lowercase();
+    query
+        .to_lowercase()
+        .split_whitespace()
+        .all(|word| label.contains(word))
+}
+
+const SHORTCUTS: [(&str, &str); 18] = [
+    ("Ctrl O", "Buka berkas"),
+    ("Ctrl S", "Simpan proyek"),
+    ("Ctrl P", "Cetak"),
+    ("Ctrl K", "Palet perintah"),
+    ("Ctrl ,", "Pengaturan"),
+    ("Ctrl 1 / 2 / 3", "Mode Baca, Edit, Engineering"),
+    ("Ctrl F", "Cari teks"),
+    ("Ctrl + / - / 0", "Perbesar, perkecil, pas halaman"),
+    ("Ctrl Z / Y", "Urungkan, ulangi"),
+    ("Ctrl A", "Pilih semua penanda progres"),
+    ("F11", "Mode fokus"),
+    ("F9", "Snap"),
+    ("V", "Pilih"),
+    ("C L A G O B", "Hitung, Garis, Luas, Ruas, Lingkaran, Busur"),
+    ("M J I N", "Jarak, jari-jari, diameter, sudut"),
+    ("D", "Deduct"),
+    ("Enter / Esc", "Selesai menggambar / batal"),
+    ("Shift + seret", "Pilih penanda dengan kotak"),
+];
+
+const LICENSES: &str = "egui, eframe (MIT/Apache-2.0), hayro (MIT/Apache-2.0), lopdf (MIT), \
+                        rfd (MIT), serde (MIT/Apache-2.0), sha2 (MIT/Apache-2.0).";
+
+pub fn license_note() -> &'static str {
+    LICENSES
+}
+
+impl Viewer {
+    /// Catat halaman dan zoom dokumen yang sedang terbuka.
+    pub(crate) fn remember_position(&mut self) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        if self.sizes.is_empty() {
+            return;
+        }
+        let path = project.source_path.clone();
+        let (page, zoom) = (self.page_at(self.center.1), self.zoom);
+        self.ribbon.remember_position(path, page, zoom);
+    }
+
+    /// Dipanggil saat dokumen siap: catat di "terakhir dibuka" dan kembali ke posisi lama.
+    pub(crate) fn document_ready(&mut self) {
+        let Some(path) = self.project.as_ref().map(|p| p.source_path.clone()) else {
+            return;
+        };
+        let saved = self
+            .ribbon
+            .settings
+            .positions
+            .iter()
+            .find(|(p, _, _)| *p == path)
+            .map(|&(_, page, zoom)| (page, zoom));
+        self.ribbon.remember_recent(path);
+        if let Some((page, zoom)) = saved
+            && page < self.sizes.len()
+            && zoom.is_finite()
+        {
+            self.resume = Some((page, zoom.clamp(0.02, 40.0)));
+        }
+    }
+
+    pub(crate) fn recent_list(&mut self, ui: &mut Ui) {
+        let recent: Vec<PathBuf> = self
+            .ribbon
+            .settings
+            .recent
+            .iter()
+            .filter(|p| p.exists())
+            .cloned()
+            .collect();
+        if recent.is_empty() {
+            return;
+        }
+        ui.add_space(theme::tokens::SPACE_4);
+        ui.label(
+            egui::RichText::new("Terakhir dibuka").font(theme::strong(theme::tokens::FONT_HEADING)),
+        );
+        let mut chosen = None;
+        for path in recent {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let button = egui::Button::new(name.as_ref()).frame(false);
+            if ui
+                .add(button)
+                .on_hover_text(path.display().to_string())
+                .clicked()
+            {
+                chosen = Some(path.clone());
+            }
+        }
+        if let Some(path) = chosen {
+            self.request_open(path);
+        }
+    }
+
+    pub(crate) fn zoom_to(&mut self, percent: f64) {
+        // Sama dengan angka yang ditampilkan di pil bawah.
+        let target = percent / 75.0;
+        let factor = target / self.zoom;
+        self.zoom_around(egui::Vec2::ZERO, factor);
+    }
+
+    pub(crate) fn fit_width(&mut self) {
+        let page = self.page_at(self.center.1);
+        let Some(&(w, _)) = self.sizes.get(page) else {
+            return;
+        };
+        let view = self.canvas_rect.width() - self.left_inset() - self.right_inset();
+        let target = f64::from(view.max(100.0)) * 0.96 / f64::from(w);
+        let factor = target / self.zoom;
+        self.zoom_around(egui::Vec2::ZERO, factor);
+    }
+
+    pub(crate) fn set_drag_tool(&mut self, tool: DragTool) {
+        self.drag_tool = (self.drag_tool != Some(tool)).then_some(tool);
+        self.drag_from = None;
+    }
+
+    /// `true` selama alat seret aktif: kanvas tidak digeser dan alat ukur tidak dipakai.
+    pub(crate) fn drag_input(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        view: &Projection,
+    ) -> bool {
+        let Some(tool) = self.drag_tool else {
+            return false;
+        };
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        }
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            self.drag_from = ui.input(|i| i.pointer.press_origin());
+        }
+        if !response.drag_stopped() {
+            return true;
+        }
+        let (Some(from), Some(to)) = (self.drag_from.take(), response.interact_pointer_pos())
+        else {
+            return true;
+        };
+        let Some((page, a)) = self.locate(view, from) else {
+            return true;
+        };
+        // Kotak dibatasi pada halaman tempat seretan dimulai.
+        let (x, y) = view.document(to);
+        let (w, h) = self.sizes[page];
+        let b = [
+            (x + f64::from(w) / 2.0).clamp(0.0, f64::from(w)),
+            (y - self.tops[page]).clamp(0.0, f64::from(h)),
+        ];
+        let rect = [
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[0].max(b[0]),
+            a[1].max(b[1]),
+        ];
+        if rect[2] - rect[0] < 2.0 || rect[3] - rect[1] < 2.0 {
+            return true;
+        }
+        match tool {
+            DragTool::Zoom => {
+                let area = self.canvas_rect;
+                let target = f64::from(area.width() - self.left_inset() - self.right_inset())
+                    / (rect[2] - rect[0]);
+                let target = target.min(f64::from(area.height()) / (rect[3] - rect[1]));
+                self.center = (
+                    (rect[0] + rect[2]) / 2.0 - f64::from(w) / 2.0,
+                    self.tops[page] + (rect[1] + rect[3]) / 2.0,
+                );
+                let factor = target * 0.96 / self.zoom;
+                self.zoom_around(egui::Vec2::ZERO, factor);
+                self.drag_tool = None;
+            }
+            DragTool::Text => self.send(Request::Grab(page, rect, Grab::Text)),
+            DragTool::Image => self.send(Request::Grab(page, rect, Grab::Image)),
+        }
+        true
+    }
+
+    pub(crate) fn draw_drag_box(&self, ui: &Ui, painter: &Painter) {
+        if let Some(from) = self.drag_from
+            && let Some(to) = ui.input(|i| i.pointer.latest_pos())
+        {
+            let tint = theme::selection(painter.ctx());
+            painter.rect(
+                Rect::from_two_pos(from, to),
+                0.0,
+                tint.gamma_multiply(0.12),
+                Stroke::new(1.0, tint),
+                StrokeKind::Inside,
+            );
+        }
+    }
+
+    pub(crate) fn toggle_focus_mode(&mut self) {
+        self.focus_mode = !self.focus_mode;
+        if self.focus_mode {
+            self.toast("Mode fokus; F11 atau Esc untuk kembali".into(), false);
+        }
+    }
+
+    pub(crate) fn open_app_form(&mut self, form: AppForm) {
+        self.app_form = Some(form);
+    }
+
+    /// Salinan sementara dibuka di penampil PDF bawaan untuk dicetak dari sana.
+    pub(crate) fn print_copy(&mut self, with: PrintWith) -> Result<PathBuf, String> {
+        let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+        let folder = std::env::temp_dir().join("PDFKill-Rust");
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let stem = Path::new(&self.name).file_stem().unwrap_or_default();
+        let path = folder.join(format!("{}-cetak-{stamp}.pdf", stem.to_string_lossy()));
+        match with {
+            PrintWith::Plain => {
+                std::fs::write(&path, project.pdf.as_slice()).map_err(|e| e.to_string())?;
+            }
+            PrintWith::Takeoff => {
+                let pages = markup_export::drawings(&project.takeoff);
+                let bytes = pdf_export::burn(&project.pdf, &pages)?;
+                std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+            }
+            PrintWith::Progress => {
+                self.export_progress_pdf(&path)?;
+            }
+        }
+        Ok(path)
+    }
+
+    fn print(&mut self, with: PrintWith) {
+        let opened = self.print_copy(with).and_then(|path| {
+            // Tanpa shell, jadi nama berkas tidak pernah ditafsirkan sebagai perintah.
+            std::process::Command::new("explorer.exe")
+                .arg(&path)
+                .spawn()
+                .map_err(|e| e.to_string())
+        });
+        match opened {
+            Ok(_) => self.toast("Dibuka di penampil PDF; cetak dari sana".into(), false),
+            Err(error) => self.toast(error, false),
+        }
+    }
+
+    pub(crate) fn app_shortcuts(&mut self, ctx: &egui::Context) {
+        let command = |key| ctx.input(|i| i.modifiers.command && i.key_pressed(key));
+        if command(Key::K) {
+            self.open_app_form(AppForm::Palette {
+                query: String::new(),
+            });
+        }
+        if command(Key::Comma) {
+            self.open_app_form(AppForm::Settings);
+        }
+        if command(Key::P) && !self.sizes.is_empty() {
+            self.open_app_form(AppForm::Print);
+        }
+        if ctx.input(|i| !i.modifiers.command && i.key_pressed(Key::F1)) {
+            self.open_app_form(AppForm::Shortcuts);
+        }
+        if ctx.input(|i| i.key_pressed(Key::F11)) {
+            self.toggle_focus_mode();
+        }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            if self.drag_tool.take().is_some() {
+                self.drag_from = None;
+            } else if self.focus_mode {
+                self.focus_mode = false;
+            }
+        }
+    }
+
+    pub(crate) fn app_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut form) = self.app_form.take() else {
+            return;
+        };
+        let open = match &mut form {
+            AppForm::Settings => self.settings_form(ctx),
+            AppForm::Palette { query } => self.palette_form(ctx, query),
+            AppForm::Shortcuts => shortcuts_form(ctx),
+            AppForm::Print => self.print_form(ctx),
+        };
+        // Dialog lain bisa dibuka dari dalam dialog ini.
+        if open && self.app_form.is_none() {
+            self.app_form = Some(form);
+        }
+    }
+
+    fn settings_form(&mut self, ctx: &egui::Context) -> bool {
+        let mut look = self.ribbon.settings.theme;
+        let mut start = self.ribbon.settings.start_mode;
+        let before = (look, start);
+        let (mut done, mut naming, mut help) = (false, false, false);
+        let has_document = self.project.is_some();
+        let response = dialog::show(ctx, "pengaturan", Size::Medium, "Pengaturan", |ui| {
+            dialog::text(ui, "Tema");
+            let themes = [(0, "Ikuti Windows"), (1, "Terang"), (2, "Gelap")];
+            dialog::choices(ui, &mut look, &themes);
+            dialog::text(ui, "Mode saat PDF dibuka");
+            let modes = [(0, "Tetap"), (1, "Baca"), (2, "Edit"), (3, "Engineering")];
+            dialog::choices(ui, &mut start, &modes);
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(has_document, |ui| {
+                    naming = dialog::button(ui, Button::Plain, "Nama ekspor…").clicked();
+                });
+                help = dialog::button(ui, Button::Plain, "Pintasan…").clicked();
+            });
+            dialog::footer(
+                ui,
+                |_| {},
+                |ui| done = dialog::button(ui, Button::Primary, "Selesai").clicked(),
+            );
+        });
+        if (look, start) != before {
+            self.ribbon.set_preferences(look, start);
+            theme::set_preference(ctx, look);
+        }
+        if naming {
+            self.open_naming();
+            return false;
+        }
+        if help {
+            self.open_app_form(AppForm::Shortcuts);
+            return false;
+        }
+        !(done || response.should_close())
+    }
+
+    fn palette_form(&mut self, ctx: &egui::Context, query: &mut String) -> bool {
+        let has_document = !self.sizes.is_empty();
+        let found: Vec<(&str, Mode, Action)> = palette_entries()
+            .into_iter()
+            .filter(|(label, _, _)| palette_matches(label, query))
+            .collect();
+        let mut chosen = None;
+        let response = dialog::show(ctx, "palet", Size::Medium, "Palet perintah", |ui| {
+            let field = dialog::wide_field(ui, query, "Ketik nama alat, lalu Enter");
+            dialog::autofocus(ui, &field);
+            let enter = ui.input(|i| i.key_pressed(Key::Enter));
+            if !has_document {
+                dialog::caption(ui, "Buka dokumen dulu.");
+            }
+            egui::ScrollArea::vertical()
+                .max_height(280.0)
+                .show(ui, |ui| {
+                    for (i, &(label, mode, action)) in found.iter().enumerate() {
+                        let text = format!("{label}  ·  {mode:?}");
+                        let row =
+                            ui.add_enabled(has_document, egui::Button::new(text).frame(false));
+                        if row.clicked() || (i == 0 && enter && has_document) {
+                            chosen = Some((mode, action));
+                        }
+                    }
+                });
+        });
+        if let Some((mode, action)) = chosen {
+            self.set_mode(mode);
+            self.run(ctx, action);
+            return false;
+        }
+        !response.should_close()
+    }
+
+    fn print_form(&mut self, ctx: &egui::Context) -> bool {
+        let Some(project) = &self.project else {
+            return false;
+        };
+        let takeoff = !project.takeoff.data.measures.is_empty();
+        let progress = !project.progress.data.items.is_empty();
+        let (mut chosen, mut cancel) = (None, false);
+        let response = dialog::show(ctx, "cetak", Size::Medium, "Cetak", |ui| {
+            dialog::text(
+                ui,
+                "Salinan sementara dibuka di penampil PDF; cetak dari sana.",
+            );
+            ui.horizontal(|ui| {
+                if dialog::button(ui, Button::Plain, "Dokumen saja").clicked() {
+                    chosen = Some(PrintWith::Plain);
+                }
+                ui.add_enabled_ui(takeoff, |ui| {
+                    if dialog::button(ui, Button::Plain, "Dengan takeoff").clicked() {
+                        chosen = Some(PrintWith::Takeoff);
+                    }
+                });
+                ui.add_enabled_ui(progress, |ui| {
+                    if dialog::button(ui, Button::Plain, "Dengan progres").clicked() {
+                        chosen = Some(PrintWith::Progress);
+                    }
+                });
+            });
+            dialog::footer(
+                ui,
+                |_| {},
+                |ui| cancel = dialog::button(ui, Button::Text, "Batal").clicked(),
+            );
+        });
+        if let Some(with) = chosen {
+            self.print(with);
+            return false;
+        }
+        !(cancel || response.should_close())
+    }
+}
+
+fn shortcuts_form(ctx: &egui::Context) -> bool {
+    let mut close = false;
+    let response = dialog::show(ctx, "pintasan", Size::Medium, "Pintasan", |ui| {
+        egui::ScrollArea::vertical()
+            .max_height(360.0)
+            .show(ui, |ui| {
+                for (keys, what) in SHORTCUTS {
+                    ui.horizontal(|ui| {
+                        ui.add_sized([130.0, 18.0], egui::Label::new(keys));
+                        dialog::text(ui, what);
+                    });
+                }
+            });
+        dialog::footer(
+            ui,
+            |_| {},
+            |ui| close = dialog::button(ui, Button::Primary, "Tutup").clicked(),
+        );
+    });
+    !(close || response.should_close())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_list_and_palette() {
+        let mut list = vec!["a", "b", "c"];
+        remember(&mut list, "b", |e| *e == "b", 3);
+        assert_eq!(list, ["b", "a", "c"]);
+        remember(&mut list, "d", |e| *e == "d", 3);
+        assert_eq!(list, ["d", "b", "a"]);
+
+        let entries = palette_entries();
+        assert!(entries.iter().any(|(l, _, _)| *l == "Kalibrasi skala"));
+        assert!(entries.iter().any(|(l, _, _)| *l == "Watermark"));
+        assert!(palette_matches("Kalibrasi skala", "skala kal"));
+        assert!(!palette_matches("Kalibrasi skala", "watermark"));
+    }
+}

@@ -1043,7 +1043,10 @@ impl Viewer {
 
     /// Pintasan mode Engineering. `true` bila Esc sudah dipakai.
     pub(crate) fn measure_keys(&mut self, ctx: &egui::Context) -> bool {
-        if ctx.egui_wants_keyboard_input() || self.dialogs.any_open() || self.recoverable.is_some()
+        if ctx.egui_wants_keyboard_input()
+            || self.dialogs.any_open()
+            || self.app_form.is_some()
+            || self.recoverable.is_some()
         {
             return false;
         }

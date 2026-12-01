@@ -35,6 +35,8 @@ pub enum Request {
     Thumbs(Vec<usize>, f32),
     /// Siapkan snap untuk satu halaman.
     Analyze(usize),
+    /// Teks atau gambar dari kotak (koordinat tampilan) di satu halaman.
+    Grab(usize, [f64; 4], Grab),
     /// Cari mulai halaman `from`, berputar sampai semua halaman.
     Find {
         id: u64,
@@ -53,7 +55,15 @@ struct Search {
     left: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Grab {
+    Text,
+    Image,
+}
+
 pub enum Reply {
+    GrabbedText(String),
+    GrabbedImage(egui::ColorImage),
     Opened {
         sizes: Vec<(f32, f32)>,
         elapsed: Duration,
@@ -131,6 +141,7 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
         let mut done: Option<Job> = None;
         let interpreter = InterpreterCache::new();
         let mut analyze: Option<usize> = None;
+        let mut grab: Option<(usize, [f64; 4], Grab)> = None;
         let mut thumbs: Vec<usize> = Vec::new();
         let mut thumb_density = 1.0;
         let mut thumb_done: Option<usize> = None;
@@ -138,8 +149,11 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
 
         'document: loop {
             // Tunggu bila antrean kosong, lalu ambil semua permintaan yang menumpuk.
-            let idle =
-                queue.is_empty() && analyze.is_none() && thumbs.is_empty() && search.is_none();
+            let idle = queue.is_empty()
+                && analyze.is_none()
+                && grab.is_none()
+                && thumbs.is_empty()
+                && search.is_none();
             let mut incoming = if idle {
                 match requests.recv() {
                     Ok(request) => Some(request),
@@ -168,6 +182,7 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                         queue.retain(|job| Some(*job) != done);
                     }
                     Request::Analyze(page) => analyze = Some(page),
+                    Request::Grab(page, rect, what) => grab = Some((page, rect, what)),
                     Request::Thumbs(wanted, density) => {
                         thumbs = wanted;
                         // Yang baru saja dikirim belum sempat diterima UI.
@@ -185,6 +200,48 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                     Request::StopFind => search = None,
                     Request::Close => break 'document,
                 }
+            }
+
+            if let Some((number, [x0, y0, x1, y1], what)) = grab.take()
+                && let Some(page) = pages.get(number)
+            {
+                match what {
+                    Grab::Text => {
+                        let content = extract::page_content(page, &interpreter, &settings);
+                        let inside: Vec<_> = content
+                            .chars
+                            .into_iter()
+                            .filter(|c| {
+                                let x = (c.origin.x + c.end.x) / 2.0;
+                                // Titik acuan di garis dasar; huruf berada di atasnya.
+                                let y = c.origin.y - c.size * 0.3;
+                                (x0..=x1).contains(&x) && (y0..=y1).contains(&y)
+                            })
+                            .collect();
+                        let (text, _) = extract::plain_text(&inside);
+                        send(Reply::GrabbedText(text.into_iter().collect()));
+                    }
+                    Grab::Image => {
+                        // Tiga kali ukuran halaman, dibatasi agar tidak memakan memori.
+                        let (w, h) = ((x1 - x0) as f32, (y1 - y0) as f32);
+                        let scale = 3.0_f32.min(4096.0 / w.max(h).max(1.0));
+                        let region = Region {
+                            x: (x0 as f32 * scale) as u32,
+                            y: (y0 as f32 * scale) as u32,
+                            w: (w * scale).max(1.0) as u16,
+                            h: (h * scale).max(1.0) as u16,
+                        };
+                        if let Ok(pixmap) = render_region(page, &cache, &settings, scale, region) {
+                            send(Reply::GrabbedImage(
+                                egui::ColorImage::from_rgba_premultiplied(
+                                    [region.w as usize, region.h as usize],
+                                    pixmap.data_as_u8_slice(),
+                                ),
+                            ));
+                        }
+                    }
+                }
+                continue;
             }
 
             if queue.is_empty() {

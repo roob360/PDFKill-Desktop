@@ -5,6 +5,7 @@ use eframe::egui::{
     Ui, Vec2, pos2, vec2,
 };
 
+use crate::app_extra::{self, AppForm};
 use crate::dialog;
 use crate::icons::{self, Icon};
 use crate::measure::Tool;
@@ -143,7 +144,7 @@ impl Viewer {
         });
     }
 
-    fn set_mode(&mut self, mode: Mode) {
+    pub(crate) fn set_mode(&mut self, mode: Mode) {
         if self.mode != mode {
             self.mode = mode;
             // Tab dan flyout ribbon berbeda tiap mode.
@@ -202,9 +203,19 @@ impl Viewer {
             if menu_row(ui, Icon::SaveAs, "Simpan sebagai…", "", false, can) {
                 self.save(true);
             }
-            menu_row(ui, Icon::Print, "Cetak…", "Ctrl P", false, false);
+            let ready = !self.sizes.is_empty();
+            if menu_row(ui, Icon::Print, "Cetak…", "Ctrl P", false, ready) {
+                self.open_app_form(AppForm::Print);
+            }
             ui.separator();
-            menu_row(ui, Icon::Gear, "Pengaturan", "Ctrl ,", false, false);
+            if menu_row(ui, Icon::Search, "Palet perintah", "Ctrl K", false, true) {
+                self.open_app_form(AppForm::Palette {
+                    query: String::new(),
+                });
+            }
+            if menu_row(ui, Icon::Gear, "Pengaturan", "Ctrl ,", false, true) {
+                self.open_app_form(AppForm::Settings);
+            }
             if menu_row(ui, Icon::Info, "Tentang", "", false, true) {
                 self.about = true;
             }
@@ -239,6 +250,7 @@ impl Viewer {
                 ui.add_space(tokens::SPACE_4);
                 ui.label(egui::RichText::new(error).color(color(t.accent)));
             }
+            self.recent_list(ui);
         });
     }
 
@@ -268,12 +280,26 @@ impl Viewer {
                         self.zoom_around(Vec2::ZERO, 1.0 / ZOOM_STEP);
                     }
                     let percent = format!("{:.0}%", self.zoom * 75.0);
-                    let fit = egui::Button::new(percent)
+                    let button = egui::Button::new(percent)
                         .frame(false)
                         .min_size(vec2(48.0, 0.0));
-                    if ui.add(fit).on_hover_text("Pas halaman (Ctrl+0)").clicked() {
-                        self.fit_pending = true;
-                    }
+                    let button = ui
+                        .add(button)
+                        .on_hover_text("Menu zoom (Ctrl+0 pas halaman)");
+                    egui::Popup::menu(&button).show(|ui| {
+                        if ui.button("Pas halaman").clicked() {
+                            self.fit_pending = true;
+                        }
+                        if ui.button("Pas lebar").clicked() {
+                            self.fit_width();
+                        }
+                        ui.separator();
+                        for percent in [50.0, 75.0, 100.0, 150.0, 200.0, 400.0] {
+                            if ui.button(format!("{percent:.0}%")).clicked() {
+                                self.zoom_to(percent);
+                            }
+                        }
+                    });
                     if icons::button(ui, Icon::Plus, "Perbesar (Ctrl +)", false, true).clicked() {
                         self.zoom_around(Vec2::ZERO, ZOOM_STEP);
                     }
@@ -370,6 +396,8 @@ impl Viewer {
         let response = dialog::show(ctx, "tentang", size, "Tentang PDFKill", |ui| {
             let version = env!("CARGO_PKG_VERSION");
             dialog::text(ui, &format!("Versi Rust {version} (prototipe)"));
+            dialog::caption(ui, "Lisensi pihak ketiga:");
+            dialog::caption(ui, app_extra::license_note());
             dialog::footer(
                 ui,
                 |_| {},
@@ -384,10 +412,14 @@ impl Viewer {
 
     pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {
         use egui::Key;
+        if self.app_form.is_some() {
+            return;
+        }
         let escape_used = self.measure_keys(ctx);
         if self.dialogs.any_open() || self.recoverable.is_some() {
             return;
         }
+        self.app_shortcuts(ctx);
         let pressed = |key| ctx.input(|i| i.modifiers.command && i.key_pressed(key));
         if pressed(Key::S) && self.project.is_some() {
             let ask = ctx.input(|i| i.modifiers.shift);

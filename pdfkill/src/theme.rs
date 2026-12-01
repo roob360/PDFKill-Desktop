@@ -196,6 +196,20 @@ pub fn install(ctx: &egui::Context) {
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
 }
 
+/// 0 = ikuti Windows, 1 = terang, 2 = gelap. `PDFKILL_TEMA` tetap mengalahkan.
+pub fn set_preference(ctx: &egui::Context, choice: u8) {
+    if std::env::var_os("PDFKILL_TEMA").is_some() {
+        return;
+    }
+    // Tes memakai tema bawaan alat uji.
+    match choice {
+        1 => ctx.set_theme(egui::Theme::Light),
+        2 => ctx.set_theme(egui::Theme::Dark),
+        _ if cfg!(test) => {}
+        _ => ctx.set_theme(egui::ThemePreference::System),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

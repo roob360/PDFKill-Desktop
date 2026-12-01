@@ -1700,3 +1700,64 @@ fn foto_dialog() {
         }
     }
 }
+
+#[test]
+fn palette_focus_mode_zoom_and_text_grab() {
+    let mut app = engineering();
+    press(&mut app, Modifiers::COMMAND, Key::K);
+    type_in(&mut app, "kalibrasi");
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    assert_eq!(viewer(&app).drawing.tool, Tool::Calibrate);
+    assert!(viewer(&app).app_form.is_none());
+
+    press(&mut app, Modifiers::NONE, Key::F11);
+    assert!(viewer(&app).focus_mode);
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert!(!viewer(&app).focus_mode);
+
+    viewer_mut(&mut app).zoom_to(150.0);
+    assert!((viewer(&app).zoom - 2.0).abs() < 1e-9);
+
+    press(&mut app, Modifiers::COMMAND, Key::Comma);
+    app.get_by_label("Mode saat PDF dibuka");
+    click(&mut app, "Selesai");
+    assert!(viewer(&app).app_form.is_none());
+
+    // Salinan cetak berisi dokumen utuh.
+    let path = viewer_mut(&mut app)
+        .print_copy(crate::app_extra::PrintWith::Plain)
+        .unwrap();
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        std::fs::read(sample()).unwrap()
+    );
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_harian() {
+    use crate::app_extra::AppForm;
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    for name in ["pengaturan", "palet", "pintasan", "cetak"] {
+        let mut app = engineering();
+        app.ctx.set_theme(egui::Theme::Light);
+        viewer_mut(&mut app).open_app_form(match name {
+            "pengaturan" => AppForm::Settings,
+            "palet" => AppForm::Palette {
+                query: String::new(),
+            },
+            "pintasan" => AppForm::Shortcuts,
+            _ => AppForm::Print,
+        });
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        app.render()
+            .expect("render")
+            .save(folder.join(format!("{name}.png")))
+            .unwrap();
+    }
+}

@@ -4,6 +4,7 @@
 
 use eframe::egui;
 
+use crate::app_extra::DragTool;
 use crate::icons::Icon;
 use crate::measure::Tool as Active;
 use crate::pages::PageOp;
@@ -71,6 +72,10 @@ pub enum Action {
     MarkupPdf,
     Annotations,
     Naming,
+    PickText,
+    CopyArea,
+    ZoomArea,
+    FocusMode,
 }
 
 pub struct Tool {
@@ -102,14 +107,14 @@ const VIEW: Group = Group {
     icon: Icon::Eye,
     label: "Tampilan",
     tools: tools![
-        Text "Pilih teks",
+        Text "Pilih teks" => PickText,
         Speaker "Baca nyaring",
         RotateRight "Putar tampilan",
         Layers "Layer PDF",
         Fullscreen "Layar penuh" => Fullscreen,
-        Extents "Mode fokus",
-        ImageCopy "Salin atau simpan area",
-        ZoomArea "Zoom area",
+        Extents "Mode fokus" => FocusMode,
+        ImageCopy "Salin atau simpan area" => CopyArea,
+        ZoomArea "Zoom area" => ZoomArea,
     ],
 };
 
@@ -314,6 +319,9 @@ impl Viewer {
             Some(Action::Calibrate) => tool == Active::Calibrate,
             Some(Action::Verify) => tool == Active::Verify,
             Some(Action::Region) => tool == Active::Region,
+            Some(Action::PickText) => self.drag_tool == Some(DragTool::Text),
+            Some(Action::CopyArea) => self.drag_tool == Some(DragTool::Image),
+            Some(Action::ZoomArea) => self.drag_tool == Some(DragTool::Zoom),
             Some(Action::Mark(mark)) => tool == Active::Mark(mark),
             Some(Action::Radius) => tool == Active::Dimension(DimKind::Radius),
             Some(Action::Deduct) => self.drawing.deduct,
@@ -381,6 +389,10 @@ impl Viewer {
             Action::MarkupPdf => self.ask_output(Output::Markup),
             Action::Annotations => self.ask_output(Output::Annotations),
             Action::Naming => self.open_naming(),
+            Action::PickText => self.set_drag_tool(DragTool::Text),
+            Action::CopyArea => self.set_drag_tool(DragTool::Image),
+            Action::ZoomArea => self.set_drag_tool(DragTool::Zoom),
+            Action::FocusMode => self.toggle_focus_mode(),
             Action::Triangle => self.open_triangle(),
             Action::Region => self.set_tool(Active::Region),
             Action::TakeoffLegend => self.toggle_takeoff_legend(),

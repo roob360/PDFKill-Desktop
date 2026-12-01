@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, Align2, Color32, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
+use crate::app_extra;
 use crate::dock::{self, Action};
 use crate::icons::{self, Icon};
 use crate::measure::{self, Tool};
@@ -171,7 +172,7 @@ fn read_home() -> Vec<Group> {
             "Teks",
             Icon::Text,
             vec![
-                soon(Icon::Text, "Pilih teks"),
+                item(Icon::Text, "Pilih teks", Action::PickText),
                 item(Icon::Search, "Cari", Action::Find),
             ],
             Vec::new(),
@@ -185,9 +186,9 @@ fn read_home() -> Vec<Group> {
         group(
             "Zoom",
             Icon::ZoomArea,
-            vec![soon(Icon::ZoomArea, "Zoom area")],
+            vec![item(Icon::ZoomArea, "Zoom area", Action::ZoomArea)],
             vec![
-                soon(Icon::Extents, "Mode fokus"),
+                item(Icon::Extents, "Mode fokus", Action::FocusMode),
                 item(Icon::Fullscreen, "Layar penuh", Action::Fullscreen),
             ],
         ),
@@ -203,7 +204,7 @@ fn read_home() -> Vec<Group> {
         group(
             "Salin",
             Icon::ImageCopy,
-            vec![soon(Icon::ImageCopy, "Salin area")],
+            vec![item(Icon::ImageCopy, "Salin area", Action::CopyArea)],
             Vec::new(),
         ),
     ]
@@ -562,6 +563,14 @@ pub struct Settings {
     /// Pola nama berkas ekspor; kosong = bawaan.
     pub export_pattern: String,
     pub export_folder: Option<PathBuf>,
+    /// 0 = ikuti Windows, 1 = terang, 2 = gelap.
+    pub theme: u8,
+    /// Mode saat PDF dibuka: 0 tetap, 1 Baca, 2 Edit, 3 Engineering.
+    pub start_mode: u8,
+    /// Berkas terakhir dibuka, terbaru di depan.
+    pub recent: Vec<PathBuf>,
+    /// (berkas, halaman, zoom) terakhir.
+    pub positions: Vec<(PathBuf, usize, f64)>,
 }
 
 impl Settings {
@@ -609,6 +618,25 @@ impl Ribbon {
             file,
             ..Self::default()
         }
+    }
+
+    pub fn set_preferences(&mut self, theme: u8, start_mode: u8) {
+        self.settings.theme = theme;
+        self.settings.start_mode = start_mode;
+        self.save();
+    }
+
+    pub fn remember_recent(&mut self, path: PathBuf) {
+        let same = path.clone();
+        app_extra::remember(&mut self.settings.recent, path, |p| *p == same, 8);
+        self.save();
+    }
+
+    pub fn remember_position(&mut self, path: PathBuf, page: usize, zoom: f64) {
+        let same = path.clone();
+        let positions = &mut self.settings.positions;
+        app_extra::remember(positions, (path, page, zoom), |p| p.0 == same, 50);
+        self.save();
     }
 
     pub fn set_export_pattern(&mut self, pattern: &str) {

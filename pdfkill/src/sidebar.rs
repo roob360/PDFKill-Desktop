@@ -11,6 +11,7 @@ use eframe::egui::{
 
 use crate::icons::{self, Icon};
 use crate::outline::{self, Entry};
+use crate::pages::PageOp;
 use crate::project::Bytes;
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::Viewer;
@@ -199,6 +200,7 @@ impl Viewer {
         let mut wanted = Vec::new();
         let mut visible = 0..0;
         let mut jump = None;
+        let mut tool = None;
         area.show_rows(ui, THUMB_ROW, rows, |ui, range| {
             visible = range.start * 2..(range.end * 2).min(count);
             for row in range {
@@ -223,6 +225,21 @@ impl Viewer {
                     if response.clicked() {
                         jump = Some(page);
                     }
+                    response.context_menu(|ui| {
+                        for op in [
+                            PageOp::Rotate,
+                            PageOp::Duplicate,
+                            PageOp::Extract,
+                            PageOp::Delete,
+                            PageOp::Blank,
+                            PageOp::InsertPdf,
+                        ] {
+                            if ui.button(op.title()).clicked() {
+                                tool = Some((op, page));
+                                ui.close();
+                            }
+                        }
+                    });
                     if page == current {
                         ui.painter().rect_filled(
                             cell.expand(6.0),
@@ -262,6 +279,11 @@ impl Viewer {
             self.go_to(page);
             // Klik di panel tidak perlu menggulir panel.
             self.sidebar.followed = Some(page);
+        }
+        // Dialog alat halaman mengambil halaman yang sedang tampil.
+        if let Some((op, page)) = tool {
+            self.go_to(page);
+            self.open_page_tool(op);
         }
         self.sidebar
             .thumbs

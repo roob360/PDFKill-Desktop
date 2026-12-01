@@ -2,6 +2,7 @@
 // Tanpa jendela konsol pada build release; keluaran perintah `--...` tetap bisa dialihkan lewat pipa.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_extra;
 mod bench;
 mod brush;
 mod commands;

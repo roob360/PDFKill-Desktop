@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
 use hayro::kurbo;
 
+use crate::app_extra::{AppForm, DragTool};
 use crate::control;
 use crate::measure::{Drawing, Projection, Tool};
 use crate::panel::{Dialogs, Toast};
@@ -122,6 +123,13 @@ pub struct Viewer {
     pub(crate) takeoff_state: TakeoffState,
     pub(crate) progress_form: Option<ProgressForm>,
     pub(crate) report_form: Option<ReportForm>,
+    pub(crate) app_form: Option<AppForm>,
+    pub(crate) drag_tool: Option<DragTool>,
+    pub(crate) drag_from: Option<Pos2>,
+    /// Ribbon dan panel disembunyikan.
+    pub(crate) focus_mode: bool,
+    /// Posisi (halaman, zoom) yang dipulihkan sesudah halaman dipaskan.
+    pub(crate) resume: Option<(usize, f64)>,
     /// Server kendali luar; `None` bila tidak diminta.
     pub(crate) control: Option<control::Server>,
     pub(crate) toast: Option<Toast>,
@@ -179,6 +187,7 @@ pub struct Viewer {
 impl Viewer {
     pub fn new(ctx: egui::Context, file: Option<PathBuf>) -> Self {
         let ribbon = Ribbon::load();
+        theme::set_preference(&ctx, ribbon.settings.theme);
         theme::set_accent(&ctx, &ribbon.settings.accent);
         let (requests, replies) = worker::spawn(ctx);
         let mut viewer = Self {
@@ -194,6 +203,11 @@ impl Viewer {
             takeoff_state: TakeoffState::default(),
             progress_form: None,
             report_form: None,
+            app_form: None,
+            drag_tool: None,
+            drag_from: None,
+            focus_mode: false,
+            resume: None,
             control: None,
             toast: None,
             right_panel: true,
@@ -252,6 +266,7 @@ impl Viewer {
 
     /// Kosongkan semua yang menyangkut dokumen sekarang.
     fn reset(&mut self) {
+        self.remember_position();
         self.name.clear();
         self.project = None;
         self.tab = PanelTab::default();
@@ -261,6 +276,10 @@ impl Viewer {
         self.takeoff_state = TakeoffState::default();
         self.progress_form = None;
         self.report_form = None;
+        self.app_form = None;
+        self.drag_tool = None;
+        self.drag_from = None;
+        self.resume = None;
         self.toast = None;
         self.recoverable = None;
         self.recorded = None;
@@ -293,6 +312,13 @@ impl Viewer {
             }
         };
         self.name = file_name(&path);
+        // 0 = tetap di mode sekarang.
+        self.mode = match self.ribbon.settings.start_mode {
+            1 => Mode::Read,
+            2 => Mode::Edit,
+            3 => Mode::Engineering,
+            _ => self.mode,
+        };
         if project::is_project(&path) {
             self.mode = Mode::Engineering;
             // Proyek yang isinya progres saja langsung dibuka di tab Progres.
@@ -408,6 +434,9 @@ impl Viewer {
 
     /// Tahan penutupan jendela selama ada perubahan.
     fn guard_quit(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.remember_position();
+        }
         if ctx.input(|i| i.viewport().close_requested()) && self.dirty() && !self.quitting {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.pending = Some(Pending::Quit);
@@ -497,10 +526,25 @@ impl Viewer {
                     self.read_ms = Some(elapsed);
                     self.sizes = sizes;
                     self.fit_pending = true;
+                    self.document_ready();
                 }
                 Reply::Failed(error) => {
                     self.reset();
                     self.error = Some(format!("Gagal membuka: {error}"));
+                }
+                Reply::GrabbedText(text) => {
+                    let text = text.trim().to_owned();
+                    if text.is_empty() {
+                        self.toast("Tidak ada teks di kotak itu".into(), false);
+                    } else {
+                        let count = text.chars().count();
+                        ctx.copy_text(text);
+                        self.toast(format!("{count} huruf disalin"), false);
+                    }
+                }
+                Reply::GrabbedImage(image) => {
+                    ctx.copy_image(image);
+                    self.toast("Gambar disalin".into(), false);
                 }
                 Reply::Analyzed {
                     document,
@@ -678,6 +722,7 @@ impl Viewer {
             self.center.1 -= scroll.y as f64 / self.zoom;
         }
         if response.dragged()
+            && self.drag_tool.is_none()
             && self.drawing.drag.is_none()
             && self.marks.drag.is_none()
             && self.marks.sweep.is_none()
@@ -735,6 +780,17 @@ impl Viewer {
                 self.center.1 = self.tops[page] + view.height() as f64 / 2.0 / self.zoom - GAP;
                 self.fitted = false;
             }
+            if let Some((page, zoom)) = self.resume.take()
+                && page < self.sizes.len()
+            {
+                self.zoom = zoom;
+                self.center = (
+                    0.0,
+                    self.tops[page] + view.height() as f64 / 2.0 / zoom - GAP,
+                );
+                self.zoomed_at = Instant::now() - SETTLE;
+                self.fitted = false;
+            }
         }
         self.view = view.size();
         self.canvas_rect = view;
@@ -753,7 +809,10 @@ impl Viewer {
             center: self.center,
             zoom: self.zoom,
         };
-        if !self.dialogs.any_open() {
+        if !self.dialogs.any_open()
+            && self.app_form.is_none()
+            && !self.drag_input(ui, &response, &before)
+        {
             self.measure_input(ui, &response, &before);
         }
         self.input(ui, &response, view);
@@ -884,6 +943,7 @@ impl Viewer {
             zoom: self.zoom,
         };
         self.draw_measures(ui, &painter, &response, &projection, first..=last);
+        self.draw_drag_box(ui, &painter);
 
         self.snaps.retain(|&page, _| (first..=last).contains(&page));
         self.tiles.retain(|&page, _| (first..=last).contains(&page));
@@ -979,7 +1039,7 @@ impl Viewer {
                 ui.painter()
                     .hline(area.x_range(), area.bottom() - 0.5, line);
             });
-        if self.ribbon_shown() {
+        if self.ribbon_shown() && !self.focus_mode {
             egui::Panel::top("ribbon")
                 .exact_size(self.ribbon_height())
                 .frame(egui::Frame::new().fill(color(t.surface)))
@@ -991,8 +1051,10 @@ impl Viewer {
             let area = ui.max_rect();
             if !self.sizes.is_empty() {
                 self.canvas(ui);
-                self.sidebar_panel(ui, area);
-                self.takeoff_panel(ui, area);
+                if !self.focus_mode {
+                    self.sidebar_panel(ui, area);
+                    self.takeoff_panel(ui, area);
+                }
                 self.tool_pill(ui, area);
                 self.brush_bar(ui, area);
                 self.until_pill(ui, area);
@@ -1007,6 +1069,7 @@ impl Viewer {
         });
         self.about_dialog(&ctx);
         self.takeoff_dialogs(&ctx);
+        self.app_dialog(&ctx);
         self.record_recovery();
     }
 }
