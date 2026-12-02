@@ -181,6 +181,19 @@ pub fn from_image_bytes(bytes: &[u8]) -> Result<Raster, String> {
     raster.trim(2).ok_or_else(|| "Gambar kosong".to_owned())
 }
 
+/// Tanda tangan dari berkas gambar (untuk perintah CLI dan MCP).
+pub fn from_file(path: &std::path::Path) -> Result<Sig, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("Berkas tidak terbaca: {e}"))?;
+    let raster = from_image_bytes(&bytes)?;
+    let (png, w, h) = to_data_url(&raster)?;
+    Ok(Sig {
+        name: String::new(),
+        png,
+        w: f64::from(w),
+        h: f64::from(h),
+    })
+}
+
 /// PNG berbentuk data URL; diperkecil bertahap sampai muat batas.
 pub fn to_data_url(raster: &Raster) -> Result<(String, u32, u32), String> {
     let mut img = image::RgbaImage::from_raw(raster.w, raster.h, raster.rgba.clone())

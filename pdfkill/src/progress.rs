@@ -1013,6 +1013,25 @@ mod tests {
     }
 
     #[test]
+    fn stage_dates_set_clear_and_undo_in_one_step() {
+        let mut p = Progress::default();
+        let a = plain(&mut p, 0, Shape::Point, &[[1., 1.]]).unwrap();
+        let two = build_sheet("W", &[row(None, "Bata"), row(None, "Cat")]).unwrap();
+        assert!(p.set_sheet(0, Some(two)));
+        let edits = vec![
+            (a, "s1".to_owned(), Some("2026-11-04".to_owned())),
+            (a, "s2".to_owned(), Some("2026-11-09".to_owned())),
+            (a, "zz".to_owned(), Some("2026-11-09".to_owned())),
+        ];
+        assert_eq!(p.set_stage_dates(&edits), 2);
+        assert_eq!(p.marker(a).unwrap().date.as_deref(), Some("2026-11-09"));
+        assert_eq!(p.set_stage_dates(&[(a, "s2".into(), None)]), 1);
+        assert_eq!(p.marker(a).unwrap().date.as_deref(), Some("2026-11-04"));
+        p.undo();
+        assert_eq!(p.marker(a).unwrap().date.as_deref(), Some("2026-11-09"));
+    }
+
+    #[test]
     fn sheet_setup_migrates_dates() {
         assert!(build_sheet(" ", &[row(None, "a")]).is_err());
         assert!(build_sheet("W", &[row(None, "a"), row(None, "A")]).is_err());

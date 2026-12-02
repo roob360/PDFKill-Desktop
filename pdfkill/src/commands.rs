@@ -506,6 +506,38 @@ pub const COMMANDS: &[Command] = &[
         params: &[("rows", "array", true, "Daftar stasiun")],
     },
     Command {
+        id: "progress.stage_dates",
+        help: "Isi atau hapus tanggal tahap banyak penanda sekaligus (satu langkah urungkan). edits = [{id, stage, date}]; date kosong atau null menghapus",
+        params: &[("edits", "array", true, "Daftar {id, stage, date}")],
+    },
+    Command {
+        id: "markup.sign",
+        help: "Tempel tanda tangan di halaman dari berkas gambar (PNG atau JPG; putih jadi bening) atau nama di pustaka. at = titik tengah, width = lebar di halaman (bawaan 120)",
+        params: &[
+            PAGE,
+            ("at", "array", true, "[x, y] titik tengah"),
+            ("file", "string", false, "Jalur berkas gambar"),
+            ("name", "string", false, "Nama di pustaka tanda tangan"),
+            ("width", "number", false, "Lebar di halaman"),
+        ],
+    },
+    Command {
+        id: "revision.carry",
+        help: "Bawa ukuran takeoff dari halaman revisi lama (berkas .pkp) ke halaman ini. shift = [dx, dy], atau pairs = [[lama1, baru1], [lama2, baru2]] untuk geser, skala, dan putar",
+        params: &[
+            PAGE,
+            ("file", "string", true, "Berkas .pkp revisi lama"),
+            (
+                "from_page",
+                "integer",
+                true,
+                "Halaman di revisi lama (mulai 1)",
+            ),
+            ("shift", "array", false, "[dx, dy]"),
+            ("pairs", "array", false, "Dua pasang titik acuan"),
+        ],
+    },
+    Command {
         id: "sheets.list",
         help: "Daftar lembar: nomor dan judul per halaman yang sudah diberi nama",
         params: &[],
@@ -774,6 +806,114 @@ impl Viewer {
                 Ok(
                     json!({ "run_m": run, "percent": s.percent.is_finite().then_some(s.percent), "degrees": s.degrees, "slant_m": s.slant }),
                 )
+            }
+            "progress.stage_dates" => {
+                #[derive(serde::Deserialize)]
+                struct Edit {
+                    id: u64,
+                    stage: String,
+                    date: Option<String>,
+                }
+                let edits: Vec<Edit> = params.list("edits")?;
+                let mut parsed = Vec::new();
+                for e in edits {
+                    let date = match e.date.as_deref().map(str::trim) {
+                        None | Some("") => None,
+                        Some(text) => Some(
+                            progress::parse_date(text)
+                                .ok_or_else(|| format!("Tanggal tidak dikenali: {text}"))?,
+                        ),
+                    };
+                    parsed.push((e.id, e.stage, date));
+                }
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                let changed = project.progress.set_stage_dates(&parsed);
+                Ok(json!({ "changed": changed }))
+            }
+            "markup.sign" => {
+                let page = self.page_param(&params)?;
+                let at: [f64; 2] = params.list("at")?;
+                if !at.iter().all(|n| n.is_finite()) {
+                    return Err("Parameter at harus dua angka".into());
+                }
+                let width = params
+                    .0
+                    .get("width")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(120.0);
+                let sig = match (params.text("file"), params.text("name")) {
+                    (Some(file), _) => crate::signature::from_file(std::path::Path::new(&file))?,
+                    (None, Some(name)) => crate::signature::load_library()
+                        .into_iter()
+                        .find(|s| s.name.eq_ignore_ascii_case(&name))
+                        .ok_or_else(|| format!("Tidak ada \"{name}\" di pustaka"))?,
+                    _ => return Err("Isi file atau name".into()),
+                };
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                let height = width * sig.h / sig.w;
+                let id = project
+                    .markup
+                    .add_sign(
+                        page,
+                        [at[0] - width / 2.0, at[1] - height / 2.0],
+                        &sig.png,
+                        width,
+                        height,
+                    )
+                    .ok_or("Ukuran tanda tangan tidak sah")?;
+                project.markup.set_show(true);
+                Ok(json!({ "id": id }))
+            }
+            "revision.carry" => {
+                let page = self.page_param(&params)?;
+                let from = params
+                    .0
+                    .get("from_page")
+                    .and_then(Value::as_u64)
+                    .filter(|p| *p >= 1)
+                    .ok_or("Parameter from_page harus 1 atau lebih")?
+                    as usize
+                    - 1;
+                let file = params.need_text("file")?;
+                let old = crate::project::Opened::load(std::path::Path::new(&file))?;
+                let sim = match params.0.get("pairs") {
+                    Some(_) => {
+                        let pairs: [[Point; 2]; 2] = params.list("pairs")?;
+                        Some(
+                            crate::revision::similarity(
+                                [pairs[0][0], pairs[1][0]],
+                                [pairs[0][1], pairs[1][1]],
+                            )
+                            .ok_or("Kedua titik acuan terlalu dekat")?,
+                        )
+                    }
+                    None => None,
+                };
+                let shift: [f64; 2] = if sim.is_some() || !params.0.contains_key("shift") {
+                    [0.0, 0.0]
+                } else {
+                    params.list("shift")?
+                };
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                let ids = match sim {
+                    Some(s) => crate::revision::carry_with(
+                        &mut project.takeoff,
+                        &old.takeoff.data,
+                        from,
+                        page,
+                        |p| s.map(p),
+                        s.scale(),
+                    ),
+                    None => crate::revision::carry_with(
+                        &mut project.takeoff,
+                        &old.takeoff.data,
+                        from,
+                        page,
+                        |p| [p[0] + shift[0], p[1] + shift[1]],
+                        1.0,
+                    ),
+                };
+                Ok(json!({ "carried": ids.len(), "ids": ids }))
             }
             "earthwork.get" | "earthwork.set" => {
                 let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
