@@ -64,13 +64,13 @@ pub fn render_region<'a>(
 }
 
 /// Render satu halaman utuh ke gambar RGB; sisi terpanjang `max_side` piksel (untuk OCR).
+/// Hasilnya gambar dan skalanya (piksel per satuan PDF).
 pub fn page_to_pic(
-    file: &std::path::Path,
+    data: std::sync::Arc<Vec<u8>>,
     index: usize,
     max_side: u32,
-) -> Result<crate::ocr::Pic, String> {
+) -> Result<(crate::ocr::Pic, f32), String> {
     use hayro::hayro_syntax::Pdf;
-    let data = std::fs::read(file).map_err(|e| e.to_string())?;
     let pdf = Pdf::new(data).map_err(|e| format!("{e:?}"))?;
     let pages = pdf.pages();
     let page = pages.get(index).ok_or("halaman tidak ada")?;
@@ -90,9 +90,6 @@ pub fn page_to_pic(
         scale,
         region,
     )?;
-    Ok(crate::ocr::Pic::from_rgba(
-        pixmap.data_as_u8_slice(),
-        pw as usize,
-        ph as usize,
-    ))
+    let pic = crate::ocr::Pic::from_rgba(pixmap.data_as_u8_slice(), pw as usize, ph as usize);
+    Ok((pic, scale))
 }

@@ -440,6 +440,19 @@ pub const COMMANDS: &[Command] = &[
         params: &[IDS, ("distance", "number", true, "Jarak antar sisi, meter")],
     },
     Command {
+        id: "ocr.page",
+        help: "Baca teks satu halaman dengan OCR (model PP-OCR, offline); kotak dalam satuan PDF",
+        params: &[
+            PAGE,
+            (
+                "max_side",
+                "integer",
+                false,
+                "Sisi terpanjang gambar yang dibaca, piksel (bawaan 2000)",
+            ),
+        ],
+    },
+    Command {
         id: "progress.remove",
         help: "Hapus penanda",
         params: &[IDS],
@@ -464,6 +477,7 @@ fn changes(id: &str) -> bool {
             | "report.csv"
             | "report.takeoff"
             | "report.pdf"
+            | "ocr.page"
             | "page.edit"
             | "page.merge"
     )
@@ -545,6 +559,28 @@ impl Viewer {
         }
         let count = self.sizes.len();
         match id {
+            "ocr.page" => {
+                let page = self.page_param(&params)?;
+                let side = params.0.get("max_side").and_then(Value::as_u64);
+                let side = u32::try_from(side.unwrap_or(2000)).map_err(|e| e.to_string())?;
+                let started = std::time::Instant::now();
+                let lines = crate::ocr::read_page(
+                    self.project
+                        .as_ref()
+                        .ok_or("Belum ada dokumen")?
+                        .pdf
+                        .clone(),
+                    page,
+                    side.clamp(500, 6000),
+                )?;
+                let lines: Vec<Value> = lines
+                    .iter()
+                    .map(|l| {
+                        json!({ "text": l.text, "conf": l.conf, "box": [l.x0, l.y0, l.x1, l.y1] })
+                    })
+                    .collect();
+                Ok(json!({ "page": page + 1, "ms": started.elapsed().as_millis(), "lines": lines }))
+            }
             "file.save" => self.command_save(params.text("path"), params.flag("overwrite")),
             "report.excel" => {
                 let report = match params.need_text("kind")?.as_str() {

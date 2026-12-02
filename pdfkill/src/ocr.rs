@@ -572,7 +572,8 @@ mod tests {
         let dir = Engine::locate().expect("set PDFKILL_OCR_MODEL");
         let mut engine = Engine::load(&dir).unwrap();
         let path = std::env::var("PDFKILL_OCR_PDF").expect("set PDFKILL_OCR_PDF");
-        let pic = crate::render::page_to_pic(Path::new(&path), 0, 2000).unwrap();
+        let data = std::sync::Arc::new(std::fs::read(path).unwrap());
+        let (pic, _) = crate::render::page_to_pic(data, 0, 2000).unwrap();
         let started = std::time::Instant::now();
         let lines = engine.read_image(&pic, 0.3).unwrap();
         eprintln!("{} baris dalam {:?}", lines.len(), started.elapsed());
@@ -581,4 +582,27 @@ mod tests {
         }
         assert!(!lines.is_empty());
     }
+}
+
+/// Baca satu halaman PDF: gambar dirender, dibaca, lalu koordinat dikembalikan ke satuan PDF
+/// (asal kiri atas halaman, sama dengan perintah lain).
+pub fn read_page(
+    pdf: std::sync::Arc<Vec<u8>>,
+    page: usize,
+    max_side: u32,
+) -> Result<Vec<Line>, String> {
+    let dir =
+        Engine::locate().ok_or("Model OCR tidak ditemukan (PDFKILL_OCR_MODEL atau model/ppocr)")?;
+    let (pic, scale) = crate::render::page_to_pic(pdf, page, max_side)?;
+    let lines = Engine::load(&dir)?.read_image(&pic, 0.3)?;
+    Ok(lines
+        .into_iter()
+        .map(|l| Line {
+            x0: l.x0 / scale,
+            y0: l.y0 / scale,
+            x1: l.x1 / scale,
+            y1: l.y1 / scale,
+            ..l
+        })
+        .collect())
 }
