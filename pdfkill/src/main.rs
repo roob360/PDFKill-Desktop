@@ -6,6 +6,7 @@ mod app_extra;
 mod background;
 mod bench;
 mod brush;
+mod canvas_menu;
 mod commands;
 mod control;
 mod coords;

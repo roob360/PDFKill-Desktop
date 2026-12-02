@@ -959,6 +959,12 @@ impl Viewer {
             }
             return true;
         }
+        if response.secondary_clicked()
+            && self.tab == PanelTab::Takeoff
+            && let Some(pointer) = ui.input(|i| i.pointer.interact_pos())
+        {
+            self.drawing.selected = self.hit(view, pointer);
+        }
         if response.clicked()
             && let Some(pointer) = pointer
         {

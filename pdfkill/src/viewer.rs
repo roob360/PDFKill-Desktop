@@ -1027,6 +1027,7 @@ impl Viewer {
             self.measure_input(ui, &response, &before);
         }
         self.input(ui, &response, view);
+        self.canvas_menu(ui.ctx(), &response);
 
         let painter = ui.painter_at(view);
         painter.rect_filled(view, 0.0, color(palette(ui.ctx()).canvas));

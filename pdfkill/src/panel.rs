@@ -823,23 +823,7 @@ impl Viewer {
                 .update_item(item.id, |i| i.hidden = !i.hidden);
         }
         if open_props {
-            self.dialogs.properties = Some(Properties {
-                location: item
-                    .extra
-                    .get("location")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_owned(),
-                id: item.id,
-                title: format!("Properti: {}", item.name),
-                name: item.name.clone(),
-                height: number_field(item.height),
-                thickness: number_field(item.thickness),
-                waste: number_field(item.waste),
-                multiplier: number_field(item.multiplier),
-                pitch: number_field(item.extra.get("pitch").and_then(|v| v.as_f64())),
-            });
-            self.dialogs.error.clear();
+            self.open_item_properties(&item);
         }
         if remove && let Some(project) = &mut self.project {
             project.takeoff.remove_item(item.id);
@@ -1184,6 +1168,27 @@ impl Viewer {
                 Err(error) => self.dialogs.error = error,
             }
         }
+    }
+
+    /// Buka dialog properti item.
+    pub(crate) fn open_item_properties(&mut self, item: &Item) {
+        self.dialogs.properties = Some(Properties {
+            location: item
+                .extra
+                .get("location")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_owned(),
+            id: item.id,
+            title: format!("Properti: {}", item.name),
+            name: item.name.clone(),
+            height: number_field(item.height),
+            thickness: number_field(item.thickness),
+            waste: number_field(item.waste),
+            multiplier: number_field(item.multiplier),
+            pitch: number_field(item.extra.get("pitch").and_then(|v| v.as_f64())),
+        });
+        self.dialogs.error.clear();
     }
 
     fn properties_dialog(&mut self, ctx: &egui::Context) {
