@@ -453,7 +453,15 @@ impl Viewer {
                 let eye = icons::button(ui, Icon::Eye, "Tampilan gambar", false, true);
                 egui::Popup::menu(&eye)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .show(|ui| self.view_menu(ui));
+                    .show(|ui| {
+                        if self.tab == crate::viewer::PanelTab::Takeoff
+                            && ui.button("Tampilan dan satuan…").clicked()
+                        {
+                            self.open_takeoff_options();
+                            ui.close();
+                        }
+                        self.view_menu(ui);
+                    });
             });
         });
     }

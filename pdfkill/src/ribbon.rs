@@ -370,16 +370,6 @@ fn groups(tab: Tab) -> Vec<Group> {
         Tab::Takeoff => vec![
             pointer_group(),
             group(
-                "Skala",
-                Icon::Scale,
-                vec![item(Icon::Scale, "Kalibrasi", Action::Calibrate)],
-                vec![
-                    item(Icon::Ratio, "Skala 1:n", Action::Ratio),
-                    item(Icon::Verify, "Verifikasi", Action::Verify),
-                    item(Icon::ZoomArea, "Region", Action::Region),
-                ],
-            ),
-            group(
                 "Ukur",
                 Icon::Ruler,
                 vec![
@@ -392,9 +382,8 @@ fn groups(tab: Tab) -> Vec<Group> {
                     item(Icon::Circle, "Lingkaran", Action::Circle),
                     item(Icon::Arc, "Busur", Action::Arc),
                     item(Icon::Deduct, "Deduct", Action::Deduct),
-                    item(Icon::Library, "Pustaka", Action::Library),
-                    item(Icon::Assembly, "Komponen", Action::Components),
                     item(Icon::Area, "Segitiga", Action::Triangle),
+                    soon(Icon::Grid, "Ruangan"),
                 ],
             ),
             group(
@@ -408,25 +397,16 @@ fn groups(tab: Tab) -> Vec<Group> {
                 ],
             ),
             group(
-                "Hasil",
-                Icon::Excel,
+                "Item",
+                Icon::Library,
+                vec![item(Icon::Library, "Pustaka", Action::Library)],
                 vec![
-                    item(Icon::Excel, "Ekspor Excel", Action::ExcelTakeoff),
-                    item(Icon::CopyTable, "Salin tabel", Action::CopyTable),
-                ],
-                vec![item(Icon::Csv, "Ekspor CSV", Action::ExportCsv)],
-            ),
-            group(
-                "Atur",
-                Icon::Eye,
-                vec![item(
-                    Icon::Eye,
-                    "Tampilan dan satuan",
-                    Action::TakeoffOptions,
-                )],
-                vec![
-                    item(Icon::Duplicate, "Salin ukuran", Action::CopyPages),
+                    item(Icon::Assembly, "Komponen", Action::Components),
+                    item(Icon::Duplicate, "Salin ke halaman", Action::CopyPages),
                     item(Icon::CopyTable, "Legenda", Action::TakeoffLegend),
+                    item(Icon::CopyTable, "Daftar ukuran", Action::CopyTable),
+                    soon(Icon::CutFill, "Galian"),
+                    soon(Icon::Slope, "Kemiringan"),
                 ],
             ),
         ],

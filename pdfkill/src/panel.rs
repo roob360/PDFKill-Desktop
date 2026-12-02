@@ -443,49 +443,47 @@ impl Viewer {
         }
     }
 
+    /// Kotak skala menurut desain: judul, status, Kalibrasi | Isi 1:n, Verifikasi, terapkan ke semua.
     fn scale_box(&mut self, ui: &mut Ui) {
-        let t = palette(ui.ctx());
         let page = self.page_at(self.center.1);
         let count = self.sizes.len();
-        Frame::new()
-            .fill(color(t.surface_2))
-            .corner_radius(CornerRadius::same(tokens::RADIUS_MD as u8))
-            .inner_margin(Margin::same(10))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let Some(project) = &self.project else {
-                    return;
-                };
-                let mut calibrate = false;
-                let mut ratio = false;
-                ui.horizontal(|ui| {
-                    let text = match project.takeoff.scale_of(page) {
-                        Some(s) => ratio_of(s)
-                            .map_or("Skala khusus".to_owned(), |n| format!("Skala 1:{n}")),
-                        None => "Skala belum diatur".to_owned(),
-                    };
-                    ui.label(egui::RichText::new(text).font(theme::strong(tokens::FONT_BODY)));
-                    if project.takeoff.is_verified(page) {
-                        ui.label("✔").on_hover_text("Skala sudah diverifikasi");
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ratio = ui.button("1:n").clicked();
-                        calibrate = ui.button("Kalibrasi").clicked();
-                    });
-                });
-                let mut all = project.takeoff.data.apply_all;
-                let changed = ui.checkbox(&mut all, "Terapkan ke semua halaman").changed();
-                note(ui, &format!("Halaman {} dari {count}", page + 1));
-                if changed && let Some(project) = &mut self.project {
-                    project.takeoff.set_apply_all(all);
-                }
-                if calibrate {
-                    self.set_tool(Tool::Calibrate);
-                }
-                if ratio {
-                    self.open_ratio();
-                }
-            });
+        let Some(project) = &self.project else {
+            return;
+        };
+        let title = match project.takeoff.scale_of(page) {
+            Some(s) => ratio_of(s).map_or("Skala khusus".to_owned(), |n| format!("Skala 1:{n}")),
+            None => "Skala belum diatur".to_owned(),
+        };
+        let status = if project.takeoff.is_verified(page) {
+            "Skala sudah diverifikasi"
+        } else {
+            "Skala belum diverifikasi"
+        };
+        let mut all = project.takeoff.data.apply_all;
+        ui.label(egui::RichText::new(title).font(theme::strong(tokens::FONT_HEADING)));
+        note(ui, status);
+        let (calibrate, ratio) = dialog::pair_plain(ui, ("Kalibrasi", true), ("Isi 1:n", true));
+        let verify = dialog::wide_button(
+            ui,
+            dialog::Kind::Plain,
+            "Verifikasi skala",
+            ui.available_width(),
+        )
+        .clicked();
+        let changed = ui.checkbox(&mut all, "Terapkan ke semua halaman").changed();
+        note(ui, &format!("Halaman {} dari {count}", page + 1));
+        if changed && let Some(project) = &mut self.project {
+            project.takeoff.set_apply_all(all);
+        }
+        if calibrate {
+            self.set_tool(Tool::Calibrate);
+        }
+        if verify {
+            self.set_tool(Tool::Verify);
+        }
+        if ratio {
+            self.open_ratio();
+        }
     }
 
     pub(crate) fn open_ratio(&mut self) {

@@ -1285,10 +1285,11 @@ fn ribbon_tabs_collapse_flyout_and_quick_access() {
     press(&mut app, Modifiers::NONE, Key::M);
     assert_eq!(viewer(&app).ribbon_tab(), Tab::Takeoff);
     assert_eq!(
-        app.get_all_by_label("Kalibrasi").count(),
-        1,
-        "hanya ribbon; panel memakai kotak skala"
+        app.query_all_by_label("Kalibrasi").count(),
+        0,
+        "skala hanya di kotak skala panel, bukan ribbon"
     );
+    app.get_by_label("Salin ke halaman");
     click(&mut app, "Markup");
     assert_eq!(viewer(&app).ribbon_tab(), Tab::Markup);
     assert_eq!(
