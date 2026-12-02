@@ -1270,7 +1270,7 @@ impl Viewer {
 
 /// Kepala kelompok: panah, nama, jumlah di kanan. Klik melipat, klik ganda mengubah kelompok.
 /// Mengembalikan (diklik, klik ganda).
-fn group_header(ui: &mut Ui, title: &str, summary: &str, open: bool) -> (bool, bool) {
+pub(crate) fn group_header(ui: &mut Ui, title: &str, summary: &str, open: bool) -> (bool, bool) {
     let t = palette(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));

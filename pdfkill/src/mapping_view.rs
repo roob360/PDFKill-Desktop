@@ -4,8 +4,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use eframe::egui::{
-    self, Align, Color32, CursorIcon, Key, Layout, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui,
-    Vec2, pos2, vec2,
+    self, Color32, CursorIcon, Key, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2,
 };
 
 use crate::dialog::{self, Kind as Button, Size};
@@ -372,12 +371,9 @@ impl Viewer {
             self.mapping_tool(form);
         }
         let state = &mut self.mapping_state;
-        dialog::field(
-            ui,
-            &mut state.kind,
-            "Jenis uji untuk tanda baru",
-            f32::INFINITY,
-        );
+        dialog::caption(ui, "Jenis uji untuk tanda baru");
+        dialog::field(ui, &mut state.kind, "Jenis uji", f32::INFINITY);
+        dialog::caption(ui, "Bidang tanda baru");
         let choose = |ui: &mut Ui, id: &str, empty: &str, value: &mut String| {
             egui::ComboBox::from_id_salt(id)
                 .width(ui.available_width())
@@ -393,7 +389,7 @@ impl Viewer {
                     }
                 });
         };
-        choose(ui, "bidang-baru", "Bidang tanda baru", &mut state.field);
+        choose(ui, "bidang-baru", "Tanpa bidang", &mut state.field);
         choose(
             ui,
             "saring-bidang",
@@ -403,13 +399,15 @@ impl Viewer {
         ui.add_space(tokens::SPACE_2);
         ui.separator();
 
-        let bottom = 44.0
+        let bottom = 2.0 * tokens::CONTROL_MD
+            + 2.0 * tokens::SPACE_2
+            + tokens::SPACE_2
             + if self.mapping_state.selected.is_some() {
-                250.0
+                170.0
             } else {
                 0.0
             };
-        let height = (ui.available_height() - bottom).max(60.0);
+        let height = (ui.max_rect().bottom() - ui.cursor().top() - bottom).max(60.0);
         egui::ScrollArea::vertical()
             .id_salt("daftar-uji")
             .max_height(height)
@@ -417,15 +415,66 @@ impl Viewer {
             .auto_shrink([false, false])
             .show(ui, |ui| self.spot_list(ui));
         self.spot_editor(ui);
-        let (mut export, mut configure) = (false, false);
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            (export, configure) = dialog::pair(ui, ("Ekspor Excel", true), ("Parameter", true));
-        });
+        let chosen = self.mapping_state.selected.is_some();
+        // Kaki dipaku ke dasar panel: dua pasang tombol, masing-masing selebar panel.
+        let foot = Rect::from_min_max(
+            pos2(
+                ui.max_rect().left(),
+                ui.max_rect().bottom() - (2.0 * tokens::CONTROL_MD + tokens::SPACE_2),
+            ),
+            ui.max_rect().right_bottom(),
+        );
+        let (next_status, remove, export, configure) = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(foot), |ui| {
+                ui.spacing_mut().item_spacing.y = tokens::SPACE_2;
+                let (next, remove) =
+                    dialog::pair_plain(ui, ("Ubah status", chosen), ("Hapus titik", chosen));
+                let (export, configure) =
+                    dialog::pair(ui, ("Ekspor Excel", true), ("Parameter", true));
+                (next, remove, export, configure)
+            })
+            .inner;
+        if next_status {
+            self.next_spot_status();
+        }
+        if remove {
+            self.remove_spot();
+        }
         if configure {
             self.open_mapping_settings();
         }
         if export {
             self.ask_export_mapping();
+        }
+    }
+
+    /// Status titik terpilih berganti ke status berikutnya dalam daftar.
+    fn next_spot_status(&mut self) {
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        let Some(id) = self.mapping_state.selected else {
+            return;
+        };
+        let statuses = &project.mapping.data.settings.statuses;
+        let Some(current) = project.mapping.spot(id).map(|s| s.status.clone()) else {
+            return;
+        };
+        let at = statuses.iter().position(|s| s.name == current);
+        let Some(next) = statuses.get(at.map_or(0, |i| (i + 1) % statuses.len())) else {
+            return;
+        };
+        let name = next.name.clone();
+        project.mapping.update(id, |s| s.status = name);
+    }
+
+    fn remove_spot(&mut self) {
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        if let Some(id) = self.mapping_state.selected.take() {
+            project.mapping.remove(id);
+            self.toast("Titik uji dihapus".into(), true);
         }
     }
 
@@ -435,65 +484,111 @@ impl Viewer {
         };
         let mapping = &project.mapping;
         let filter = &self.mapping_state.filter;
-        let rows: Vec<(u64, usize, String, String, Color32)> = mapping
+        type Row = (u64, usize, String, String, Color32);
+        let order = mapping
             .data
-            .items
+            .settings
+            .fields
             .iter()
-            .filter(|s| filter.is_empty() || s.field == *filter)
-            .map(|spot| {
-                let mut name = mapping.label(spot);
-                if !spot.kind.is_empty() && !spot.code.is_empty() {
-                    name = format!("{name} · {}", spot.kind);
-                }
-                for param in mapping.data.settings.params.iter().filter(|p| p.on_list) {
-                    if let Some(value) = spot.values.get(&param.name) {
-                        name = format!("{name} · {value}");
+            .map(String::as_str)
+            .chain(std::iter::once(""));
+        let mut sections: Vec<(String, Vec<Row>)> = Vec::new();
+        for field in order {
+            let rows: Vec<Row> = mapping
+                .data
+                .items
+                .iter()
+                .filter(|s| {
+                    s.field == field
+                        || (field.is_empty() && !mapping.data.settings.fields.contains(&s.field))
+                })
+                .filter(|s| filter.is_empty() || s.field == *filter)
+                .map(|spot| {
+                    let mut name = mapping.label(spot);
+                    if !spot.kind.is_empty() && !spot.code.is_empty() {
+                        name = format!("{name} · {}", spot.kind);
                     }
-                }
-                let page = format!("hal {}", spot.page + 1);
-                (spot.id, spot.page, name, page, swatch(&mapping.color(spot)))
-            })
-            .collect();
-        if rows.is_empty() {
+                    for param in mapping.data.settings.params.iter().filter(|p| p.on_list) {
+                        if let Some(value) = spot.values.get(&param.name) {
+                            name = format!("{name} · {value}");
+                        }
+                    }
+                    let right = if spot.status.is_empty() {
+                        format!("hal {}", spot.page + 1)
+                    } else {
+                        spot.status.clone()
+                    };
+                    (
+                        spot.id,
+                        spot.page,
+                        name,
+                        right,
+                        swatch(&mapping.color(spot)),
+                    )
+                })
+                .collect();
+            if !rows.is_empty() {
+                let title = if field.is_empty() {
+                    "Tanpa bidang"
+                } else {
+                    field
+                };
+                sections.push((title.to_owned(), rows));
+            }
+        }
+        if sections.is_empty() {
             dialog::caption(ui, "Pilih Titik, Jalur, atau Area lalu klik di gambar.");
             return;
         }
         let mut jump = None;
-        for (id, page, name, where_, tint) in rows {
-            let t = palette(ui.ctx());
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
-            if self.mapping_state.selected == Some(id) {
-                ui.painter()
-                    .rect_filled(rect, tokens::RADIUS_CONTROL, color(t.accent_soft));
-            } else if response.hovered() {
-                ui.painter()
-                    .rect_filled(rect, tokens::RADIUS_CONTROL, color(t.hover));
+        for (title, rows) in sections {
+            let key = ui.make_persistent_id(("bidang-terbuka", &title));
+            let open = ui.data(|d| d.get_temp(key)).unwrap_or(true);
+            let summary = format!("{} tanda", rows.len());
+            if crate::panel::group_header(ui, &title, &summary, open).0 {
+                ui.data_mut(|d| d.insert_temp(key, !open));
             }
-            let dot =
-                Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), Vec2::splat(9.0));
-            ui.painter().rect_filled(dot, 4.0, tint);
-            let text = Rect::from_min_max(
-                pos2(rect.left() + 24.0, rect.top()),
-                pos2(rect.right() - 48.0, rect.bottom()),
-            );
-            ui.painter_at(text).text(
-                text.left_center(),
-                egui::Align2::LEFT_CENTER,
-                &name,
-                theme::body(tokens::FONT_LABEL),
-                color(t.text),
-            );
-            ui.painter().text(
-                pos2(rect.right() - 6.0, rect.center().y),
-                egui::Align2::RIGHT_CENTER,
-                where_,
-                theme::body(tokens::FONT_CAPTION),
-                color(t.text_2),
-            );
-            if response.clicked() {
-                jump = Some((id, page));
+            if !open {
+                continue;
+            }
+            for (id, page, name, where_, tint) in rows {
+                let t = palette(ui.ctx());
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+                if self.mapping_state.selected == Some(id) {
+                    ui.painter()
+                        .rect_filled(rect, tokens::RADIUS_CONTROL, color(t.accent_soft));
+                } else if response.hovered() {
+                    ui.painter()
+                        .rect_filled(rect, tokens::RADIUS_CONTROL, color(t.hover));
+                }
+                let dot = Rect::from_center_size(
+                    pos2(rect.left() + 14.0, rect.center().y),
+                    Vec2::splat(9.0),
+                );
+                ui.painter().rect_filled(dot, 4.0, tint);
+                let text = Rect::from_min_max(
+                    pos2(rect.left() + 28.0, rect.top()),
+                    pos2(rect.right() - 64.0, rect.bottom()),
+                );
+                ui.painter_at(text).text(
+                    text.left_center(),
+                    egui::Align2::LEFT_CENTER,
+                    &name,
+                    theme::body(tokens::FONT_BODY),
+                    color(t.text),
+                );
+                ui.painter().text(
+                    pos2(rect.right() - 8.0, rect.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    where_,
+                    theme::body(tokens::FONT_CAPTION),
+                    color(t.text_2),
+                );
+                if response.clicked() {
+                    jump = Some((id, page));
+                }
             }
         }
         if let Some((id, page)) = jump {
@@ -518,7 +613,6 @@ impl Viewer {
         let settings = project.mapping.data.settings.clone();
         let mut edited = spot.clone();
         let mut commit = false;
-        let mut remove = false;
         ui.separator();
         // Isian disimpan sementara di memori antarmuka selama diketik.
         let text = |ui: &mut Ui, key: &str, hint: &str, value: &mut String| -> bool {
@@ -544,7 +638,7 @@ impl Viewer {
         };
         egui::ScrollArea::vertical()
             .id_salt("isian-uji")
-            .max_height(220.0)
+            .max_height(160.0)
             .show(ui, |ui| {
                 commit |= text(ui, "kode", "Kode", &mut edited.code);
                 commit |= text(ui, "jenis", "Jenis uji", &mut edited.kind);
@@ -616,17 +710,10 @@ impl Viewer {
                         _ => commit |= text(ui, &param.name, &param.name, value),
                     }
                 }
-                remove = ui.button("Hapus titik uji").clicked();
             });
         let Some(project) = &mut self.project else {
             return;
         };
-        if remove {
-            project.mapping.remove(spot.id);
-            self.mapping_state.selected = None;
-            self.toast("Titik uji dihapus".into(), true);
-            return;
-        }
         if !commit {
             return;
         }
