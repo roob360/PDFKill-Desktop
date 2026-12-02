@@ -39,7 +39,9 @@ struct Found {
 impl Pic {
     pub fn from_rgba(rgba: &[u8], w: usize, h: usize) -> Pic {
         let data = rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2]])
             .collect();
         Pic { w, h, data }
@@ -510,6 +512,61 @@ fn join_seams(lines: Vec<Line>) -> Vec<Line> {
     list
 }
 
+/// Halaman (mulai 0) yang tidak punya teks sama sekali: kandidat OCR.
+pub fn pages_without_text(pdf: Arc<Vec<u8>>) -> Result<Vec<usize>, String> {
+    use hayro::RenderCache;
+    use hayro::hayro_interpret::InterpreterSettings;
+    use hayro::hayro_syntax::Pdf;
+    let doc = Pdf::new(pdf).map_err(|e| format!("{e:?}"))?;
+    let cache = hayro::hayro_interpret::InterpreterCache::new();
+    let settings = InterpreterSettings::default();
+    let _ = RenderCache::new();
+    Ok(doc
+        .pages()
+        .iter()
+        .enumerate()
+        .filter(|(_, page)| {
+            crate::extract::page_content(page, &cache, &settings)
+                .chars
+                .is_empty()
+        })
+        .map(|(i, _)| i)
+        .collect())
+}
+
+/// Baca beberapa halaman; `go` dipanggil sebelum tiap halaman dan `false` menghentikan.
+/// Koordinat hasil dalam satuan PDF (asal kiri atas halaman).
+pub fn read_pages(
+    pdf: &Arc<Vec<u8>>,
+    pages: &[usize],
+    max_side: u32,
+    mut go: impl FnMut(usize) -> bool,
+) -> Result<Vec<(usize, Vec<Line>)>, String> {
+    let dir =
+        Engine::locate().ok_or("Model OCR tidak ditemukan (PDFKILL_OCR_MODEL atau model/ppocr)")?;
+    let mut engine = Engine::load(&dir)?;
+    let mut out = Vec::new();
+    for &page in pages {
+        if !go(page) {
+            return Err("Dibatalkan".into());
+        }
+        let (pic, scale) = crate::render::page_to_pic(pdf.clone(), page, max_side)?;
+        let lines = engine
+            .read_image(&pic, 0.3)?
+            .into_iter()
+            .map(|l| Line {
+                x0: l.x0 / scale,
+                y0: l.y0 / scale,
+                x1: l.x1 / scale,
+                y1: l.y1 / scale,
+                ..l
+            })
+            .collect();
+        out.push((page, lines));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -582,27 +639,4 @@ mod tests {
         }
         assert!(!lines.is_empty());
     }
-}
-
-/// Baca satu halaman PDF: gambar dirender, dibaca, lalu koordinat dikembalikan ke satuan PDF
-/// (asal kiri atas halaman, sama dengan perintah lain).
-pub fn read_page(
-    pdf: std::sync::Arc<Vec<u8>>,
-    page: usize,
-    max_side: u32,
-) -> Result<Vec<Line>, String> {
-    let dir =
-        Engine::locate().ok_or("Model OCR tidak ditemukan (PDFKILL_OCR_MODEL atau model/ppocr)")?;
-    let (pic, scale) = crate::render::page_to_pic(pdf, page, max_side)?;
-    let lines = Engine::load(&dir)?.read_image(&pic, 0.3)?;
-    Ok(lines
-        .into_iter()
-        .map(|l| Line {
-            x0: l.x0 / scale,
-            y0: l.y0 / scale,
-            x1: l.x1 / scale,
-            y1: l.y1 / scale,
-            ..l
-        })
-        .collect())
 }

@@ -177,24 +177,10 @@ fn append(doc: &mut Document, id: ObjectId, m: [f64; 6], body: &str) -> Result<(
     Ok(())
 }
 
-/// Satu tulisan di titik `at` (koordinat layar: asal kiri atas), halaman `page` mulai 0.
-pub fn place_text(
-    pdf: &[u8],
-    page: usize,
-    at: [f64; 2],
-    text: &str,
-    size: f64,
-) -> Result<Vec<u8>, String> {
-    let mut doc = Document::load_mem(pdf).map_err(err)?;
-    if doc.is_encrypted() {
-        return Err("PDF terkunci sandi tidak bisa diubah".into());
-    }
-    let id = *doc
-        .get_pages()
-        .get(&(page as u32 + 1))
-        .ok_or("Halaman tidak ada")?;
-    let area = edit::inherited(&doc, id, b"CropBox")
-        .or_else(|| edit::inherited(&doc, id, b"MediaBox"))
+/// Area tampilan (CropBox, atau MediaBox) dan putaran halaman.
+fn geometry(doc: &Document, id: ObjectId) -> Result<([f64; 4], i64), String> {
+    let area = edit::inherited(doc, id, b"CropBox")
+        .or_else(|| edit::inherited(doc, id, b"MediaBox"))
         .and_then(|v| {
             doc.dereference(&v)
                 .ok()
@@ -212,10 +198,30 @@ pub fn place_text(
         n[0].max(n[2]),
         n[1].max(n[3]),
     ];
-    let rotate = edit::inherited(&doc, id, b"Rotate")
+    let rotate = edit::inherited(doc, id, b"Rotate")
         .and_then(|o| o.as_i64().ok())
         .unwrap_or(0)
         .rem_euclid(360);
+    Ok((area, rotate))
+}
+
+/// Satu tulisan di titik `at` (koordinat layar: asal kiri atas), halaman `page` mulai 0.
+pub fn place_text(
+    pdf: &[u8],
+    page: usize,
+    at: [f64; 2],
+    text: &str,
+    size: f64,
+) -> Result<Vec<u8>, String> {
+    let mut doc = Document::load_mem(pdf).map_err(err)?;
+    if doc.is_encrypted() {
+        return Err("PDF terkunci sandi tidak bisa diubah".into());
+    }
+    let id = *doc
+        .get_pages()
+        .get(&(page as u32 + 1))
+        .ok_or("Halaman tidak ada")?;
+    let (area, rotate) = geometry(&doc, id)?;
     let bytes = encode(text)?;
     let (m, _, h) = display_matrix(area, rotate);
     let line = format!(
@@ -237,6 +243,53 @@ pub fn fill(pattern: &str, number: u32, count: usize) -> String {
         .replace("{N}", &count.to_string())
 }
 
+/// Satu baris teks dengan kotaknya.
+pub type Boxed = ([f64; 4], String);
+
+/// Tulis hasil OCR sebagai lapisan teks tak terlihat (Tr 3) agar halaman pindaian bisa dicari.
+/// `pages`: (halaman mulai 0, baris dengan kotak [x0, y0, x1, y1] dalam koordinat tampilan, asal kiri atas).
+pub fn add_text_layer(pdf: &[u8], pages: &[(usize, Vec<Boxed>)]) -> Result<Vec<u8>, String> {
+    let mut doc = Document::load_mem(pdf).map_err(err)?;
+    if doc.is_encrypted() {
+        return Err("PDF terkunci sandi tidak bisa diubah".into());
+    }
+    for (page, lines) in pages {
+        let id = *doc
+            .get_pages()
+            .get(&(*page as u32 + 1))
+            .ok_or("Halaman tidak ada")?;
+        let (area, rotate) = geometry(&doc, id)?;
+        let (m, _, h) = display_matrix(area, rotate);
+        let mut body = String::new();
+        for ([x0, y0, x1, y1], text) in lines {
+            // Huruf di luar WinAnsi dilewati: lapisan ini hanya untuk pencarian.
+            let text: String = text
+                .chars()
+                .filter(|c| matches!(*c as u32, 32..=126 | 160..=255))
+                .collect();
+            let bytes = encode(&text)?;
+            let (box_h, box_w) = (y1 - y0, x1 - x0);
+            if bytes.is_empty() || box_h <= 0.0 || box_w <= 0.0 {
+                continue;
+            }
+            let size = (box_h * 0.75).max(1.0);
+            let scale = (100.0 * box_w / width(&bytes, size).max(1.0)).clamp(20.0, 500.0);
+            body.push_str(&format!(
+                "BT 3 Tr /{FONT} {size:.2} Tf {scale:.1} Tz {x0:.2} {:.2} Td <{}> Tj ET
+",
+                h - (y1 - box_h * 0.2),
+                hex(&bytes)
+            ));
+        }
+        if !body.is_empty() {
+            append(&mut doc, id, m, &body)?;
+        }
+    }
+    let mut out = Vec::new();
+    doc.save_to(&mut out).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,5 +303,42 @@ mod tests {
         let (m, w, h) = display_matrix([0., 0., 100., 200.], 90);
         assert_eq!(([m[4], m[5]], w, h), ([100., 0.], 200., 100.));
         assert!((width(b"AA", 10.0) - 13.34).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ocr_layer_makes_a_blank_page_searchable() {
+        use hayro::hayro_interpret::{InterpreterCache, InterpreterSettings};
+        use hayro::hayro_syntax::Pdf;
+        use std::sync::Arc;
+        let mut doc = Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages,
+            "MediaBox" => vec![0.into(), 0.into(), 200.into(), 100.into()],
+        });
+        doc.objects.insert(
+            pages,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1,
+            }),
+        );
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", catalog);
+        let mut blank = Vec::new();
+        doc.save_to(&mut blank).unwrap();
+
+        let out = add_text_layer(
+            &blank,
+            &[(0, vec![([10.0, 10.0, 90.0, 30.0], "KOLOM K1".into())])],
+        )
+        .unwrap();
+        let pdf = Pdf::new(Arc::new(out)).unwrap();
+        let content = crate::extract::page_content(
+            &pdf.pages()[0],
+            &InterpreterCache::new(),
+            &InterpreterSettings::default(),
+        );
+        let (text, _) = crate::extract::plain_text(&content.chars);
+        assert_eq!(text.into_iter().collect::<String>().trim(), "KOLOM K1");
     }
 }

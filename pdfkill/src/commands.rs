@@ -564,15 +564,10 @@ impl Viewer {
                 let side = params.0.get("max_side").and_then(Value::as_u64);
                 let side = u32::try_from(side.unwrap_or(2000)).map_err(|e| e.to_string())?;
                 let started = std::time::Instant::now();
-                let lines = crate::ocr::read_page(
-                    self.project
-                        .as_ref()
-                        .ok_or("Belum ada dokumen")?
-                        .pdf
-                        .clone(),
-                    page,
-                    side.clamp(500, 6000),
-                )?;
+                let pdf = &self.project.as_ref().ok_or("Belum ada dokumen")?.pdf;
+                let side = side.clamp(500, 6000);
+                let read = crate::ocr::read_pages(pdf, &[page], side, |_| true)?;
+                let lines = read.into_iter().next().map(|(_, l)| l).unwrap_or_default();
                 let lines: Vec<Value> = lines
                     .iter()
                     .map(|l| {

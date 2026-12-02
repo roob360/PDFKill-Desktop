@@ -66,6 +66,11 @@ pub enum DocForm {
         fields: Vec<Field>,
         error: String,
     },
+    Ocr {
+        scope: OcrScope,
+        layer: bool,
+        error: String,
+    },
     Insert {
         what: Insert,
         /// Kiri, atas, lebar, tinggi dalam mm.
@@ -73,6 +78,12 @@ pub enum DocForm {
         value: String,
         error: String,
     },
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum OcrScope {
+    Page,
+    Blank,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -218,6 +229,121 @@ impl Viewer {
         }
     }
 
+    pub(crate) fn open_ocr(&mut self) {
+        self.doc_form = Some(DocForm::Ocr {
+            scope: OcrScope::Page,
+            layer: true,
+            error: String::new(),
+        });
+    }
+
+    /// Dialog OCR menurut desain: halaman ini atau semua halaman tanpa teks, lalu Mulai.
+    fn ocr_form(
+        &mut self,
+        ctx: &egui::Context,
+        scope: &mut OcrScope,
+        layer: &mut bool,
+        error: &mut String,
+    ) -> bool {
+        let (mut apply, mut cancel) = (false, false);
+        let response = dialog::show(ctx, "ocr", Size::Small, "OCR", |ui| {
+            dialog::text(
+                ui,
+                "Kenali teks pada halaman hasil pindai agar bisa dicari (Indonesia + Inggris, offline).",
+            );
+            dialog::choices(
+                ui,
+                scope,
+                &[
+                    (OcrScope::Page, "Halaman ini"),
+                    (OcrScope::Blank, "Semua tanpa teks"),
+                ],
+            );
+            dialog::check(ui, layer, "Simpan sebagai lapisan teks");
+            dialog::caption(ui, "Area terpilih: belum tersedia.");
+            dialog::error(ui, error);
+            dialog::footer(
+                ui,
+                |_| {},
+                |ui| {
+                    apply |= dialog::button(ui, Button::Primary, "Mulai").clicked();
+                    cancel = dialog::button(ui, Button::Text, "Batal").clicked();
+                },
+            );
+        });
+        if cancel || response.should_close() {
+            return false;
+        }
+        if !apply {
+            return true;
+        }
+        match self.start_ocr(ctx, *scope) {
+            Ok(()) => false,
+            Err(message) => {
+                *error = message;
+                true
+            }
+        }
+    }
+
+    /// Pilih tempat simpan, lalu baca halaman di utas lain dan tulis salinan PDF berlapis teks.
+    fn start_ocr(&mut self, ctx: &egui::Context, scope: OcrScope) -> Result<(), String> {
+        let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+        let pdf = project.pdf.clone();
+        let pages = match scope {
+            OcrScope::Page => vec![self.page_at(self.center.1)],
+            OcrScope::Blank => {
+                let blank = crate::ocr::pages_without_text(pdf.clone())?;
+                if blank.is_empty() {
+                    return Err("Semua halaman sudah punya teks".into());
+                }
+                blank
+            }
+        };
+        if crate::ocr::Engine::locate().is_none() {
+            return Err(
+                "Model OCR tidak ditemukan (folder model/ppocr di samping aplikasi)".into(),
+            );
+        }
+        let Some(path) = self.save_picker("ocr", "pdf") else {
+            return Ok(());
+        };
+        if path.exists() && path.canonicalize().ok() == project.source_path.canonicalize().ok() {
+            return Err("Pilih nama lain; berkas sumber tidak boleh ditimpa".into());
+        }
+        let ctx = ctx.clone();
+        self.start_task(move || {
+            Task::spawn("Membaca teks (OCR)", pages.len(), ctx, move |progress| {
+                let read = crate::ocr::read_pages(&pdf, &pages, 2000, |_| {
+                    progress.step();
+                    !progress.cancelled()
+                })?;
+                let count: usize = read.iter().map(|(_, l)| l.len()).sum();
+                let layers: Vec<_> = read
+                    .into_iter()
+                    .map(|(page, lines)| {
+                        let boxes = lines
+                            .into_iter()
+                            .map(|l| {
+                                let b = [l.x0, l.y0, l.x1, l.y1].map(f64::from);
+                                (b, l.text)
+                            })
+                            .collect();
+                        (page, boxes)
+                    })
+                    .collect();
+                let bytes = overlay_text::add_text_layer(&pdf, &layers)?;
+                std::fs::write(&path, bytes)
+                    .map_err(|e| format!("Tidak bisa menulis (mungkin sedang terbuka): {e}"))?;
+                Ok(format!(
+                    "{count} baris teks disimpan di {} halaman",
+                    layers.len()
+                ))
+            })
+        });
+        Ok(())
+    }
+
     pub(crate) fn open_protect(&mut self) {
         self.doc_form = Some(DocForm::Protect {
             password: String::new(),
@@ -337,6 +463,11 @@ impl Viewer {
                 value,
                 error,
             } => self.insert_form(ctx, *what, place, value, error),
+            DocForm::Ocr {
+                scope,
+                layer,
+                error,
+            } => self.ocr_form(ctx, scope, layer, error),
         };
         if open && self.doc_form.is_none() {
             self.doc_form = Some(form);

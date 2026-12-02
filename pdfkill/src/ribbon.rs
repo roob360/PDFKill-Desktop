@@ -323,7 +323,10 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
             group(
                 "Teks pindaian",
                 Icon::Ocr,
-                vec![soon(Icon::Ocr, "OCR"), soon(Icon::Verify, "Tinjau OCR")],
+                vec![
+                    item(Icon::Ocr, "OCR", Action::Ocr),
+                    soon(Icon::Verify, "Tinjau OCR"),
+                ],
                 Vec::new(),
             ),
             group(
