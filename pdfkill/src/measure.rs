@@ -589,7 +589,8 @@ impl Viewer {
             &hayro::hayro_interpret::InterpreterCache::new(),
             &hayro::hayro_interpret::InterpreterSettings::default(),
         );
-        if content.segs.is_empty() {
+        let raster = project.takeoff.raster(page);
+        if content.segs.is_empty() && raster.is_empty() {
             return Err(
                 "Halaman ini tidak punya garis vektor (pindaian); gambar luasnya manual".into(),
             );
@@ -597,6 +598,7 @@ impl Viewer {
         let segs: Vec<[[f64; 2]; 2]> = content
             .segs
             .iter()
+            .chain(&raster)
             .map(|[a, b]| [[a.x, a.y], [b.x, b.y]])
             .collect();
         let (w, h) = sheet.render_dimensions();

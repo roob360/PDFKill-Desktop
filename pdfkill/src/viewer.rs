@@ -154,6 +154,8 @@ pub struct Viewer {
     pub(crate) zone_form: Option<crate::zones::ZoneForm>,
     #[cfg(windows)]
     pub(crate) reading: Option<crate::tts::Reading>,
+    pub(crate) vector_slot: crate::vector_view::Slot,
+    pub(crate) raster_shown: bool,
     pub(crate) tag_slot: crate::tag_view::Slot,
     pub(crate) find_slot: crate::symbols::Slot,
     pub(crate) find_request: Option<(usize, [f64; 2], [f64; 2])>,
@@ -267,6 +269,8 @@ impl Viewer {
             zone_form: None,
             #[cfg(windows)]
             reading: None,
+            vector_slot: Default::default(),
+            raster_shown: true,
             tag_slot: Default::default(),
             find_slot: Default::default(),
             find_request: None,
@@ -693,6 +697,10 @@ impl Viewer {
                     snap,
                 } => {
                     if document == self.document {
+                        let snap = match self.project.as_ref().map(|p| p.takeoff.raster(page)) {
+                            Some(extra) if !extra.is_empty() => Arc::new(snap.extended(extra)),
+                            _ => snap,
+                        };
                         self.snaps.insert(page, snap);
                         self.analyzing = None;
                     }
@@ -1159,6 +1167,7 @@ impl Viewer {
         self.draw_grid(&painter, &projection, &(first..=last));
         self.draw_tags(&painter, &projection, &(first..=last));
         self.draw_xref(ui, &painter, &projection, &(first..=last));
+        self.draw_vector(&painter, &projection, &(first..=last));
         self.draw_text_marks(&painter, &projection, &(first..=last));
         self.draw_drag_box(ui, &painter);
 
@@ -1241,6 +1250,7 @@ impl Viewer {
         self.receive(&ctx);
         self.take_ocr_result();
         self.take_tag_result();
+        self.take_vector_result();
         #[cfg(windows)]
         self.tick_read_aloud(&ctx);
         self.take_zone_result();

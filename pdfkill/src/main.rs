@@ -77,6 +77,8 @@ mod timing;
 mod tts;
 #[cfg(test)]
 mod ui_tests;
+mod vector_view;
+mod vectorize;
 mod viewer;
 mod worker;
 mod xlsx;

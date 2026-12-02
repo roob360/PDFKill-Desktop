@@ -56,6 +56,8 @@ pub enum Action {
     PageInsert,
     PageCrop,
     PageLevel,
+    Vectorize,
+    RasterLayer,
     ReadAloud,
     ZoneRead,
     XrefLinks,
@@ -280,8 +282,8 @@ const ENGINEERING: &[Group] = &[
             SplitTag "Pisah per tag",
             Pattern "Pola tag" => TagPattern,
             TagDistance "Jarak tag" => TagDistance,
-            Vectorize "Vektorkan",
-            RasterLayer "Lapisan vektor",
+            Vectorize "Vektorkan" => Vectorize,
+            RasterLayer "Lapisan vektor" => RasterLayer,
             Deskew "Luruskan" => Deskew,
             Perspective "Koreksi perspektif" => Rectify,
         ],
@@ -455,6 +457,8 @@ impl Viewer {
                 #[cfg(windows)]
                 self.toggle_read_aloud();
             }
+            Action::Vectorize => self.vectorize_page(ctx),
+            Action::RasterLayer => self.toggle_vector_layer(),
             Action::PageLevel => self.open_page_tool(PageOp::Level),
             Action::PageSlice => self.open_page_tool(PageOp::Slice),
             Action::MapSelect => self.mapping_tool(None),

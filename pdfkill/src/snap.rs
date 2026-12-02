@@ -86,6 +86,17 @@ impl SnapIndex {
         }
     }
 
+    /// Salinan dengan ruas tambahan (mis. hasil vektorisasi pindaian).
+    pub fn extended(&self, extra: Vec<[Point; 2]>) -> Self {
+        let verts: Vec<Point> = self.verts.values().flatten().copied().collect();
+        let mut segs = self.segs.clone();
+        let ends: Vec<Point> = extra.iter().flat_map(|s| *s).collect();
+        segs.extend(extra);
+        let mut all = verts;
+        all.extend(ends);
+        Self::new(&all, segs)
+    }
+
     /// Titik snap dalam radius `r`. Prioritas: sudut, perpotongan, titik tengah, tepi.
     pub fn nearest(&self, p: Point, r: f64) -> Option<(Point, Kind)> {
         let span = (r / self.cell).ceil() as i64;
