@@ -56,6 +56,7 @@ pub enum Action {
     PageInsert,
     PageCrop,
     PageLevel,
+    ReadAloud,
     ZoneRead,
     XrefLinks,
     PageBookmarks,
@@ -157,7 +158,7 @@ const VIEW: Group = Group {
     label: "Tampilan",
     tools: tools![
         Text "Pilih teks" => PickText,
-        Speaker "Baca nyaring",
+        Speaker "Baca nyaring" => ReadAloud,
         RotateRight "Putar tampilan" => TurnView,
         Layers "Layer PDF" => Layers,
         Fullscreen "Layar penuh" => Fullscreen,
@@ -450,6 +451,10 @@ impl Viewer {
             Action::PageBookmarks => self.open_bookmarks(),
             Action::XrefLinks => self.toggle_xref(),
             Action::ZoneRead => self.set_tool(Active::Zone),
+            Action::ReadAloud => {
+                #[cfg(windows)]
+                self.toggle_read_aloud();
+            }
             Action::PageLevel => self.open_page_tool(PageOp::Level),
             Action::PageSlice => self.open_page_tool(PageOp::Slice),
             Action::MapSelect => self.mapping_tool(None),

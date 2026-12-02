@@ -73,6 +73,8 @@ mod takeoff_tools;
 mod text_marks;
 mod theme;
 mod timing;
+#[cfg(windows)]
+mod tts;
 #[cfg(test)]
 mod ui_tests;
 mod viewer;

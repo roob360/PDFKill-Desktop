@@ -152,6 +152,8 @@ pub struct Viewer {
     pub(crate) xref: HashMap<usize, Vec<crate::xref_view::Ref>>,
     pub(crate) zone_slot: crate::zones::Slot,
     pub(crate) zone_form: Option<crate::zones::ZoneForm>,
+    #[cfg(windows)]
+    pub(crate) reading: Option<crate::tts::Reading>,
     pub(crate) tag_slot: crate::tag_view::Slot,
     pub(crate) find_slot: crate::symbols::Slot,
     pub(crate) find_request: Option<(usize, [f64; 2], [f64; 2])>,
@@ -263,6 +265,8 @@ impl Viewer {
             xref: HashMap::new(),
             zone_slot: Default::default(),
             zone_form: None,
+            #[cfg(windows)]
+            reading: None,
             tag_slot: Default::default(),
             find_slot: Default::default(),
             find_request: None,
@@ -1237,6 +1241,8 @@ impl Viewer {
         self.receive(&ctx);
         self.take_ocr_result();
         self.take_tag_result();
+        #[cfg(windows)]
+        self.tick_read_aloud(&ctx);
         self.take_zone_result();
         self.zone_dialog(&ctx);
         self.take_sheet_scan();
