@@ -59,6 +59,7 @@ pub enum Form {
         page: usize,
         pt: Point,
         text: String,
+        zone: String,
         error: String,
     },
     Verify {
@@ -130,10 +131,17 @@ impl Viewer {
 
     /// Dipanggil sesudah titik acuan diklik.
     pub(crate) fn open_coordinate(&mut self, page: usize, pt: Point) {
+        let zone = self
+            .project
+            .as_ref()
+            .and_then(|p| p.takeoff.coord_system().zone)
+            .map(|z| z.to_string())
+            .unwrap_or_default();
         self.takeoff_state.form = Some(Form::Coordinate {
             page,
             pt,
             text: String::new(),
+            zone,
             error: String::new(),
         });
     }
@@ -144,16 +152,47 @@ impl Viewer {
         page: usize,
         pt: Point,
         text: &mut String,
+        zone: &mut String,
         error: &mut String,
     ) -> bool {
         let Some(project) = &self.project else {
             return false;
         };
+        let mut system = project.takeoff.coord_system();
         let refs = project.takeoff.coord_refs(page);
         let fit = project.takeoff.coord_fit(page);
         let (mut apply, mut cancel, mut removed) = (false, false, None);
         let response = dialog::show(ctx, "titik-acuan", Size::Medium, "Titik acuan", |ui| {
-            dialog::text(ui, "Koordinat titik yang diklik: N, E, Z (Z boleh kosong).");
+            ui.label("Sistem koordinat");
+            dialog::choices(
+                ui,
+                &mut system.utm,
+                &[(false, "Lokal proyek"), (true, "UTM")],
+            );
+            if system.utm {
+                dialog::choices(
+                    ui,
+                    &mut system.south,
+                    &[(true, "Selatan"), (false, "Utara")],
+                );
+                ui.label("Zona UTM (Indonesia 46 sampai 54)");
+                dialog::wide_field(ui, zone, "mis. 49");
+                system.zone = zone.trim().parse().ok();
+            }
+            ui.label("Urutan isian");
+            dialog::choices(
+                ui,
+                &mut system.enz,
+                &[(false, "N, E, Z"), (true, "E, N, Z")],
+            );
+            dialog::text(
+                ui,
+                if system.enz {
+                    "Koordinat titik yang diklik: E, N, Z (Z boleh kosong)."
+                } else {
+                    "Koordinat titik yang diklik: N, E, Z (Z boleh kosong)."
+                },
+            );
             let field = dialog::wide_field(ui, text, "9123456.78 456789.12 12.5");
             apply |= dialog::enter(ui);
             dialog::autofocus(ui, &field);
@@ -192,17 +231,27 @@ impl Viewer {
                 },
             );
         });
-        if let Some(id) = removed
-            && let Some(project) = &mut self.project
-        {
-            project.takeoff.remove_coord_ref(page, id);
+        if let Some(project) = &mut self.project {
+            project.takeoff.set_coord_system(&system);
+            if let Some(id) = removed {
+                project.takeoff.remove_coord_ref(page, id);
+            }
         }
         if cancel || response.should_close() {
             return false;
         }
         if apply {
             match coords::parse_nez(text) {
-                Ok((n, e, z)) => {
+                Ok((first, second, z)) => {
+                    let (n, e) = if system.enz {
+                        (second, first)
+                    } else {
+                        (first, second)
+                    };
+                    let warnings = coords::utm_warnings(&system, n, e);
+                    if let Some(note) = warnings.first() {
+                        self.toast(format!("Periksa koordinat: {note}"), false);
+                    }
                     if let Some(project) = &mut self.project {
                         project.takeoff.add_coord_ref(page, pt, n, e, z);
                     }
@@ -296,8 +345,9 @@ impl Viewer {
                 page,
                 pt,
                 text,
+                zone,
                 error,
-            } => self.coordinate_form(ctx, *page, *pt, text, error),
+            } => self.coordinate_form(ctx, *page, *pt, text, zone, error),
         };
         if open {
             self.takeoff_state.form = Some(form);

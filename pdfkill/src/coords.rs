@@ -124,7 +124,81 @@ pub fn parse_nez(text: &str) -> Result<(f64, f64, Option<f64>), String> {
     }
 }
 
+/// Sistem koordinat proyek: lokal atau UTM (zona, belahan), dan urutan isian (N E atau E N).
+#[derive(Clone, PartialEq, Debug)]
+pub struct System {
+    pub utm: bool,
+    pub zone: Option<u32>,
+    pub south: bool,
+    pub enz: bool,
+}
+
+impl Default for System {
+    fn default() -> Self {
+        Self {
+            utm: false,
+            zone: None,
+            south: true,
+            enz: false,
+        }
+    }
+}
+
+/// Peringatan kewajaran koordinat UTM; kosong bila wajar atau sistem lokal.
+pub fn utm_warnings(sys: &System, n: f64, e: f64) -> Vec<String> {
+    let mut out = Vec::new();
+    if !sys.utm {
+        return out;
+    }
+    if !sys.zone.is_some_and(|z| (1..=60).contains(&z)) {
+        out.push("Zona UTM harus 1 sampai 60 (Indonesia: 46 sampai 54).".to_owned());
+    }
+    if !(100_000.0..=900_000.0).contains(&e) {
+        out.push("Easting di luar rentang UTM umum (100.000 sampai 900.000 m). Urutan N dan E mungkin tertukar.".to_owned());
+    }
+    if !(0.0..=10_000_000.0).contains(&n) {
+        out.push("Northing di luar rentang UTM (0 sampai 10.000.000 m).".to_owned());
+    }
+    if sys.south && n < 1_000_000.0 {
+        out.push(
+            "Belahan selatan: northing biasanya di atas 1.000.000 m (false northing 10.000.000)."
+                .to_owned(),
+        );
+    }
+    out
+}
+
 impl Takeoff {
+    pub fn coord_system(&self) -> System {
+        let sys = self.data.extra.get("coord").map(|c| &c["sys"]);
+        let Some(sys) = sys else {
+            return System::default();
+        };
+        System {
+            utm: sys["kind"] == "utm",
+            zone: sys["zone"]
+                .as_u64()
+                .map(|z| z as u32)
+                .filter(|z| (1..=60).contains(z)),
+            south: sys["hemi"] != "N",
+            enz: sys["order"] == "ENZ",
+        }
+    }
+
+    pub fn set_coord_system(&mut self, s: &System) {
+        if self.coord_system() == *s {
+            return;
+        }
+        let coord = self.coord_mut();
+        coord["sys"] = json!({
+            "kind": if s.utm { "utm" } else { "local" },
+            "zone": s.zone,
+            "hemi": if s.south { "S" } else { "N" },
+            "order": if s.enz { "ENZ" } else { "NEZ" },
+        });
+        self.revision += 1;
+    }
+
     pub fn coord_refs(&self, page: usize) -> Vec<Reference> {
         let list = self
             .data
@@ -269,6 +343,26 @@ pub fn points_csv(takeoff: &Takeoff) -> Result<String, String> {
 mod tests {
     use super::*;
     use crate::takeoff::Kind;
+
+    #[test]
+    fn utm_system_round_trips_and_warns() {
+        let mut t = Takeoff::default();
+        assert_eq!(t.coord_system(), System::default());
+        let utm = System {
+            utm: true,
+            zone: Some(49),
+            south: true,
+            enz: true,
+        };
+        t.set_coord_system(&utm);
+        assert_eq!(t.coord_system(), utm);
+        assert!(utm_warnings(&utm, 9_123_456.0, 456_789.0).is_empty());
+        assert!(
+            utm_warnings(&utm, 456_789.0, 9_123_456.0).len() >= 2,
+            "N dan E tertukar"
+        );
+        assert!(utm_warnings(&System::default(), 1.0, 1.0).is_empty());
+    }
 
     fn point(id: u64, pt: Point, n: f64, e: f64) -> Reference {
         Reference {
