@@ -306,7 +306,6 @@ pub fn find_matches(
             y: (c.y * f) as f64,
             w: c.ow as f64,
             h: c.oh as f64,
-            score: c.score,
         })
         .collect())
 }
