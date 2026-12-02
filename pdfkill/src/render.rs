@@ -62,3 +62,37 @@ pub fn render_region<'a>(
             .unwrap_or_else(|| "panic saat render".into())
     })
 }
+
+/// Render satu halaman utuh ke gambar RGB; sisi terpanjang `max_side` piksel (untuk OCR).
+pub fn page_to_pic(
+    file: &std::path::Path,
+    index: usize,
+    max_side: u32,
+) -> Result<crate::ocr::Pic, String> {
+    use hayro::hayro_syntax::Pdf;
+    let data = std::fs::read(file).map_err(|e| e.to_string())?;
+    let pdf = Pdf::new(data).map_err(|e| format!("{e:?}"))?;
+    let pages = pdf.pages();
+    let page = pages.get(index).ok_or("halaman tidak ada")?;
+    let (w, h) = page.render_dimensions();
+    let scale = max_side as f32 / w.max(h);
+    let (pw, ph) = ((w * scale).round() as u16, (h * scale).round() as u16);
+    let region = Region {
+        x: 0,
+        y: 0,
+        w: pw,
+        h: ph,
+    };
+    let pixmap = render_region(
+        page,
+        &RenderCache::new(),
+        &InterpreterSettings::default(),
+        scale,
+        region,
+    )?;
+    Ok(crate::ocr::Pic::from_rgba(
+        pixmap.data_as_u8_slice(),
+        pw as usize,
+        ph as usize,
+    ))
+}

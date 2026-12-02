@@ -26,6 +26,7 @@ mod markup_view;
 mod measure;
 mod merge;
 mod motion;
+mod ocr;
 mod outline;
 mod overlay_text;
 mod pages;
