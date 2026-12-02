@@ -135,8 +135,21 @@ fn sized_button(
     (size, button)
 }
 
-/// Tombol dialog: tinggi 32, lebar minimum 88.
+fn footer_key(name: &str) -> egui::Id {
+    egui::Id::NULL.with(("kaki-dialog", name))
+}
+
+/// Tombol dialog: tinggi 32, lebar minimum 88. Di dalam `footer` semua tombol dibagi rata.
 pub fn button(ui: &mut Ui, kind: Kind, label: &str) -> egui::Response {
+    if let Some(width) = ui.data(|d| d.get_temp::<f32>(footer_key("lebar"))) {
+        ui.data_mut(|d| *d.get_temp_mut_or_default::<usize>(footer_key("hitung")) += 1);
+        let kind = if matches!(kind, Kind::Text) {
+            Kind::Plain
+        } else {
+            kind
+        };
+        return wide_button(ui, kind, label, width);
+    }
     let (size, button) = sized_button(ui, kind, label, BUTTON_MIN);
     ui.add_sized(size, button)
 }
@@ -255,10 +268,30 @@ pub fn autofocus(ui: &Ui, field: &egui::Response) {
 pub fn footer(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
     ui.add_space(tokens::SPACE_3);
     let size = vec2(ui.available_width(), tokens::CONTROL_MD);
+    // Jumlah tombol diketahui dari bingkai sebelumnya; tombol dibagi rata selebar dialog.
+    let memory = ui.make_persistent_id("kaki-jumlah");
+    let count = ui.data(|d| d.get_temp::<usize>(memory)).unwrap_or(1).max(1);
+    let gap = tokens::SPACE_2;
+    let width = ((ui.available_width() - gap * (count as f32 - 1.0)) / count as f32).floor();
+    ui.data_mut(|d| {
+        d.insert_temp(footer_key("lebar"), width);
+        d.insert_temp(footer_key("hitung"), 0usize);
+    });
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = gap;
         left(ui);
         ui.with_layout(Layout::right_to_left(Align::Center), right);
     });
+    let seen = ui
+        .data(|d| d.get_temp::<usize>(footer_key("hitung")))
+        .unwrap_or(0);
+    ui.data_mut(|d| {
+        d.remove::<f32>(footer_key("lebar"));
+        d.insert_temp(memory, seen);
+    });
+    if seen != count && seen > 0 {
+        ui.ctx().request_repaint();
+    }
 }
 
 /// Isian satu baris setinggi 32. `width` boleh `f32::INFINITY`.

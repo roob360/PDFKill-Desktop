@@ -2152,14 +2152,22 @@ fn foto_ocr() {
         let mut app = engineering();
         app.ctx.set_theme(theme);
         app.run_steps(3);
-        viewer_mut(&mut app).open_ocr();
-        for _ in 0..30 {
-            std::thread::sleep(Duration::from_millis(30));
-            app.step();
+        for (kind, open) in [("ocr", 0), ("sandi", 1)] {
+            if open == 0 {
+                viewer_mut(&mut app).open_ocr();
+            } else {
+                viewer_mut(&mut app).doc_form = None;
+                app.run_steps(3);
+                viewer_mut(&mut app).open_protect();
+            }
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_millis(30));
+                app.step();
+            }
+            app.render()
+                .expect("render")
+                .save(folder.join(format!("{kind}-{name}.png")))
+                .unwrap();
         }
-        app.render()
-            .expect("render")
-            .save(folder.join(format!("ocr-{name}.png")))
-            .unwrap();
     }
 }
