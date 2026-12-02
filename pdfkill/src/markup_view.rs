@@ -39,6 +39,8 @@ pub struct MarkupState {
     /// (id, halaman, titik pegang, titik sekarang)
     drag: Option<(u64, usize, Point, Point)>,
     pub form: Option<TextForm>,
+    /// Dialog Warna markup terbuka.
+    pub color_open: bool,
     /// Tanda tangan yang siap ditempel (alat Sign).
     pub pending_sign: Option<crate::signature::Sig>,
 }
@@ -117,11 +119,51 @@ impl Viewer {
         }
     }
 
-    pub(crate) fn cycle_markup_color(&mut self) {
-        let state = &mut self.markup_state;
-        state.color = (state.color + 1) % COLORS.len();
-        let name = COLORS[state.color].0;
-        self.toast(format!("Warna markup: {name}"), false);
+    pub(crate) fn open_markup_colors(&mut self) {
+        self.markup_state.color_open = true;
+    }
+
+    /// Dialog Warna markup: bulatan warna, yang dipilih berbingkai aksen.
+    pub(crate) fn markup_color_dialog(&mut self, ctx: &egui::Context) {
+        if !self.markup_state.color_open {
+            return;
+        }
+        let t = crate::theme::palette(ctx);
+        let mut done = false;
+        let mut picked = self.markup_state.color;
+        let response = dialog::show(ctx, "warna-markup", Size::Small, "Warna markup", |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = crate::theme::tokens::SPACE_3;
+                for (i, (name, hex)) in COLORS.iter().enumerate() {
+                    let (rect, response) =
+                        ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::click());
+                    ui.painter().circle_filled(rect.center(), 14.0, swatch(hex));
+                    if picked == i {
+                        ui.painter().circle_stroke(
+                            rect.center(),
+                            15.5,
+                            Stroke::new(2.0, crate::theme::color(t.accent)),
+                        );
+                    }
+                    if response.on_hover_text(*name).clicked() {
+                        picked = i;
+                    }
+                }
+            });
+            dialog::text(
+                ui,
+                "Dipakai untuk markup baru: pena, awan revisi, stempel, catatan.",
+            );
+            dialog::footer(
+                ui,
+                |_| {},
+                |ui| done = dialog::button(ui, Button::Primary, "Selesai").clicked(),
+            );
+        });
+        self.markup_state.color = picked;
+        if done || response.should_close() {
+            self.markup_state.color_open = false;
+        }
     }
 
     /// `true` selama alat markup aktif: kanvas tidak digeser dan alat ukur tidak dipakai.
@@ -420,13 +462,18 @@ impl Viewer {
         let (mut apply, mut cancel) = (false, false);
         let response = dialog::show(ctx, "teks-markup", Size::Medium, title, |ui| {
             if stamp {
-                ui.horizontal_wrapped(|ui| {
-                    for choice in STAMPS {
-                        if ui.selectable_label(form.text == choice, choice).clicked() {
-                            choice.clone_into(&mut form.text);
-                        }
-                    }
-                });
+                let mut picked = STAMPS
+                    .iter()
+                    .position(|c| *c == form.text)
+                    .unwrap_or(usize::MAX);
+                let before = picked;
+                let options: Vec<(usize, &str)> = STAMPS.iter().copied().enumerate().collect();
+                for row in options.chunks(3) {
+                    dialog::choices(ui, &mut picked, row);
+                }
+                if picked != before {
+                    STAMPS[picked].clone_into(&mut form.text);
+                }
                 dialog::wide_field(ui, &mut form.text, "Tulisan stempel");
                 apply |= dialog::enter(ui);
             } else {

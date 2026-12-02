@@ -1356,6 +1356,7 @@ impl Viewer {
         self.takeoff_dialogs(&ctx);
         self.app_dialog(&ctx);
         self.markup_dialog(&ctx);
+        self.markup_color_dialog(&ctx);
         self.mapping_dialog(&ctx);
         self.doc_dialog(&ctx);
         self.record_recovery();

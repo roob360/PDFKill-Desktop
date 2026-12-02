@@ -552,7 +552,7 @@ impl Viewer {
             Action::MarkStamp => self.set_markup_tool(MarkupTool::Stamp),
             Action::MarkNote => self.set_markup_tool(MarkupTool::Note),
             Action::MarkShown => self.toggle_markup_shown(),
-            Action::MarkColor => self.cycle_markup_color(),
+            Action::MarkColor => self.open_markup_colors(),
             Action::Triangle => self.open_triangle(),
             Action::Region => self.set_tool(Active::Region),
             Action::TakeoffLegend => self.toggle_takeoff_legend(),

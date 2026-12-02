@@ -120,6 +120,29 @@ const SHORTCUTS: [(&str, &str); 16] = [
     ("H / Delete", "Sembunyikan / hapus markup terpilih"),
 ];
 
+/// Ikon tiap baris `SHORTCUTS` (urutan sama).
+const SHORTCUT_ICONS: [Option<crate::icons::Icon>; 16] = {
+    use crate::icons::Icon::*;
+    [
+        Some(Open),
+        Some(Save),
+        Some(Print),
+        Some(Search),
+        Some(Gear),
+        Some(Look),
+        Some(Search),
+        Some(Plus),
+        Some(Undo),
+        Some(Select),
+        Some(Fullscreen),
+        Some(Snap),
+        Some(Deduct),
+        None,
+        Some(Select),
+        Some(EyeOff),
+    ]
+};
+
 const LICENSES: &str = "egui, eframe (MIT/Apache-2.0), hayro (MIT/Apache-2.0), lopdf (MIT), \
                         rfd (MIT), serde (MIT/Apache-2.0), sha2 (MIT/Apache-2.0).";
 
@@ -388,6 +411,16 @@ impl Viewer {
         let tab_key = egui::Id::NULL.with("pengaturan-tab");
         let mut tab: usize = ctx.data(|d| d.get_temp(tab_key)).unwrap_or(0);
         let response = dialog::show(ctx, "pengaturan", Size::Table, "Pengaturan", |ui| {
+            // Garis di bawah judul, dari tepi ke tepi dialog.
+            let rule = ui.max_rect();
+            let y = ui.cursor().top() + crate::theme::tokens::SPACE_1;
+            ui.painter().hline(
+                rule.left() - crate::theme::tokens::SPACE_4
+                    ..=rule.right() + crate::theme::tokens::SPACE_4,
+                y,
+                Stroke::new(1.0, crate::theme::color(crate::theme::palette(ctx).line)),
+            );
+            ui.add_space(crate::theme::tokens::SPACE_3);
             let nav_width = 148.0;
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = tokens::SPACE_4;
@@ -719,8 +752,14 @@ impl Viewer {
             egui::ScrollArea::vertical()
                 .max_height(360.0)
                 .show(ui, |ui| {
-                    for (keys, what) in SHORTCUTS {
+                    for (row, (keys, what)) in SHORTCUTS.into_iter().enumerate() {
                         ui.horizontal(|ui| {
+                            let (slot, _) = ui
+                                .allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
+                            if let Some(icon) = SHORTCUT_ICONS[row] {
+                                let ink = crate::theme::color(crate::theme::palette(ctx).text);
+                                crate::icons::paint(ui, icon, slot, 20.0, ink);
+                            }
                             ui.label(what);
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
