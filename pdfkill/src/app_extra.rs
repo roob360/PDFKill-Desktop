@@ -37,6 +37,10 @@ pub enum AppForm {
     Guide,
     /// Riwayat dan pelajari Cari simbol.
     DetectHistory,
+    /// Galian dan timbunan; `message` = petunjuk atau galat tempel.
+    Earthwork {
+        message: String,
+    },
     /// Laporkan masalah: catatan pemilik; laporan hanya berisi data teknis, tanpa isi dokumen.
     Report {
         note: String,
@@ -373,6 +377,7 @@ impl Viewer {
             AppForm::Shortcuts => self.shortcuts_form(ctx),
             AppForm::Guide => guide_form(ctx),
             AppForm::DetectHistory => self.history_form(ctx),
+            AppForm::Earthwork { message } => self.earthwork_form(ctx, message),
             AppForm::Report { note } => self.report_form(ctx, note),
             AppForm::Print(print) => self.print_form(ctx, print),
         };

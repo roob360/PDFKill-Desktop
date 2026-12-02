@@ -15,6 +15,7 @@ mod dialog;
 mod doc_ops;
 mod doc_tools;
 mod dock;
+mod earthwork;
 mod edit;
 mod extract;
 mod grid;

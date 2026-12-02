@@ -56,6 +56,7 @@ pub enum Action {
     PageInsert,
     PageCrop,
     PageLevel,
+    Earthwork,
     SplitByTag,
     DetectScale,
     Vectorize,
@@ -266,7 +267,7 @@ const ENGINEERING: &[Group] = &[
             Dimension "Dimensi" => Dimension,
             Deduct "Deduct" => Deduct,
             Area "Segitiga 3 sisi" => Triangle,
-            CutFill "Galian dan timbunan",
+            CutFill "Galian dan timbunan" => Earthwork,
             Slope "Kemiringan",
             Eye "Tampil label dan dimensi" => TakeoffOptions,
             Duplicate "Salin ke halaman" => CopyPages,
@@ -478,6 +479,9 @@ impl Viewer {
                 };
                 self.toast(note, false);
             }
+            Action::Earthwork => self.open_app_form(crate::app_extra::AppForm::Earthwork {
+                message: String::new(),
+            }),
             Action::PageLevel => self.open_page_tool(PageOp::Level),
             Action::PageSlice => self.open_page_tool(PageOp::Slice),
             Action::MapSelect => self.mapping_tool(None),

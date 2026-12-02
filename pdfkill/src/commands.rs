@@ -487,6 +487,16 @@ pub const COMMANDS: &[Command] = &[
         params: &[("item", "integer", true, "Id item")],
     },
     Command {
+        id: "earthwork.get",
+        help: "Tabel galian dan timbunan (stasiun, jarak, luas penampang) beserta volumenya",
+        params: &[],
+    },
+    Command {
+        id: "earthwork.set",
+        help: "Ganti tabel galian dan timbunan. rows = [{name, dist, cut, fill}]; volume = rata-rata dua luas × jarak",
+        params: &[("rows", "array", true, "Daftar stasiun")],
+    },
+    Command {
         id: "sheets.list",
         help: "Daftar lembar: nomor dan judul per halaman yang sudah diberi nama",
         params: &[],
@@ -507,6 +517,7 @@ fn changes(id: &str) -> bool {
             | "takeoff.measures"
             | "markup.list"
             | "sheets.list"
+            | "earthwork.get"
             | "test.list"
             | "test.excel"
             | "coords.csv"
@@ -733,6 +744,23 @@ impl Viewer {
                     return Err("Item tidak ada".into());
                 }
                 Ok(json!({ "created": project.takeoff.split_by_tag(item) }))
+            }
+            "earthwork.get" | "earthwork.set" => {
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                if id == "earthwork.set" {
+                    let rows: Vec<crate::earthwork::Station> = params.list("rows")?;
+                    if rows.iter().any(|s| {
+                        ![s.dist, s.cut, s.fill]
+                            .iter()
+                            .all(|n| n.is_finite() && *n >= 0.0)
+                    }) {
+                        return Err("Jarak dan luas harus angka tidak negatif".into());
+                    }
+                    project.takeoff.set_earthwork(&rows);
+                }
+                let rows = project.takeoff.earthwork();
+                let (cut, fill) = crate::earthwork::volumes(&rows);
+                Ok(json!({ "rows": rows, "cut_m3": cut, "fill_m3": fill }))
             }
             "sheets.list" => {
                 let project = self.project.as_ref().ok_or("Belum ada dokumen")?;

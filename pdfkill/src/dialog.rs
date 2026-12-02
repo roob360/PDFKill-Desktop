@@ -20,6 +20,8 @@ pub const LABEL_WIDTH: f32 = 160.0;
 pub enum Size {
     Small,
     Medium,
+    /// Dialog berisi tabel.
+    Table,
 }
 
 impl Size {
@@ -27,6 +29,7 @@ impl Size {
         match self {
             Size::Small => 380.0,
             Size::Medium => 440.0,
+            Size::Table => 624.0,
         }
     }
 }

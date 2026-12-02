@@ -412,7 +412,7 @@ fn groups(tab: Tab) -> Vec<Group> {
                     item(Icon::Duplicate, "Salin ke halaman", Action::CopyPages),
                     item(Icon::CopyTable, "Legenda", Action::TakeoffLegend),
                     item(Icon::CopyTable, "Daftar ukuran", Action::CopyTable),
-                    soon(Icon::CutFill, "Galian"),
+                    item(Icon::CutFill, "Galian", Action::Earthwork),
                     soon(Icon::Slope, "Kemiringan"),
                 ],
             ),
