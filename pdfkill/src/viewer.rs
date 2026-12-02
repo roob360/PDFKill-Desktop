@@ -1345,6 +1345,7 @@ impl Viewer {
                 self.task_pill(ui, area);
                 self.bottom_pills(ui, area);
                 self.find_box(ui, area);
+                self.scale_banner(ui, area);
             } else if self.name.is_empty() {
                 self.start_screen(ui);
             } else {

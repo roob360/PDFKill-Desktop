@@ -611,6 +611,45 @@ impl Viewer {
         }
     }
 
+    /// Spanduk atas kanvas Engineering: halaman belum berskala, tawarkan Deteksi dan Kalibrasi.
+    pub(crate) fn scale_banner(&mut self, ui: &mut Ui, canvas: Rect) {
+        let page = self.page_at(self.center.1);
+        let missing = self.mode == Mode::Engineering
+            && self
+                .project
+                .as_ref()
+                .is_some_and(|p| p.takeoff.scale_of(page).is_none());
+        if !missing || self.dialogs.any_open() {
+            return;
+        }
+        let t = palette(ui.ctx());
+        let at = canvas.center_top() + vec2(0.0, tokens::SPACE_4);
+        let mut act = None;
+        egui::Area::new(egui::Id::unique("spanduk-skala"))
+            .order(egui::Order::Middle)
+            .pivot(Align2::CENTER_TOP)
+            .fixed_pos(at)
+            .show(ui.ctx(), |ui| {
+                floating(ui).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new("Skala halaman ini belum diatur")
+                                .color(color(t.warning_text)),
+                        );
+                        if dialog::button(ui, dialog::Kind::Plain, "Deteksi skala").clicked() {
+                            act = Some(crate::dock::Action::DetectScale);
+                        }
+                        if dialog::button(ui, dialog::Kind::Primary, "Kalibrasi").clicked() {
+                            act = Some(crate::dock::Action::Calibrate);
+                        }
+                    });
+                });
+            });
+        if let Some(action) = act {
+            self.run(ui.ctx(), action);
+        }
+    }
+
     /// Kotak cari mengambang di kanan atas.
     pub(crate) fn find_box(&mut self, ui: &mut Ui, canvas: Rect) {
         if !self.find.open {

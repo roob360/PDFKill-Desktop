@@ -996,6 +996,19 @@ impl Viewer {
     /// Jalankan tombol; tombol berdaftar membuka daftarnya di dekat tombol.
     /// `true` bila sebuah perintah dijalankan.
     fn item_response(&mut self, response: &Response, item: &Item) -> bool {
+        // Tooltip (500 ms): nama dan pintasan; tombol belum jadi punya keterangan sendiri.
+        if !matches!(item.act, Act::Soon) {
+            let key = match item.act {
+                Act::Do(action) => shortcut(action),
+                _ => "",
+            };
+            let tip = if key.is_empty() {
+                item.label.to_owned()
+            } else {
+                format!("{} ({key})", item.label)
+            };
+            response.clone().on_hover_text(tip);
+        }
         match item.act {
             Act::Do(action) => {
                 if response.clicked() {
