@@ -333,7 +333,13 @@ impl Viewer {
         if self.takeoff_state.view == View::Item {
             let query = &mut self.takeoff_state.query;
             let wide = ui.available_width();
-            dialog::field(ui, query, "Cari item", wide);
+            let field = dialog::field(ui, query, "Cari item", wide);
+            let tint = color(palette(ui.ctx()).text_2);
+            let spot = Rect::from_center_size(
+                pos2(field.rect.right() - tokens::SPACE_4, field.rect.center().y),
+                Vec2::splat(tokens::ICON),
+            );
+            icons::paint(ui, Icon::Search, spot, tokens::ICON, tint);
         }
     }
 
@@ -530,16 +536,22 @@ impl Viewer {
             if searching && items.is_empty() {
                 continue;
             }
+            let mut open = true;
             if let Some((id, title)) = title {
-                ui.add_space(tokens::SPACE_2);
-                let text = egui::RichText::new(title).font(theme::strong(tokens::FONT_BODY));
-                let label = ui.add(egui::Label::new(text).sense(Sense::click()));
-                if label
-                    .on_hover_text("Klik untuk mengubah kelompok")
-                    .clicked()
-                {
+                let summary = self.group_summary(&items);
+                let key = ui.make_persistent_id(("kelompok-terbuka", id));
+                open = ui.data(|d| d.get_temp(key)).unwrap_or(true) || searching;
+                let (clicked, renamed) = group_header(ui, &title, &summary, open);
+                if clicked {
+                    open = !open;
+                    ui.data_mut(|d| d.insert_temp(key, open));
+                }
+                if renamed {
                     rename = Some(id);
                 }
+            }
+            if !open {
+                continue;
             }
             for item in items {
                 self.item_row(ui, &item, active == Some(item.id));
@@ -547,6 +559,23 @@ impl Viewer {
         }
         if rename.is_some() {
             self.open_group_form(rename);
+        }
+    }
+
+    /// Jumlah satu kelompok: satu satuan dijumlah, campuran cukup menyebut banyaknya item.
+    fn group_summary(&self, items: &[Item]) -> String {
+        let Some(project) = &self.project else {
+            return String::new();
+        };
+        let mut sums = std::collections::BTreeMap::new();
+        for item in items {
+            let totals = project.takeoff.totals(item.id);
+            let unit = totals.unit.unwrap_or(item.kind.unit());
+            *sums.entry(unit).or_insert(0.0) += totals.amount;
+        }
+        match sums.into_iter().collect::<Vec<_>>().as_slice() {
+            [(unit, sum)] => format_quantity(*sum, *unit),
+            _ => format!("{} item", items.len()),
         }
     }
 
@@ -1237,4 +1266,48 @@ impl Viewer {
             }
         }
     }
+}
+
+/// Kepala kelompok: panah, nama, jumlah di kanan. Klik melipat, klik ganda mengubah kelompok.
+/// Mengembalikan (diklik, klik ganda).
+fn group_header(ui: &mut Ui, title: &str, summary: &str, open: bool) -> (bool, bool) {
+    let t = palette(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, tokens::RADIUS_CONTROL, color(t.hover));
+    }
+    let c = pos2(rect.left() + 14.0, rect.center().y);
+    let stroke = Stroke::new(1.4, color(t.text_2));
+    let points = if open {
+        [
+            c + vec2(-4.0, -2.0),
+            c + vec2(0.0, 2.0),
+            c + vec2(4.0, -2.0),
+        ]
+    } else {
+        [
+            c + vec2(-2.0, -4.0),
+            c + vec2(2.0, 0.0),
+            c + vec2(-2.0, 4.0),
+        ]
+    };
+    ui.painter().line(points.to_vec(), stroke);
+    ui.painter().text(
+        pos2(rect.left() + 28.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        title,
+        theme::strong(tokens::FONT_BODY),
+        color(t.text),
+    );
+    ui.painter().text(
+        pos2(rect.right() - 8.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        summary,
+        theme::body(tokens::FONT_CAPTION),
+        color(t.text_2),
+    );
+    let response = response.on_hover_text("Klik ganda untuk mengubah kelompok");
+    (response.clicked(), response.double_clicked())
 }

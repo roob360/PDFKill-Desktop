@@ -38,7 +38,6 @@ pub enum Action {
     Mark(MarkTool),
     SheetSetup,
     Export,
-    ExcelTakeoff,
     ExcelProgress,
     ExportPdf,
     CopyTable,
@@ -379,7 +378,6 @@ impl Viewer {
 
     pub(crate) fn run(&mut self, ctx: &egui::Context, action: Action) {
         match action {
-            Action::ExcelTakeoff => self.ask_export(Report::Takeoff),
             Action::ExcelProgress => self.ask_export(Report::Progress),
             Action::ExportPdf => self.ask_export_pdf(),
             Action::CopyTable => self.copy_takeoff_table(ctx),

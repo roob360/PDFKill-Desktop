@@ -77,6 +77,8 @@ pub const CONTROL_SM: f32 = 24.0;
 pub const CONTROL_MD: f32 = 32.0;
 pub const CONTROL_LG: f32 = 40.0;
 pub const TITLEBAR: f32 = 44.0;
+/// Ikon: 20 x 20.
+pub const ICON: f32 = 20.0;
 
 pub const FONT_DISPLAY: f32 = 28.0;
 pub const FONT_TITLE: f32 = 18.0;
