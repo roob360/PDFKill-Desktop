@@ -22,6 +22,9 @@ pub enum DragTool {
     Image,
     SaveImage,
     Zoom,
+    Highlight,
+    Underline,
+    Strike,
 }
 
 pub enum AppForm {
@@ -248,6 +251,9 @@ impl Viewer {
                 self.drag_tool = None;
             }
             DragTool::Text => self.send(Request::Grab(page, rect, Grab::Text)),
+            DragTool::Highlight | DragTool::Underline | DragTool::Strike => {
+                self.send(Request::Grab(page, rect, Grab::Lines));
+            }
             DragTool::Image => self.send(Request::Grab(page, rect, Grab::Image)),
             DragTool::SaveImage => self.send(Request::Grab(page, rect, Grab::Png)),
         }

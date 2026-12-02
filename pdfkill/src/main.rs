@@ -15,6 +15,7 @@ mod doc_tools;
 mod dock;
 mod edit;
 mod extract;
+mod grid;
 mod history;
 mod icons;
 mod labels;
@@ -58,6 +59,7 @@ mod takeoff;
 mod takeoff_list;
 mod takeoff_more;
 mod takeoff_tools;
+mod text_marks;
 mod theme;
 mod timing;
 #[cfg(test)]

@@ -58,7 +58,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Matriks dari koordinat tampilan (asal kiri bawah layar) ke koordinat PDF, beserta
 /// lebar dan tinggi tampilan.
-fn display_matrix([x0, y0, x1, y1]: [f64; 4], rotate: i64) -> ([f64; 6], f64, f64) {
+pub(crate) fn display_matrix([x0, y0, x1, y1]: [f64; 4], rotate: i64) -> ([f64; 6], f64, f64) {
     let (w, h) = (x1 - x0, y1 - y0);
     match rotate {
         90 => ([0.0, 1.0, -1.0, 0.0, x1, y0], h, w),
@@ -178,7 +178,7 @@ fn append(doc: &mut Document, id: ObjectId, m: [f64; 6], body: &str) -> Result<(
 }
 
 /// Area tampilan (CropBox, atau MediaBox) dan putaran halaman.
-fn geometry(doc: &Document, id: ObjectId) -> Result<([f64; 4], i64), String> {
+pub(crate) fn geometry(doc: &Document, id: ObjectId) -> Result<([f64; 4], i64), String> {
     let area = edit::inherited(doc, id, b"CropBox")
         .or_else(|| edit::inherited(doc, id, b"MediaBox"))
         .and_then(|v| {

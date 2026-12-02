@@ -655,3 +655,47 @@ mod tests {
         assert!(!lines.is_empty());
     }
 }
+
+#[cfg(test)]
+mod real {
+    use super::*;
+
+    /// Gambar kerja nyata: `PDFKILL_OCR_PDF` = bored pile, nomor BP6.213 sampai BP6.479.
+    /// Kunci: `PDFKILL_OCR_SIDE` (bawaan 6000). Hanya mencetak recall; tidak gagal bila rendah.
+    #[test]
+    #[ignore]
+    fn boredpile_tag_recall() {
+        let path = std::env::var("PDFKILL_OCR_PDF").expect("set PDFKILL_OCR_PDF");
+        let side = std::env::var("PDFKILL_OCR_SIDE")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(6000);
+        let pdf = Arc::new(std::fs::read(path).unwrap());
+        let started = std::time::Instant::now();
+        let pages = read_pages(&pdf, &[0], side, |_| true).unwrap();
+        let lines = &pages[0].1;
+        let re = crate::tags::compile(r"^BP6\.\d+$").unwrap();
+        let found: std::collections::BTreeSet<u32> = crate::tags::find(lines, &re)
+            .iter()
+            .filter_map(|t| t.text.rsplit('.').next()?.parse().ok())
+            .collect();
+        let mut near: Vec<&str> = lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .filter(|t| t.to_uppercase().contains("BP"))
+            .collect();
+        near.sort_unstable();
+        eprintln!(
+            "mengandung BP: {} contoh: {:?}",
+            near.len(),
+            &near[..near.len().min(40)]
+        );
+        let hit = (213..=479).filter(|n| found.contains(n)).count();
+        eprintln!(
+            "sisi {side}: {} baris, {hit}/267 tag ({:.1}%), {:?}",
+            lines.len(),
+            hit as f32 / 2.67,
+            started.elapsed()
+        );
+    }
+}

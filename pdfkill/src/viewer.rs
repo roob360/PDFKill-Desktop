@@ -138,6 +138,7 @@ pub struct Viewer {
     pub(crate) task: Option<Task>,
     pub(crate) ocr_slot: crate::ocr_view::Slot,
     pub(crate) ocr_review: Option<crate::ocr_view::Review>,
+    pub(crate) text_marks: Vec<crate::text_marks::TextMark>,
     /// Berkas lain yang ditumpuk di atas halaman.
     pub(crate) overlay: Option<Box<revision::Stack>>,
     pub(crate) mapping_state: MappingState,
@@ -231,6 +232,7 @@ impl Viewer {
             task: None,
             ocr_slot: Default::default(),
             ocr_review: None,
+            text_marks: Vec::new(),
             overlay: None,
             mapping_state: MappingState::default(),
             drag_tool: None,
@@ -599,6 +601,7 @@ impl Viewer {
                     }
                     self.error = Some(format!("Gagal membuka: {error}"));
                 }
+                Reply::GrabbedLines(page, boxes) => self.add_text_mark(page, boxes),
                 Reply::GrabbedText(text) => {
                     let text = text.trim().to_owned();
                     if text.is_empty() {
@@ -1099,6 +1102,7 @@ impl Viewer {
         self.draw_markup(&painter, &projection, &(first..=last));
         self.draw_mapping(&painter, &projection, &(first..=last));
         self.draw_ocr(&painter, &projection, &(first..=last));
+        self.draw_text_marks(&painter, &projection, &(first..=last));
         self.draw_drag_box(ui, &painter);
 
         self.snaps.retain(|&page, _| (first..=last).contains(&page));
@@ -1214,6 +1218,7 @@ impl Viewer {
                     self.sidebar_panel(ui, area);
                     self.takeoff_panel(ui, area);
                     self.ocr_panel(ui, area);
+                    self.text_marks_pill(ui, area);
                 }
                 self.tool_pill(ui, area);
                 self.brush_bar(ui, area);

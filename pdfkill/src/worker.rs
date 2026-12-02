@@ -58,6 +58,8 @@ struct Search {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Grab {
     Text,
+    /// Kotak baris dari teks di dalam kotak (untuk Sorot, Garis bawah, Coret).
+    Lines,
     Image,
     /// Simpan sebagai PNG.
     Png,
@@ -67,6 +69,7 @@ pub enum Grab {
 
 pub enum Reply {
     GrabbedText(String),
+    GrabbedLines(usize, Vec<[f64; 4]>),
     GrabbedImage(egui::ColorImage),
     GrabbedPng(Vec<u8>),
     GrabbedLoupe(egui::ColorImage),
@@ -226,6 +229,19 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                             .collect();
                         let (text, _) = extract::plain_text(&inside);
                         send(Reply::GrabbedText(text.into_iter().collect()));
+                    }
+                    Grab::Lines => {
+                        let content = extract::page_content(page, &interpreter, &settings);
+                        let inside: Vec<_> = content
+                            .chars
+                            .into_iter()
+                            .filter(|c| {
+                                let x = (c.origin.x + c.end.x) / 2.0;
+                                let y = c.origin.y - c.size * 0.3;
+                                (x0..=x1).contains(&x) && (y0..=y1).contains(&y)
+                            })
+                            .collect();
+                        send(Reply::GrabbedLines(number, extract::line_boxes(&inside)));
                     }
                     Grab::Image | Grab::Png | Grab::Loupe(_) => {
                         // Tiga kali ukuran halaman, dibatasi agar tidak memakan memori.

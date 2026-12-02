@@ -11,24 +11,35 @@ use crate::takeoff::Point;
 /// 1-4 huruf, 0-2 angka, lalu sampai 3 bagian dengan pemisah - . / (K1, KT1-1A, B-12, P1.2).
 pub const DEFAULT_PATTERN: &str = r"^[A-Za-z]{1,4}\d{0,2}(?:[-./][A-Za-z0-9]{1,6}){0,3}$";
 
+/// Pola tag: satu untuk menilai teks utuh, satu untuk mencari tag di dalam baris yang kotor
+/// (mis. "-BP6.231", "BP6.237O" dengan lingkaran terbaca huruf O, atau dua tag dalam satu baris).
+pub struct Pattern {
+    whole: Regex,
+    inside: Regex,
+}
+
 /// Kompilasi pola tanpa membedakan huruf besar kecil; galat berbahasa awam.
-pub fn compile(pattern: &str) -> Result<Regex, String> {
+pub fn compile(pattern: &str) -> Result<Pattern, String> {
     let source = if pattern.trim().is_empty() {
         DEFAULT_PATTERN
     } else {
-        pattern
+        pattern.trim()
     };
-    Regex::new(&format!("(?i){source}"))
-        .map_err(|_| "Pola tag tidak sah (ekspresi reguler). Contoh: ^K\\d+[A-Z]?$".to_owned())
+    let bad = || r"Pola tag tidak sah (ekspresi reguler). Contoh: ^K\d+[A-Z]?$".to_owned();
+    let loose = source.trim_start_matches('^').trim_end_matches('$');
+    Ok(Pattern {
+        whole: Regex::new(&format!("(?i){source}")).map_err(|_| bad())?,
+        inside: Regex::new(&format!("(?i)(?:{loose})")).map_err(|_| bad())?,
+    })
 }
 
 /// Tag: cocok pola, panjang 2-16, punya huruf dan angka.
-pub fn is_tag(text: &str, re: &Regex) -> bool {
+pub fn is_tag(text: &str, re: &Pattern) -> bool {
     let t = text.trim();
     (2..=16).contains(&t.chars().count())
         && t.chars().any(char::is_alphabetic)
         && t.chars().any(|c| c.is_ascii_digit())
-        && re.is_match(t)
+        && re.whole.is_match(t)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,17 +49,36 @@ pub struct Tag {
     pub cy: f64,
 }
 
-/// Tag pada baris teks halaman.
-pub fn find(lines: &[Line], re: &Regex) -> Vec<Tag> {
-    lines
-        .iter()
-        .filter(|l| is_tag(&l.text, re))
-        .map(|l| Tag {
-            text: l.text.trim().to_owned(),
-            cx: f64::from(l.x0 + l.x1) / 2.0,
-            cy: f64::from(l.y0 + l.y1) / 2.0,
-        })
-        .collect()
+/// Tag pada baris teks halaman. Baris yang cocok utuh dipakai apa adanya; selain itu dicari tag
+/// di dalamnya (koma dianggap titik). Letak tag dalam baris diperkirakan dari urutan hurufnya.
+pub fn find(lines: &[Line], re: &Pattern) -> Vec<Tag> {
+    let mut out = Vec::new();
+    for l in lines {
+        let (cy, width) = (f64::from(l.y0 + l.y1) / 2.0, f64::from(l.x1 - l.x0));
+        if is_tag(&l.text, re) {
+            out.push(Tag {
+                text: l.text.trim().to_owned(),
+                cx: f64::from(l.x0 + l.x1) / 2.0,
+                cy,
+            });
+            continue;
+        }
+        let text = l.text.replace(',', ".");
+        let total = text.chars().count().max(1) as f64;
+        for m in re.inside.find_iter(&text) {
+            if !is_tag(m.as_str(), re) {
+                continue;
+            }
+            let start = text[..m.start()].chars().count() as f64;
+            let end = start + m.as_str().chars().count() as f64;
+            out.push(Tag {
+                text: m.as_str().to_owned(),
+                cx: f64::from(l.x0) + width * (start + end) / 2.0 / total,
+                cy,
+            });
+        }
+    }
+    out
 }
 
 fn seg_dist(p: Point, a: Point, b: Point) -> f64 {
@@ -211,6 +241,24 @@ mod tests {
             assert!(!is_tag(bad, &re), "{bad}");
         }
         assert!(compile("[").is_err());
+    }
+
+    #[test]
+    fn tags_are_found_inside_noisy_lines() {
+        let re = compile(r"^BP6\.\d+$").unwrap();
+        let lines = [
+            line("-BP6.231", 50.0, 10.0),
+            line("BP6.237O", 90.0, 10.0),
+            line("BP6,281", 130.0, 10.0),
+            line("BP6.38g BP6.391", 200.0, 10.0),
+            line("SKALA 1:100", 300.0, 10.0),
+        ];
+        let texts: Vec<_> = find(&lines, &re).into_iter().map(|t| t.text).collect();
+        // "BP6.38g" terbaca sebagian ("BP6.38"): ditandai tag, nomornya diperiksa pemakai.
+        assert_eq!(
+            texts,
+            ["BP6.231", "BP6.237", "BP6.281", "BP6.38", "BP6.391"]
+        );
     }
 
     #[test]

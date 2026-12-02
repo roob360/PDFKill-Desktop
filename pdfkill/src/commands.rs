@@ -472,6 +472,11 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        id: "grid.detect",
+        help: "Deteksi grid struktur satu halaman vektor: as berlabel, skala dari angka dimensi, titik acuan lokal. Usulan; tidak mengubah data",
+        params: &[PAGE],
+    },
+    Command {
         id: "progress.remove",
         help: "Hapus penanda",
         params: &[IDS],
@@ -498,6 +503,7 @@ fn changes(id: &str) -> bool {
             | "report.pdf"
             | "ocr.page"
             | "ocr.tags"
+            | "grid.detect"
             | "page.edit"
             | "page.merge"
     )
@@ -638,6 +644,49 @@ impl Viewer {
                     "counts": crate::tags::count(&assigned).into_iter().map(|(tag, n)| json!({ "tag": tag, "count": n })).collect::<Vec<_>>(),
                     "unmatched_measures": unmatched,
                     "unused_tags": unused,
+                }))
+            }
+            "grid.detect" => {
+                let page = self.page_param(&params)?;
+                let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+                let pdf = hayro::hayro_syntax::Pdf::new(project.pdf.clone())
+                    .map_err(|e| format!("{e:?}"))?;
+                let pages = pdf.pages();
+                let sheet = pages.get(page).ok_or("Halaman tidak ada")?;
+                let content = crate::extract::page_content(
+                    sheet,
+                    &hayro::hayro_interpret::InterpreterCache::new(),
+                    &hayro::hayro_interpret::InterpreterSettings::default(),
+                );
+                if content.segs.is_empty() {
+                    return Err("Halaman ini tidak punya garis vektor (pindaian); deteksi grid butuh halaman vektor".into());
+                }
+                let segs: Vec<[[f64; 2]; 2]> = content
+                    .segs
+                    .iter()
+                    .map(|[a, b]| [[a.x, a.y], [b.x, b.y]])
+                    .collect();
+                let (w, h) = sheet.render_dimensions();
+                let lines = crate::grid::words(&content.chars);
+                let grid = crate::grid::detect(&segs, &lines, (f64::from(w), f64::from(h)));
+                let axis = |a: &crate::grid::Axis| json!({ "pos": a.pos, "from": a.from, "to": a.to, "label": a.label });
+                let scale = grid.scale.as_ref().map(|s| json!({
+                    "mm_per_pt": s.mm_per_pt, "votes": s.votes, "total": s.total, "spread_percent": s.spread,
+                }));
+                let refs: Vec<Value> = grid
+                    .scale
+                    .as_ref()
+                    .map(|s| crate::grid::local_refs(&grid, s.mm_per_pt))
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|r| json!({ "label": r.label, "pt": r.pt, "east_m": r.east, "north_m": r.north }))
+                    .collect();
+                Ok(json!({
+                    "page": page + 1,
+                    "vertical": grid.axes.vertical.iter().map(axis).collect::<Vec<_>>(),
+                    "horizontal": grid.axes.horizontal.iter().map(axis).collect::<Vec<_>>(),
+                    "scale": scale,
+                    "references": refs,
                 }))
             }
             "file.save" => self.command_save(params.text("path"), params.flag("overwrite")),

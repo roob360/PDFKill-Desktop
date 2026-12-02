@@ -244,6 +244,29 @@ fn char_box(c: &Char) -> Rect {
         .union(Rect::from_points(c.origin + up * 0.8, c.end + up * 0.8))
 }
 
+/// Kotak tiap baris dari huruf-huruf yang dipilih: [x0, y0, x1, y1], koordinat tampilan.
+/// Huruf sebaris (garis dasar berdekatan) digabung; spasi di ujung baris tidak ikut.
+pub fn line_boxes(chars: &[Char]) -> Vec<[f64; 4]> {
+    let mut letters: Vec<&Char> = chars.iter().filter(|c| !c.text.trim().is_empty()).collect();
+    letters.sort_by(|a, b| a.origin.y.total_cmp(&b.origin.y));
+    let mut lines: Vec<(f64, f64, f64, f64)> = Vec::new(); // (garis dasar, ukuran, kiri, kanan)
+    for c in letters {
+        let (left, right) = (c.origin.x.min(c.end.x), c.origin.x.max(c.end.x));
+        match lines.last_mut() {
+            Some(line) if (c.origin.y - line.0).abs() <= c.size * 0.5 => {
+                line.1 = line.1.max(c.size);
+                line.2 = line.2.min(left);
+                line.3 = line.3.max(right);
+            }
+            _ => lines.push((c.origin.y, c.size, left, right)),
+        }
+    }
+    lines
+        .into_iter()
+        .map(|(base, size, left, right)| [left, base - size * 0.85, right, base + size * 0.25])
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -278,10 +278,10 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
             group(
                 "Sorot",
                 Icon::Highlight,
-                vec![soon(Icon::Highlight, "Sorot")],
+                vec![item(Icon::Highlight, "Sorot", Action::Highlight)],
                 vec![
-                    soon(Icon::Underline, "Garis bawah"),
-                    soon(Icon::Strike, "Coret"),
+                    item(Icon::Underline, "Garis bawah", Action::Underline),
+                    item(Icon::Strike, "Coret", Action::Strike),
                 ],
             ),
             group(
@@ -346,7 +346,7 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
                     vec![
                         item(Icon::Merge, "Gabung", Action::Page(PageOp::Merge)),
                         item(Icon::Crop, "Pangkas", Action::PageCrop),
-                        soon(Icon::Highlight, "Sorot"),
+                        item(Icon::Highlight, "Sorot", Action::Highlight),
                         soon(Icon::Sign, "Tanda tangan"),
                     ],
                     Vec::new(),
