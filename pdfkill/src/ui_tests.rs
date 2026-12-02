@@ -2294,3 +2294,77 @@ fn foto_grid() {
             .unwrap();
     }
 }
+
+fn tag_line(text: &str, x: f32, y: f32) -> crate::ocr::Line {
+    crate::ocr::Line {
+        text: text.into(),
+        conf: 0.9,
+        x0: x - 10.0,
+        y0: y - 5.0,
+        x1: x + 10.0,
+        y1: y + 5.0,
+    }
+}
+
+/// Hasil OCR -> panel Hasil baca tag -> Terapkan tag menulis `tag` ke pengukuran terdekat.
+fn tagged_app() -> App {
+    use serde_json::json;
+    let mut app = engineering();
+    let params = json!({ "page": 1, "kind": "count", "points": [[100, 100]] });
+    viewer_mut(&mut app)
+        .execute("takeoff.add", &params)
+        .unwrap();
+    let params = json!({ "page": 1, "kind": "count", "points": [[300, 300]] });
+    viewer_mut(&mut app)
+        .execute("takeoff.add", &params)
+        .unwrap();
+    *viewer_mut(&mut app).tag_slot.lock().unwrap() = Some((
+        0,
+        vec![
+            tag_line("K1", 100.0, 110.0),
+            tag_line("B1", 300.0, 310.0),
+            tag_line("DENAH", 200.0, 50.0),
+        ],
+    ));
+    app.run_steps(4);
+    app
+}
+
+#[test]
+fn tag_review_applies_tags_to_measures() {
+    let mut app = tagged_app();
+    let review = viewer(&app).tag_review.as_ref().expect("panel terbuka");
+    assert_eq!(review.tag_names(), ["B1", "K1"]);
+    app.get_by_label("Hasil baca tag");
+    viewer_mut(&mut app).apply_tags_for_test();
+    let tags: Vec<_> = takeoff(&app)
+        .data
+        .measures
+        .iter()
+        .map(|m| {
+            m.extra
+                .get("tag")
+                .and_then(|t| t.as_str())
+                .unwrap_or("")
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(tags, ["K1", "B1"]);
+    assert!(viewer(&app).tag_review.is_none());
+}
+
+#[test]
+#[ignore = "foto layar, butuh GPU: PDFKILL_FOTO=<folder>"]
+fn foto_tag() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut app = tagged_app();
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(30));
+        app.step();
+    }
+    app.render()
+        .expect("render")
+        .save(folder.join("tag-terang.png"))
+        .unwrap();
+}

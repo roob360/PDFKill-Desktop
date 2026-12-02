@@ -55,6 +55,7 @@ mod ribbon;
 mod shell;
 mod sidebar;
 mod snap;
+mod tag_view;
 mod tags;
 mod takeoff;
 mod takeoff_list;

@@ -139,6 +139,10 @@ pub struct Viewer {
     pub(crate) ocr_slot: crate::ocr_view::Slot,
     pub(crate) ocr_review: Option<crate::ocr_view::Review>,
     pub(crate) grid_review: Option<crate::grid_view::GridReview>,
+    pub(crate) tag_slot: crate::tag_view::Slot,
+    pub(crate) tag_review: Option<crate::tag_view::TagReview>,
+    pub(crate) tag_settings: crate::tag_view::TagSettings,
+    pub(crate) tag_form: Option<crate::tag_view::TagForm>,
     pub(crate) text_marks: Vec<crate::text_marks::TextMark>,
     /// Berkas lain yang ditumpuk di atas halaman.
     pub(crate) overlay: Option<Box<revision::Stack>>,
@@ -234,6 +238,10 @@ impl Viewer {
             ocr_slot: Default::default(),
             ocr_review: None,
             grid_review: None,
+            tag_slot: Default::default(),
+            tag_review: None,
+            tag_settings: Default::default(),
+            tag_form: None,
             text_marks: Vec::new(),
             overlay: None,
             mapping_state: MappingState::default(),
@@ -1105,6 +1113,7 @@ impl Viewer {
         self.draw_mapping(&painter, &projection, &(first..=last));
         self.draw_ocr(&painter, &projection, &(first..=last));
         self.draw_grid(&painter, &projection, &(first..=last));
+        self.draw_tags(&painter, &projection, &(first..=last));
         self.draw_text_marks(&painter, &projection, &(first..=last));
         self.draw_drag_box(ui, &painter);
 
@@ -1186,6 +1195,8 @@ impl Viewer {
         }
         self.receive(&ctx);
         self.take_ocr_result();
+        self.take_tag_result();
+        self.tag_dialog(&ctx);
         self.answer_control(&ctx);
         self.guard_quit(&ctx);
         self.shortcuts(&ctx);
@@ -1222,6 +1233,7 @@ impl Viewer {
                     self.takeoff_panel(ui, area);
                     self.ocr_panel(ui, area);
                     self.grid_panel(ui, area);
+                    self.tag_panel(ui, area);
                     self.text_marks_pill(ui, area);
                 }
                 self.tool_pill(ui, area);
