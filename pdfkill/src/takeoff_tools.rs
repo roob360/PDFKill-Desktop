@@ -161,7 +161,8 @@ impl Viewer {
         let mut system = project.takeoff.coord_system();
         let refs = project.takeoff.coord_refs(page);
         let fit = project.takeoff.coord_fit(page);
-        let (mut apply, mut cancel, mut removed) = (false, false, None);
+        let summary = project.takeoff.coord_summary();
+        let (mut apply, mut cancel, mut removed, mut clear) = (false, false, None, false);
         let response = dialog::show(ctx, "titik-acuan", Size::Medium, "Titik acuan", |ui| {
             ui.label("Sistem koordinat");
             dialog::choices(
@@ -210,6 +211,18 @@ impl Viewer {
                     dialog::caption(ui, &rms);
                 }
             }
+            if !summary.is_empty() {
+                let list: Vec<String> = summary
+                    .iter()
+                    .map(|(p, n)| format!("hal. {} ({n} titik)", p + 1))
+                    .collect();
+                dialog::caption(ui, &format!("Acuan di dokumen: {}", list.join(", ")));
+            }
+            if !refs.is_empty()
+                && dialog::row_button(ui, "Hapus semua acuan halaman ini", true).clicked()
+            {
+                clear = true;
+            }
             for r in &refs {
                 ui.horizontal(|ui| {
                     if dialog::row_button(ui, "Buang", true).clicked() {
@@ -235,6 +248,9 @@ impl Viewer {
             project.takeoff.set_coord_system(&system);
             if let Some(id) = removed {
                 project.takeoff.remove_coord_ref(page, id);
+            }
+            if clear {
+                project.takeoff.clear_coord_refs(page);
             }
         }
         if cancel || response.should_close() {

@@ -262,6 +262,33 @@ impl Takeoff {
         }
     }
 
+    /// Halaman yang punya titik acuan: (halaman mulai 0, jumlah titik), berurut.
+    pub fn coord_summary(&self) -> Vec<(usize, usize)> {
+        let mut list: Vec<(usize, usize)> = self
+            .data
+            .extra
+            .get("coord")
+            .and_then(|c| c["refs"].as_object())
+            .into_iter()
+            .flatten()
+            .filter_map(|(page, refs)| Some((page.parse().ok()?, refs.as_array()?.len())))
+            .filter(|&(_, n)| n > 0)
+            .collect();
+        list.sort_unstable();
+        list
+    }
+
+    /// Buang semua titik acuan satu halaman.
+    pub fn clear_coord_refs(&mut self, page: usize) {
+        let key = page.to_string();
+        let coord = self.coord_mut();
+        if let Some(refs) = coord["refs"].as_object_mut()
+            && refs.remove(&key).is_some()
+        {
+            self.revision += 1;
+        }
+    }
+
     pub fn coord_fit(&self, page: usize) -> Option<Fit> {
         fit(&self.coord_refs(page), self.scale_of(page)).ok()
     }
