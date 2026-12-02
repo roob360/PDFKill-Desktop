@@ -13,7 +13,7 @@ use crate::icons::{self, Icon};
 use crate::measure::Projection;
 use crate::ocr::Line;
 use crate::overlay_text;
-use crate::panel::WIDTH;
+use crate::panel::width;
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::Viewer;
 
@@ -146,7 +146,7 @@ impl Viewer {
                     .shadow(theme::shadow())
                     .inner_margin(Margin::same(18))
                     .show(ui, |ui| {
-                        ui.set_width(WIDTH - 38.0);
+                        ui.set_width(width() - 38.0);
                         ui.set_height(height - 38.0);
                         (jump, cancel, save) = self.ocr_content(ui);
                     });

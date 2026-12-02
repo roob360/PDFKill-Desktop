@@ -14,7 +14,7 @@ use crate::dialog::{self, Size};
 use crate::icons::{self, Icon};
 use crate::measure::Projection;
 use crate::ocr::Line;
-use crate::panel::WIDTH;
+use crate::panel::width;
 use crate::tags::{self, Assignment, Tag};
 use crate::takeoff::Kind;
 use crate::theme::{self, color, palette, tokens};
@@ -276,7 +276,7 @@ impl Viewer {
                     .shadow(theme::shadow())
                     .inner_margin(Margin::same(18))
                     .show(ui, |ui| {
-                        ui.set_width(WIDTH - 38.0);
+                        ui.set_width(width() - 38.0);
                         ui.set_height(height - 38.0);
                         done = self.tag_content(ui);
                     });

@@ -335,7 +335,7 @@ impl Viewer {
     /// Lebar kiri kanvas yang tertutup panel lembar; halaman dipusatkan di sisa ruangnya.
     pub(crate) fn left_inset(&self) -> f32 {
         if self.sidebar.shown {
-            tokens::SPACE_4 + sidebar::WIDTH + tokens::SPACE_4
+            tokens::SPACE_4 + sidebar::width() + tokens::SPACE_4
         } else {
             tokens::SPACE_4
         }

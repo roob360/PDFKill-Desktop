@@ -17,7 +17,12 @@ use crate::theme::{self, color, palette, tokens};
 use crate::viewer::Viewer;
 use crate::worker::Request;
 
-pub const WIDTH: f32 = 312.0;
+static WIDTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(312.0f32.to_bits());
+
+/// Lebar panel lembar di kiri; bisa diseret di tepi dalamnya.
+pub fn width() -> f32 {
+    f32::from_bits(WIDTH.load(std::sync::atomic::Ordering::Relaxed))
+}
 /// Kotak thumbnail dalam titik layar.
 pub const THUMB: Vec2 = vec2(100.0, 142.0);
 const THUMB_ROW: f32 = 176.0;
@@ -182,7 +187,7 @@ impl Viewer {
                     .shadow(theme::shadow())
                     .inner_margin(Margin::same(18))
                     .show(ui, |ui| {
-                        ui.set_width(WIDTH - 38.0);
+                        ui.set_width(width() - 38.0);
                         ui.set_height(height - 38.0);
                         self.sidebar_tabs(ui);
                         ui.add_space(tokens::SPACE_2);
@@ -191,6 +196,11 @@ impl Viewer {
                             Tab::Contents => self.contents(ui),
                         }
                     });
+                let edge = at.x + width();
+                crate::panel::resize(
+                    &WIDTH,
+                    crate::panel::edge_drag(ui, "tepi-kiri", edge, at.y, height),
+                );
             });
     }
 

@@ -1,5 +1,6 @@
 //! Panel kanan Takeoff, dialog, pil alat, dan pemberitahuan singkat.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
@@ -24,7 +25,34 @@ use crate::viewer::{Mode, PanelTab, Viewer};
 /// Judul kelompok (id, nama) dan item di dalamnya.
 type Section = (Option<(u64, String)>, Vec<Item>);
 
-pub const WIDTH: f32 = 312.0;
+static WIDTH: AtomicU32 = AtomicU32::new(312.0f32.to_bits());
+const WIDTH_RANGE: (f32, f32) = (260.0, 520.0);
+
+/// Lebar panel kanan; bisa diseret di tepi dalamnya.
+pub fn width() -> f32 {
+    f32::from_bits(WIDTH.load(Ordering::Relaxed))
+}
+
+/// Lebar baru dari seretan: `grow` positif memperlebar. Dibatasi 260 sampai 520.
+pub fn resize(width: &AtomicU32, grow: f32) {
+    let now = f32::from_bits(width.load(Ordering::Relaxed));
+    let next = (now + grow).clamp(WIDTH_RANGE.0, WIDTH_RANGE.1);
+    width.store(next.to_bits(), Ordering::Relaxed);
+}
+
+/// Garis seret setinggi panel di tepi `x`. Hasilnya seretan mendatar bingkai ini (piksel).
+pub fn edge_drag(ui: &mut Ui, id: &str, x: f32, top: f32, height: f32) -> f32 {
+    let handle = Rect::from_min_size(pos2(x - 4.0, top), vec2(8.0, height));
+    let response = ui.interact(handle, egui::Id::NULL.with(id), Sense::drag());
+    if response.hovered() || response.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+    response.drag_delta().x
+}
+
+pub fn set_right(grow: f32) {
+    resize(&WIDTH, grow);
+}
 const TOAST: Duration = Duration::from_secs(5);
 
 /// Isian dialog yang sedang terbuka.
@@ -126,7 +154,7 @@ impl Viewer {
             || self.tag_review.is_some()
             || self.layers.is_some()
         {
-            WIDTH + 2.0 * tokens::SPACE_4
+            width() + 2.0 * tokens::SPACE_4
         } else {
             0.0
         }
@@ -159,7 +187,7 @@ impl Viewer {
                     .shadow(theme::shadow())
                     .inner_margin(Margin::same(18))
                     .show(ui, |ui| {
-                        ui.set_width(WIDTH - 38.0);
+                        ui.set_width(width() - 38.0);
                         ui.set_height(height - 38.0);
                         self.panel_tabs(ui);
                         ui.add_space(tokens::SPACE_2);
@@ -169,6 +197,8 @@ impl Viewer {
                             PanelTab::Test => self.mapping_content(ui),
                         }
                     });
+                let left = at.x - width();
+                set_right(-edge_drag(ui, "tepi-kanan", left, at.y, height));
             });
     }
 
@@ -1321,4 +1351,20 @@ pub(crate) fn group_header(ui: &mut Ui, title: &str, summary: &str, open: bool) 
     );
     let response = response.on_hover_text("Klik ganda untuk mengubah kelompok");
     (response.clicked(), response.double_clicked())
+}
+
+#[cfg(test)]
+mod width_tests {
+    use super::*;
+
+    #[test]
+    fn dragged_width_stays_within_limits() {
+        let w = AtomicU32::new(312.0f32.to_bits());
+        resize(&w, 40.0);
+        assert_eq!(f32::from_bits(w.load(Ordering::Relaxed)), 352.0);
+        resize(&w, 1000.0);
+        assert_eq!(f32::from_bits(w.load(Ordering::Relaxed)), 520.0);
+        resize(&w, -1000.0);
+        assert_eq!(f32::from_bits(w.load(Ordering::Relaxed)), 260.0);
+    }
 }

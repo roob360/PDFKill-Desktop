@@ -9,7 +9,7 @@ use eframe::egui::{
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use crate::dialog;
-use crate::panel::WIDTH;
+use crate::panel::width;
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::Viewer;
 
@@ -230,7 +230,7 @@ impl Viewer {
                     .shadow(theme::shadow())
                     .inner_margin(Margin::same(18))
                     .show(ui, |ui| {
-                        ui.set_width(WIDTH - 38.0);
+                        ui.set_width(width() - 38.0);
                         ui.set_height(height - 38.0);
                         (changed, close) = self.layers_content(ui);
                     });
