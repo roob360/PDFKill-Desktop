@@ -15,6 +15,7 @@ use crate::edit::{self, err};
 use crate::merge;
 use crate::overlay_text::{self, Place};
 use crate::project;
+use crate::rectify;
 use crate::remap::{self, Move, Source};
 use crate::report::export_name;
 use crate::theme::tokens;
@@ -39,10 +40,11 @@ pub enum PageOp {
     Replace,
     Level,
     Slice,
+    Rectify,
 }
 
 impl PageOp {
-    pub const ALL: [(&'static str, PageOp); 17] = [
+    pub const ALL: [(&'static str, PageOp); 18] = [
         ("rotate", PageOp::Rotate),
         ("delete", PageOp::Delete),
         ("extract", PageOp::Extract),
@@ -60,6 +62,7 @@ impl PageOp {
         ("replace", PageOp::Replace),
         ("level", PageOp::Level),
         ("slice", PageOp::Slice),
+        ("rectify", PageOp::Rectify),
     ];
 
     pub fn title(self) -> &'static str {
@@ -81,6 +84,7 @@ impl PageOp {
             PageOp::Replace => "Ganti lembar revisi",
             PageOp::Level => "Ratakan halaman",
             PageOp::Slice => "Potong jadi halaman",
+            PageOp::Rectify => "Koreksi perspektif",
         }
     }
 
@@ -102,6 +106,7 @@ impl PageOp {
             PageOp::Replace => "direvisi",
             PageOp::Level => "diratakan",
             PageOp::Slice => "dipotong",
+            PageOp::Rectify => "dikoreksi",
         }
     }
 
@@ -122,6 +127,8 @@ pub struct PageForm {
     /// Header, pola nomor halaman, atau tulisan watermark.
     pub text: String,
     pub footer: String,
+    /// Empat sudut koreksi perspektif (titik halaman); ukuran nyata "lebar, tinggi" meter di `text`.
+    pub rect: Option<[[f64; 2]; 4]>,
     open_result: bool,
     error: String,
 }
@@ -139,6 +146,7 @@ impl PageForm {
                 _ => String::new(),
             },
             footer: String::new(),
+            rect: None,
             open_result: false,
             error: String::new(),
         }
@@ -445,6 +453,60 @@ Q"
     Ok(())
 }
 
+fn parse_size(text: &str) -> Result<(f64, f64), String> {
+    let bad = || "Isi lebar dan tinggi nyata dalam meter, mis. 12,5 8".to_owned();
+    let parts: Vec<f64> = text
+        .split([';', ' ', 'x', 'X'])
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| p.trim().replace(',', ".").parse::<f64>().ok())
+        .collect::<Option<_>>()
+        .ok_or_else(bad)?;
+    match parts[..] {
+        [w, h] if w > 0.0 && h > 0.0 => Ok((w, h)),
+        _ => Err(bad()),
+    }
+}
+
+/// Render halaman, koreksi perspektifnya, dan buat halaman gambar pengganti.
+fn rectify_page(
+    doc: &mut Document,
+    number: u32,
+    pts: &[[f64; 2]; 4],
+    width_m: f64,
+    height_m: f64,
+) -> Result<ObjectId, String> {
+    let bytes = bytes_of(doc.clone())?;
+    let scale_for = |w: f32, h: f32| 1800.0 / w.max(h);
+    let (pic, scale) = crate::render::page_to_pic_with(
+        std::sync::Arc::new(bytes),
+        number as usize - 1,
+        scale_for,
+    )?;
+    let page = (
+        pic.w as f64 / f64::from(scale),
+        pic.h as f64 / f64::from(scale),
+    );
+    let plan = rectify::plan(pts, width_m, height_m, page)?;
+    let mut out_scale = f64::from(scale);
+    let pixels = |s: f64| (plan.out_w * s).ceil() * (plan.out_h * s).ceil();
+    while pixels(out_scale) > 16e6 {
+        out_scale *= 0.9;
+    }
+    let (ow, oh) = (
+        (plan.out_w * out_scale).ceil() as usize,
+        (plan.out_h * out_scale).ceil() as usize,
+    );
+    let rgb = rectify::warp(
+        &pic.data,
+        (pic.w, pic.h),
+        f64::from(scale),
+        &plan.h,
+        (ow, oh),
+        out_scale,
+    )?;
+    rectify::image_page(doc, rgb, (ow, oh), (plan.out_w, plan.out_h))
+}
+
 fn parse_angle(text: &str) -> Result<f64, String> {
     text.trim()
         .replace(',', ".")
@@ -564,6 +626,23 @@ pub fn apply(pdf: &[u8], form: &PageForm) -> Result<(Vec<u8>, Vec<Source>), Stri
                     Move::MirrorY
                 };
             }
+        }
+        PageOp::Rectify => {
+            let [number] = selected()?[..] else {
+                return Err("Isi satu nomor halaman".into());
+            };
+            let pts = form
+                .rect
+                .ok_or("Klik empat sudut dengan alat Koreksi perspektif")?;
+            let (w, h) = parse_size(&form.text)?;
+            let new = rectify_page(&mut doc, number, &pts, w, h)?;
+            let mut ids = page_ids(&doc);
+            let at = number as usize - 1;
+            edit::retarget(&mut doc, &[(ids[at], Some(new))].into());
+            ids[at] = new;
+            arrange(&mut doc, &ids)?;
+            doc.prune_objects();
+            map[at] = Source::default();
         }
         PageOp::Level => {
             let degrees = parse_angle(&form.text)?;
@@ -800,6 +879,14 @@ impl Viewer {
                         dialog::wide_field(ui, &mut form.text, "mis. DRAF");
                     }
                     _ => {}
+                }
+                if form.op == PageOp::Rectify {
+                    ui.label("Ukuran nyata persegi panjang (meter): lebar tinggi");
+                    dialog::wide_field(ui, &mut form.text, "12,5 8");
+                    dialog::warning(
+                        ui,
+                        "Halaman diganti gambar hasil koreksi (teks tidak bisa dipilih); takeoff di halaman itu tidak ikut. Skala baru dihitung dari ukuran yang diisi.",
+                    );
                 }
                 if form.op == PageOp::Level {
                     ui.label("Sudut putar searah jarum jam (derajat, negatif = berlawanan)");

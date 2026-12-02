@@ -49,6 +49,7 @@ mod progress_view;
 mod project;
 mod rab;
 mod recovery;
+mod rectify;
 mod remap;
 mod render;
 mod report;

@@ -48,6 +48,8 @@ pub enum Tool {
     Room,
     /// Klik di dalam ruangan: area penanda progres dari garis vektor halaman.
     RoomMark,
+    /// Empat sudut persegi panjang bergambar miring (koreksi perspektif).
+    Rectify,
 }
 
 impl Tool {
@@ -86,6 +88,7 @@ impl Tool {
             Tool::Arc => Some(3),
             Tool::Dimension(kind) => Some(kind.points()),
             Tool::Coordinate => Some(1),
+            Tool::Rectify => Some(4),
             Tool::Mark(mark) => mark.clicks(),
             _ => None,
         }
@@ -110,6 +113,7 @@ impl Tool {
             Tool::Mark(mark) => mark.label(),
             Tool::Room => "Ruangan",
             Tool::RoomMark => "Area otomatis",
+            Tool::Rectify => "Koreksi perspektif",
         }
     }
 
@@ -117,6 +121,9 @@ impl Tool {
         match self {
             Tool::Calibrate | Tool::Verify => "Klik dua titik yang jaraknya diketahui",
             Tool::Region => "Klik dua sudut berseberangan",
+            Tool::Rectify => {
+                "Klik empat sudut persegi panjang: kiri atas, kanan atas, kanan bawah, kiri bawah"
+            }
             Tool::Coordinate => "Klik titik yang koordinatnya diketahui",
             Tool::Count => "Klik tiap benda",
             Tool::Segment => "Tiap dua klik satu ruas",
@@ -648,6 +655,18 @@ impl Viewer {
         if tool == Tool::Coordinate {
             self.drawing.points.clear();
             self.open_coordinate(page, p);
+        } else if tool == Tool::Rectify {
+            let pts = [
+                self.drawing.points[0],
+                self.drawing.points[1],
+                self.drawing.points[2],
+                self.drawing.points[3],
+            ];
+            self.drawing.points.clear();
+            self.open_page_tool_with(crate::pages::PageOp::Rectify, (page + 1).to_string());
+            if let Some(form) = &mut self.dialogs.pages {
+                form.rect = Some(pts);
+            }
         } else if tool == Tool::Region {
             let pts = [self.drawing.points[0], self.drawing.points[1]];
             self.drawing.points.clear();
