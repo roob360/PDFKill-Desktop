@@ -296,14 +296,11 @@ impl Viewer {
                 .rect_filled(rect, tokens::RADIUS_CONTROL, color(t.accent_soft));
         }
         let mark = Rect::from_center_size(rect.center(), Vec2::splat(24.0));
-        ui.painter()
-            .rect_filled(mark, tokens::RADIUS_SM, color(t.accent));
-        ui.painter().text(
-            mark.center(),
-            Align2::CENTER_CENTER,
-            "P",
-            theme::strong(tokens::FONT_BODY),
-            color(t.on_accent),
+        ui.painter().image(
+            theme::logo(ui.ctx()).id(),
+            mark,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
         );
 
         egui::Popup::menu(&response).gap(6.0).show(|ui| {
@@ -362,34 +359,41 @@ impl Viewer {
     }
 
     /// Layar saat belum ada dokumen.
+    /// Layar awal menurut desain "Welcome / Start screen": logo, ajakan seret, tombol, berkas terakhir.
     pub(crate) fn start_screen(&mut self, ui: &mut Ui) {
         let t = palette(ui.ctx());
         let area = ui.max_rect();
-        let width = 640.0_f32.min(area.width() - 48.0);
-        let column = Rect::from_min_size(
-            pos2(area.center().x - width / 2.0, area.top() + 108.0),
-            vec2(width, area.height() - 108.0),
+        let width = 480.0_f32.min(area.width() - 48.0);
+        let column = Rect::from_center_size(
+            pos2(area.center().x, area.center().y - 24.0),
+            vec2(width, 320.0),
         );
         ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
-            ui.label(egui::RichText::new("Buka dokumen").font(theme::strong(tokens::FONT_DISPLAY)));
-            ui.label(
-                egui::RichText::new("Seret PDF atau proyek .pkp ke mana saja di jendela ini.")
-                    .color(color(t.text_2)),
-            );
-            ui.add_space(tokens::SPACE_3);
-            ui.spacing_mut().button_padding = vec2(14.0, 6.0);
-            let button =
-                egui::Button::new(egui::RichText::new("Pilih berkas…").color(color(t.on_accent)))
-                    .fill(color(t.accent))
-                    .min_size(vec2(0.0, tokens::CONTROL_MD));
-            if ui.add(button).clicked() {
-                self.choose_file();
-            }
-            if let Some(error) = &self.error {
-                ui.add_space(tokens::SPACE_4);
-                ui.label(egui::RichText::new(error).color(color(t.danger)));
-            }
-            self.recent_list(ui);
+            ui.with_layout(egui::Layout::top_down(Align::Center), |ui| {
+                let (logo, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
+                ui.painter().image(
+                    theme::logo(ui.ctx()).id(),
+                    logo,
+                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+                ui.add_space(tokens::SPACE_3);
+                ui.label(egui::RichText::new("Seret PDF ke sini").font(theme::strong(16.0)));
+                ui.label(egui::RichText::new("atau proyek .pkp").color(color(t.text_2)));
+                ui.add_space(tokens::SPACE_3);
+                let open =
+                    egui::Button::new(egui::RichText::new("Buka berkas").color(color(t.on_accent)))
+                        .fill(color(t.accent))
+                        .min_size(vec2(120.0, tokens::CONTROL_MD));
+                if ui.add(open).clicked() {
+                    self.choose_file();
+                }
+                if let Some(error) = &self.error {
+                    ui.add_space(tokens::SPACE_3);
+                    ui.label(egui::RichText::new(error).color(color(t.danger)));
+                }
+                self.recent_list(ui);
+            });
         });
     }
 

@@ -142,6 +142,21 @@ pub fn set_preference(ctx: &egui::Context, choice: u8) {
     }
 }
 
+/// Logo Tebas (256 px) sebagai tekstur, dibuat sekali per jendela.
+pub fn logo(ctx: &egui::Context) -> egui::TextureHandle {
+    let id = egui::Id::NULL.with("logo-tebas");
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return t;
+    }
+    let png = include_bytes!("../../desain/app-icon/256.png");
+    let img = image::load_from_memory(png).expect("logo").to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    let tex = ctx.load_texture("logo-tebas", color, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+    tex
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

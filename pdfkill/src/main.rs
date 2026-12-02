@@ -160,7 +160,8 @@ fn open_window(first: Option<PathBuf>, control: Option<u16>) -> Result<(), Strin
             .with_decorations(false)
             .with_icon(window_icon())
             .with_min_inner_size([900.0, 600.0])
-            .with_inner_size(ribbon::saved_window()),
+            .with_inner_size(ribbon::saved_window())
+            .with_maximized(true),
         renderer: if fallback {
             eframe::Renderer::Wgpu
         } else {

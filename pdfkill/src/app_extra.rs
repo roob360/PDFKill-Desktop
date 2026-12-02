@@ -173,22 +173,38 @@ impl Viewer {
         if recent.is_empty() {
             return;
         }
-        ui.add_space(theme::tokens::SPACE_4);
-        ui.label(
-            egui::RichText::new("Terakhir dibuka").font(theme::strong(theme::tokens::FONT_HEADING)),
-        );
+        ui.add_space(theme::tokens::SPACE_6);
+        let t = theme::palette(ui.ctx());
         let mut chosen = None;
-        for path in recent {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let button = egui::Button::new(name.as_ref()).frame(false);
-            if ui
-                .add(button)
-                .on_hover_text(path.display().to_string())
-                .clicked()
-            {
-                chosen = Some(path.clone());
+        // Kartu putih 140 x 48, tiga berdampingan (desain).
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::tokens::SPACE_3;
+            let n = recent.len().min(3) as f32;
+            let width = n * 140.0 + (n - 1.0) * theme::tokens::SPACE_3;
+            ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
+            for path in recent.iter().take(3) {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(140.0, 48.0), egui::Sense::click());
+                let fill = if response.hovered() {
+                    t.hover
+                } else {
+                    t.surface
+                };
+                ui.painter()
+                    .rect_filled(rect, theme::tokens::RADIUS_LG, theme::color(fill));
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    elide(&name, 16),
+                    theme::body(theme::tokens::FONT_BODY),
+                    theme::color(t.text),
+                );
+                if response.on_hover_text(path.display().to_string()).clicked() {
+                    chosen = Some(path.clone());
+                }
             }
-        }
+        });
         if let Some(path) = chosen {
             self.request_open(path);
         }
@@ -758,4 +774,17 @@ mod tests {
         assert!(palette_matches("Kalibrasi skala", "skala kal"));
         assert!(!palette_matches("Kalibrasi skala", "watermark"));
     }
+}
+
+/// Potong nama panjang dengan "…" di tengah agar muat di kartu.
+fn elide(name: &str, max: usize) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    if chars.len() <= max {
+        return name.to_owned();
+    }
+    let keep = max - 1;
+    let (head, tail) = (keep / 2 + keep % 2, keep / 2);
+    let start: String = chars[..head].iter().collect();
+    let end: String = chars[chars.len() - tail..].iter().collect();
+    format!("{start}…{end}")
 }

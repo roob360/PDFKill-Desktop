@@ -179,7 +179,7 @@ fn hand_tool_snap_find_and_close() {
 
     click(&mut app, "×");
     assert!(viewer(&app).sizes.is_empty() && viewer(&app).name.is_empty());
-    app.get_by_label("Pilih berkas…");
+    app.get_by_label("Buka berkas");
 }
 
 #[test]
@@ -2454,4 +2454,29 @@ fn foto_layer() {
         .expect("render")
         .save(folder.join("layer-terang.png"))
         .unwrap();
+}
+
+#[test]
+#[ignore = "foto layar, butuh GPU: PDFKILL_FOTO=<folder>"]
+fn foto_awal() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let mut app = app();
+        app.ctx.set_theme(theme);
+        click(&mut app, "×");
+        let name = if theme == egui::Theme::Light {
+            "awal-light"
+        } else {
+            "awal-dark"
+        };
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        app.render()
+            .expect("render")
+            .save(folder.join(format!("{name}.png")))
+            .unwrap();
+    }
 }
