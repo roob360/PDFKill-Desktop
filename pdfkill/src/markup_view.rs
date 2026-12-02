@@ -26,6 +26,7 @@ pub enum MarkupTool {
     Cloud,
     Stamp,
     Note,
+    Sign,
 }
 
 #[derive(Default)]
@@ -38,6 +39,8 @@ pub struct MarkupState {
     /// (id, halaman, titik pegang, titik sekarang)
     drag: Option<(u64, usize, Point, Point)>,
     pub form: Option<TextForm>,
+    /// Tanda tangan yang siap ditempel (alat Sign).
+    pub pending_sign: Option<crate::signature::Sig>,
 }
 
 /// Isian teks stempel atau catatan.
@@ -190,6 +193,13 @@ impl Viewer {
                         at,
                         text,
                     });
+                }
+            }
+            MarkupTool::Sign => {
+                if response.clicked()
+                    && let Some((page, at)) = pointer.and_then(|p| self.locate(view, p))
+                {
+                    self.place_sign(page, at);
                 }
             }
             MarkupTool::Select => {
@@ -350,6 +360,31 @@ impl Viewer {
                         StrokeKind::Inside,
                     );
                     painter.galley(bubble.min + vec2(7.0, 5.0), galley, Color32::BLACK);
+                }
+            }
+            ("sign", _) => {
+                let area = Rect::from_two_pos(to([x0, y0]), to([x1, y1]));
+                let key = a.id;
+                let mut cache = self.sign_textures.borrow_mut();
+                if !cache.contains_key(&key)
+                    && let Some(img) = a
+                        .extra
+                        .get("img")
+                        .and_then(|v| v.as_str())
+                        .and_then(crate::signature::decode_url)
+                {
+                    cache.insert(
+                        key,
+                        painter.ctx().load_texture(
+                            format!("sign-{key}"),
+                            img,
+                            egui::TextureOptions::LINEAR,
+                        ),
+                    );
+                }
+                if let Some(tex) = cache.get(&key) {
+                    let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                    painter.image(tex.id(), area, uv, Color32::WHITE);
                 }
             }
             // Jenis yang belum bisa digambar tetap kelihatan tempatnya.

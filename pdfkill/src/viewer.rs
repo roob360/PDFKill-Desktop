@@ -135,6 +135,9 @@ pub struct Viewer {
     pub(crate) app_form: Option<AppForm>,
     pub(crate) doc_form: Option<DocForm>,
     pub(crate) markup_state: MarkupState,
+    /// Tekstur gambar tanda tangan per id markup.
+    pub(crate) sign_textures:
+        std::cell::RefCell<std::collections::HashMap<u64, eframe::egui::TextureHandle>>,
     pub(crate) task: Option<Task>,
     pub(crate) ocr_slot: crate::ocr_view::Slot,
     pub(crate) ocr_review: Option<crate::ocr_view::Review>,
@@ -258,6 +261,7 @@ impl Viewer {
             app_form: None,
             doc_form: None,
             markup_state: MarkupState::default(),
+            sign_textures: Default::default(),
             task: None,
             ocr_slot: Default::default(),
             ocr_review: None,

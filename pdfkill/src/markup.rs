@@ -285,6 +285,32 @@ impl Markup {
         Some(id)
     }
 
+    /// Tempel tanda tangan (gambar PNG data URL) dengan pojok kiri atas `at`, ukuran `w` x `h`.
+    pub fn add_sign(&mut self, page: usize, at: Point, img: &str, w: f64, h: f64) -> Option<u64> {
+        if !at.iter().all(|v| v.is_finite()) || !(w > 0.0 && w < 5000.0 && h > 0.0 && h < 5000.0) {
+            return None;
+        }
+        let id = self.data.next_id;
+        self.data.next_id += 1;
+        let mut extra = Map::new();
+        extra.insert("img".into(), Value::String(img.to_owned()));
+        extra.insert("w".into(), w.into());
+        extra.insert("h".into(), h.into());
+        let annot = Annot {
+            id,
+            kind: "sign".into(),
+            page,
+            pts: vec![at],
+            color: None,
+            text: None,
+            size: None,
+            hidden: false,
+            extra,
+        };
+        self.change("tempel tanda tangan", |items| items.push(annot));
+        Some(id)
+    }
+
     pub fn remove(&mut self, id: u64) -> bool {
         self.change("hapus markup", |items| items.retain(|a| a.id != id))
     }

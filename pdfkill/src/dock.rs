@@ -57,6 +57,7 @@ pub enum Action {
     PageCrop,
     PageLevel,
     ProgressTable,
+    Sign,
     Slope,
     Earthwork,
     SplitByTag,
@@ -216,7 +217,7 @@ const EDIT: &[Group] = &[
         tools: tools![
             Highlight "Sorot, garis, coret",
             Pen "Gambar dan catatan",
-            Sign "Tanda tangan",
+            Sign "Tanda tangan" => Sign,
         ],
     },
     Group {
@@ -395,6 +396,7 @@ impl Viewer {
             Some(Action::MarkCloud) => self.markup_state.tool == Some(MarkupTool::Cloud),
             Some(Action::MarkStamp) => self.markup_state.tool == Some(MarkupTool::Stamp),
             Some(Action::MarkNote) => self.markup_state.tool == Some(MarkupTool::Note),
+            Some(Action::Sign) => self.markup_state.tool == Some(MarkupTool::Sign),
             Some(Action::PickText) => self.drag_tool == Some(DragTool::Text),
             Some(Action::Highlight) => self.drag_tool == Some(DragTool::Highlight),
             Some(Action::Underline) => self.drag_tool == Some(DragTool::Underline),
@@ -485,6 +487,7 @@ impl Viewer {
             Action::Earthwork => self.open_app_form(crate::app_extra::AppForm::Earthwork {
                 message: String::new(),
             }),
+            Action::Sign => self.open_sign(),
             Action::ProgressTable => self.open_progress_table(),
             Action::PageLevel => self.open_page_tool(PageOp::Level),
             Action::PageSlice => self.open_page_tool(PageOp::Slice),

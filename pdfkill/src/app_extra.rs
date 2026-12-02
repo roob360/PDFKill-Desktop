@@ -40,6 +40,8 @@ pub enum AppForm {
     /// Galian dan timbunan; `message` = petunjuk atau galat tempel.
     /// Kemiringan dari dua titik dan elevasinya.
     Slope(Box<crate::slope::SlopeForm>),
+    /// Tanda tangan dan pustakanya.
+    Sign(Box<crate::signature::SignForm>),
     /// Titik acuan revisi dari dua pasang titik.
     Align(Box<crate::revision::AlignForm>),
     /// Tabel progres elemen × tahap.
@@ -385,6 +387,7 @@ impl Viewer {
             AppForm::DetectHistory => self.history_form(ctx),
             AppForm::Earthwork { message } => self.earthwork_form(ctx, message),
             AppForm::Slope(form) => self.slope_form(ctx, form),
+            AppForm::Sign(form) => self.sign_form(ctx, form),
             AppForm::Align(form) => self.align_form(ctx, form),
             AppForm::ProgressTable(form) => self.progress_table_form(ctx, form),
             AppForm::Report { note } => self.report_form(ctx, note),
