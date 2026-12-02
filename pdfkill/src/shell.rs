@@ -639,7 +639,7 @@ impl Viewer {
                         if dialog::button(ui, dialog::Kind::Plain, "Deteksi skala").clicked() {
                             act = Some(crate::dock::Action::DetectScale);
                         }
-                        if dialog::button(ui, dialog::Kind::Primary, "Kalibrasi").clicked() {
+                        if dialog::button(ui, dialog::Kind::Primary, "Atur skala").clicked() {
                             act = Some(crate::dock::Action::Calibrate);
                         }
                     });
