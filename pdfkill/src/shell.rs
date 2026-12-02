@@ -637,6 +637,12 @@ impl Viewer {
                             self.find.focus = true;
                         }
                         ui.label(&self.find.message);
+                        // Cari tanpa hasil: halaman pindaian tak punya teks, tawarkan OCR.
+                        if self.find.message == "tidak ditemukan"
+                            && dialog::button(ui, dialog::Kind::Plain, "Jalankan OCR").clicked()
+                        {
+                            self.open_ocr();
+                        }
                         if icons::button(ui, Icon::Close, "Tutup (Esc)", false, true).clicked() {
                             self.close_find();
                         }
