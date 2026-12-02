@@ -220,29 +220,9 @@ impl Viewer {
             ui.spacing_mut().item_spacing.x = tokens::SPACE_2;
             self.logo_menu(ui);
             ui.add_space(tokens::SPACE_2);
-            if !self.name.is_empty() {
-                let mut close = false;
-                Frame::new()
-                    .fill(color(t.surface_2))
-                    .corner_radius(CornerRadius::same(tokens::RADIUS_CONTROL as u8))
-                    .inner_margin(Margin::symmetric(12, 5))
-                    .show(ui, |ui| {
-                        let dirty = self.project.as_ref().is_some_and(|p| p.dirty());
-                        let title = if dirty {
-                            format!("{} ●", self.name)
-                        } else {
-                            self.name.clone()
-                        };
-                        ui.add(egui::Label::new(title).selectable(false));
-                        let x = egui::Button::new("×").frame(false);
-                        close = ui.add(x).on_hover_text("Tutup dokumen").clicked();
-                    });
-                if close {
-                    self.request_close();
-                }
-            }
-            if icons::button(ui, Icon::Plus, "Buka berkas (Ctrl+O)", false, true).clicked() {
-                self.choose_file();
+            self.tab_strip_ui(ui);
+            if icons::button(ui, Icon::Plus, "Berkas baru di tab baru", false, true).clicked() {
+                self.tab_action = Some(crate::workspace::TabAction::New);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 window_buttons(ui);

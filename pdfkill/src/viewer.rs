@@ -191,6 +191,13 @@ pub struct Viewer {
     pub(crate) pending: Option<Pending>,
     /// Jendela boleh ditutup tanpa bertanya lagi.
     quitting: bool,
+    /// Daftar tab dan tab aktif; diisi `Workspace` tiap bingkai.
+    pub(crate) tab_strip: Vec<crate::workspace::TabInfo>,
+    pub(crate) tab_active: usize,
+    /// Permintaan tab dari bilah judul, diambil `Workspace` sesudah bingkai.
+    pub(crate) tab_action: Option<crate::workspace::TabAction>,
+    /// Dokumen baru saja ditutup (tab ikut ditutup bila ada tab lain).
+    pub(crate) just_closed: bool,
     /// Folder salinan pemulihan; `None` mematikannya.
     pub(crate) recovery_folder: Option<PathBuf>,
     /// Salinan yang ditemukan saat berkas dibuka, menunggu jawaban.
@@ -303,6 +310,10 @@ impl Viewer {
             right_panel: true,
             pending: None,
             quitting: false,
+            tab_strip: Vec::new(),
+            tab_active: 0,
+            tab_action: None,
+            just_closed: false,
             recovery_folder: recovery::default_folder(),
             recoverable: None,
             recorded: None,
@@ -459,10 +470,21 @@ impl Viewer {
 
     pub(crate) fn close(&mut self) {
         self.reset();
+        self.just_closed = true;
         let _ = self.requests.send(Request::Close);
     }
 
-    fn dirty(&self) -> bool {
+    pub(crate) fn is_quitting(&self) -> bool {
+        self.quitting
+    }
+
+    /// Tanya simpan sebelum aplikasi ditutup.
+    pub(crate) fn ask_quit(&mut self) {
+        self.pending = Some(Pending::Quit);
+        self.dialogs.unsaved = true;
+    }
+
+    pub(crate) fn dirty(&self) -> bool {
         self.project.as_ref().is_some_and(Opened::dirty)
     }
 

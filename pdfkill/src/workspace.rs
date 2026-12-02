@@ -1,0 +1,236 @@
+//! Banyak tab berkas: tiap tab satu `Viewer` utuh (dokumen, pekerja gambar, riwayat urungkan
+//! sendiri). Hanya tab aktif yang digambar. Layar: desain bab 22 "Banyak tab berkas" — tab
+//! 152 px, sampai lima tampak, sisanya di menu `+N`.
+
+use eframe::egui::{self, CornerRadius, Frame, Margin};
+
+use crate::theme::{color, palette, tokens};
+use crate::viewer::Viewer;
+
+/// Tab yang tampak sekaligus; sisanya masuk menu `+N`.
+pub const VISIBLE: usize = 5;
+const TAB_WIDTH: f32 = 152.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabInfo {
+    pub name: String,
+    pub dirty: bool,
+}
+
+/// Permintaan dari bilah judul kepada `Workspace`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TabAction {
+    Switch(usize),
+    Close(usize),
+    New,
+}
+
+pub struct Workspace {
+    tabs: Vec<Viewer>,
+    active: usize,
+}
+
+/// Tab yang tampak: jendela `VISIBLE` tab yang memuat tab aktif; sisanya tersembunyi.
+pub fn visible_range(count: usize, active: usize) -> std::ops::Range<usize> {
+    let start = if active < VISIBLE {
+        0
+    } else {
+        active + 1 - VISIBLE
+    };
+    start..(start + VISIBLE).min(count)
+}
+
+impl Workspace {
+    pub fn new(first: Viewer) -> Self {
+        Self {
+            tabs: vec![first],
+            active: 0,
+        }
+    }
+
+    /// Pindah tab; server kendali luar dan pengaturan ikut pindah.
+    fn switch(&mut self, to: usize) {
+        if to == self.active || to >= self.tabs.len() {
+            return;
+        }
+        let control = self.tabs[self.active].control.take();
+        let settings = self.tabs[self.active].ribbon.settings.clone();
+        self.active = to;
+        let now = &mut self.tabs[to];
+        now.control = control;
+        now.ribbon.settings = settings;
+    }
+
+    fn new_tab(&mut self, ctx: &egui::Context) {
+        let mut viewer = Viewer::new(ctx.clone(), None);
+        viewer.choose_file();
+        if viewer.name.is_empty() {
+            return; // dibatalkan
+        }
+        self.tabs.push(viewer);
+        let last = self.tabs.len() - 1;
+        self.switch(last);
+    }
+
+    fn close_tab(&mut self, at: usize) {
+        self.tabs.remove(at);
+        if self.active >= at && self.active > 0 {
+            self.active -= 1;
+        }
+        // Server kendali luar tidak boleh ikut terbuang bersama tab yang ditutup.
+    }
+
+    /// Jendela hendak ditutup: tab lain yang belum disimpan ditanyakan satu per satu.
+    fn guard_quit(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        let other = (0..self.tabs.len())
+            .find(|&i| i != self.active && self.tabs[i].dirty() && !self.tabs[i].is_quitting());
+        // Tab aktif yang kotor ditanyakan oleh Viewer-nya sendiri; sesudah itu giliran tab lain.
+        let active = &self.tabs[self.active];
+        if let Some(i) = other
+            && (!active.dirty() || active.is_quitting())
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.switch(i);
+            self.tabs[i].ask_quit();
+        }
+    }
+}
+
+impl eframe::App for Workspace {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.guard_quit(&ctx);
+        let strip: Vec<TabInfo> = self
+            .tabs
+            .iter()
+            .map(|v| TabInfo {
+                name: v.name.clone(),
+                dirty: v.dirty(),
+            })
+            .collect();
+        let active = self.active;
+        let viewer = &mut self.tabs[active];
+        viewer.tab_strip = strip;
+        viewer.tab_active = active;
+        viewer.show(ui);
+        let action = viewer.tab_action.take();
+        let emptied = std::mem::take(&mut viewer.just_closed);
+        match action {
+            Some(TabAction::Switch(i)) => self.switch(i),
+            Some(TabAction::Close(i)) => {
+                if self.tabs[i].dirty() {
+                    self.switch(i);
+                    self.tabs[i].request_close();
+                } else {
+                    self.close_tab(i);
+                }
+            }
+            Some(TabAction::New) => self.new_tab(&ctx),
+            None => {}
+        }
+        // Tab yang dokumennya baru ditutup hilang, kecuali satu-satunya.
+        if emptied && self.tabs.len() > 1 {
+            let at = self.active;
+            let control = self.tabs[at].control.take();
+            self.close_tab(at);
+            self.tabs[self.active].control = control;
+        }
+    }
+}
+
+impl Viewer {
+    /// Deretan tab di bilah judul; yang aktif memakai keadaan hidup `self`.
+    pub(crate) fn tab_strip_ui(&mut self, ui: &mut egui::Ui) {
+        let t = palette(ui.ctx());
+        let count = self.tab_strip.len().max(1);
+        let active = self.tab_active.min(count - 1);
+        let range = visible_range(count, active);
+        for i in range.clone() {
+            let (name, dirty) = if i == active {
+                (
+                    self.name.clone(),
+                    self.project.as_ref().is_some_and(|p| p.dirty()),
+                )
+            } else {
+                self.tab_strip
+                    .get(i)
+                    .map(|t| (t.name.clone(), t.dirty))
+                    .unwrap_or_default()
+            };
+            if name.is_empty() {
+                continue;
+            }
+            let fill = if i == active {
+                color(t.surface_2)
+            } else {
+                egui::Color32::TRANSPARENT
+            };
+            let mut close = false;
+            let mut pick = false;
+            Frame::new()
+                .fill(fill)
+                .corner_radius(CornerRadius::same(tokens::RADIUS_CONTROL as u8))
+                .inner_margin(Margin::symmetric(12, 5))
+                .show(ui, |ui| {
+                    ui.set_width(TAB_WIDTH - 24.0);
+                    ui.horizontal(|ui| {
+                        let title = if dirty {
+                            format!("{name} ●")
+                        } else {
+                            name.clone()
+                        };
+                        let label = ui.add(
+                            egui::Label::new(title)
+                                .truncate()
+                                .selectable(false)
+                                .sense(egui::Sense::click()),
+                        );
+                        pick = label.clicked();
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            close = ui
+                                .add(egui::Button::new("×").frame(false))
+                                .on_hover_text("Tutup dokumen")
+                                .clicked();
+                        });
+                    });
+                });
+            if close && i == active {
+                self.request_close();
+            } else if close {
+                self.tab_action = Some(TabAction::Close(i));
+            } else if pick && i != active {
+                self.tab_action = Some(TabAction::Switch(i));
+            }
+        }
+        let hidden: Vec<usize> = (0..count).filter(|i| !range.contains(i)).collect();
+        if !hidden.is_empty() {
+            let more = ui.add(egui::Button::new(format!("+{} ▾", hidden.len())).frame(false));
+            egui::Popup::menu(&more).show(|ui| {
+                for i in hidden {
+                    let name = self.tab_strip.get(i).map(|t| t.name.as_str()).unwrap_or("");
+                    if ui.button(name).clicked() {
+                        self.tab_action = Some(TabAction::Switch(i));
+                        ui.close();
+                    }
+                }
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn five_tabs_show_and_active_stays_visible() {
+        assert_eq!(visible_range(3, 0), 0..3);
+        assert_eq!(visible_range(8, 2), 0..5);
+        assert_eq!(visible_range(8, 6), 2..7);
+        assert!(visible_range(8, 7).contains(&7));
+        assert_eq!(visible_range(8, 7).len(), VISIBLE);
+    }
+}

@@ -89,6 +89,7 @@ mod vector_view;
 mod vectorize;
 mod viewer;
 mod worker;
+mod workspace;
 mod xlsx;
 mod xref_view;
 mod zones;
@@ -180,7 +181,7 @@ fn open_window(first: Option<PathBuf>, control: Option<u16>) -> Result<(), Strin
             if let Some(port) = control {
                 app.start_control(port, &cc.egui_ctx);
             }
-            Ok(Box::new(app))
+            Ok(Box::new(workspace::Workspace::new(app)))
         }),
     );
     match result {

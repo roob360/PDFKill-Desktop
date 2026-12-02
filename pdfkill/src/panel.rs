@@ -823,7 +823,7 @@ impl Viewer {
                 .update_item(item.id, |i| i.hidden = !i.hidden);
         }
         if open_props {
-            self.open_item_properties(&item);
+            self.open_item_properties(item);
         }
         if remove && let Some(project) = &mut self.project {
             project.takeoff.remove_item(item.id);
