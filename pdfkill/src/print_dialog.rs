@@ -27,6 +27,8 @@ pub struct PrintForm {
     progress: bool,
     test: bool,
     legend: bool,
+    /// Cap halaman: "hal. n/N" di kanan bawah tiap halaman cetak.
+    stamp: bool,
     error: String,
     preview: Option<egui::TextureHandle>,
     preview_key: String,
@@ -58,6 +60,7 @@ impl Viewer {
             progress: false,
             test: has(project.mapping.data.items.len()),
             legend: true,
+            stamp: false,
             error: String::new(),
             preview: None,
             preview_key: String::new(),
@@ -91,10 +94,16 @@ impl Viewer {
         if form.test {
             drawings.extend(mapping_view::drawings(&project.mapping));
         }
-        if drawings.is_empty() {
-            return Ok(base);
+        let burned = if drawings.is_empty() {
+            base
+        } else {
+            pdf_export::burn(&std::sync::Arc::new(base), &markup_export::merged(drawings))?
+        };
+        if form.stamp {
+            stamp_pages(&burned)
+        } else {
+            Ok(burned)
         }
-        pdf_export::burn(&std::sync::Arc::new(base), &markup_export::merged(drawings))
     }
 
     fn start_print(&mut self, ctx: &egui::Context, form: &PrintForm) -> Result<(), String> {
@@ -150,8 +159,8 @@ impl Viewer {
         }
         // Pratinjau dibuat sendiri tiap pilihan isi atau halaman berubah.
         let key = format!(
-            "{}|{}{}{}{}|{}",
-            form.pages, form.markup, form.takeoff, form.test, form.legend, form.color
+            "{}|{}{}{}{}{}|{}",
+            form.pages, form.markup, form.takeoff, form.test, form.legend, form.stamp, form.color
         );
         if key != form.preview_key && form.preview_rx.is_none() {
             form.preview_key = key;
@@ -273,6 +282,7 @@ impl Viewer {
                 dialog::check(ui, &mut form.progress, "Progres");
                 dialog::check(ui, &mut form.test, "Titik uji");
                 dialog::check(ui, &mut form.legend, "Legenda");
+                dialog::check(ui, &mut form.stamp, "Cap halaman");
             });
             if !any_printer {
                 dialog::caption(
@@ -419,4 +429,26 @@ fn render_preview(
         [region.w as usize, region.h as usize],
         image.data_as_u8_slice(),
     ))
+}
+
+/// Tulis "hal. n/N" di kanan bawah tiap halaman.
+fn stamp_pages(pdf: &[u8]) -> Result<Vec<u8>, String> {
+    use crate::overlay_text::{self, Place};
+    let mut doc = lopdf::Document::load_mem(pdf).map_err(|e| e.to_string())?;
+    let ids: Vec<(u32, lopdf::ObjectId)> = doc.get_pages().into_iter().collect();
+    let count = ids.len();
+    for (n, id) in ids {
+        let (area, rotate) = overlay_text::geometry(&doc, id)?;
+        let text = format!("hal. {n}/{count}");
+        overlay_text::stamp(
+            &mut doc,
+            n,
+            area,
+            rotate,
+            &[(Place::BottomRight, text, 9.0)],
+        )?;
+    }
+    let mut out = Vec::new();
+    doc.save_to(&mut out).map_err(|e| e.to_string())?;
+    Ok(out)
 }

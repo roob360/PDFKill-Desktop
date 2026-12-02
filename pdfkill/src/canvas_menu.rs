@@ -18,6 +18,23 @@ const READ: &[Entry] = &[
     ("Edit PDF ini", "", None),
 ];
 
+/// Klik kanan kanvas Engineering tanpa ukuran terpilih.
+const TAKEOFF_EMPTY: &[Entry] = &[
+    ("Pilih", "V", Some(Action::Select)),
+    ("Geser", "H", Some(Action::Hand)),
+    ("Kalibrasi skala", "S", Some(Action::Calibrate)),
+    ("Deteksi skala", "", Some(Action::DetectScale)),
+    ("Cari simbol", "", Some(Action::FindSymbol)),
+];
+
+const PROGRESS_EMPTY: &[Entry] = &[
+    ("Pilih", "V", Some(Action::Select)),
+    ("Geser", "H", Some(Action::Hand)),
+    ("Pilih semua", "", Some(Action::SelectMarks)),
+    ("Atur lembar dan tahap", "", Some(Action::SheetSetup)),
+    ("Tabel tahap", "", Some(Action::ProgressTable)),
+];
+
 const EDIT: &[Entry] = &[
     ("Sorot", "", Some(Action::Highlight)),
     ("Garis bawah", "", Some(Action::Underline)),
@@ -36,7 +53,14 @@ impl Viewer {
             Mode::Read => READ,
             Mode::Edit => EDIT,
             Mode::Engineering => {
-                self.measure_menu(ctx, response);
+                let idle = idle && !self.dialogs.any_open() && self.app_form.is_none();
+                if self.tab == crate::viewer::PanelTab::Progress {
+                    if idle {
+                        self.empty_engineering_menu(ctx, response, PROGRESS_EMPTY);
+                    }
+                } else {
+                    self.measure_menu(ctx, response);
+                }
                 return;
             }
         };
@@ -64,6 +88,29 @@ impl Viewer {
 }
 
 impl Viewer {
+    fn empty_engineering_menu(
+        &mut self,
+        ctx: &egui::Context,
+        response: &egui::Response,
+        entries: &[Entry],
+    ) {
+        let mut chosen = None;
+        response.context_menu(|ui| {
+            for (label, shortcut, action) in entries {
+                if ui
+                    .add(Button::new(*label).shortcut_text(*shortcut))
+                    .clicked()
+                {
+                    chosen = *action;
+                    ui.close();
+                }
+            }
+        });
+        if let Some(action) = chosen {
+            self.run(ctx, action);
+        }
+    }
+
     /// Klik kanan ukuran Takeoff: duplikat, salin ke halaman, deduct, kunci, properti, hapus.
     fn measure_menu(&mut self, ctx: &egui::Context, response: &egui::Response) {
         let idle =
@@ -82,6 +129,7 @@ impl Viewer {
             .and_then(|id| project.takeoff.data.measures.iter().find(|m| m.id == id))
             .cloned()
         else {
+            self.empty_engineering_menu(ctx, response, TAKEOFF_EMPTY);
             return;
         };
         let Some(item) = project.takeoff.item(m.item_id).cloned() else {
