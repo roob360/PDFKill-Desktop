@@ -2368,3 +2368,22 @@ fn foto_tag() {
         .save(folder.join("tag-terang.png"))
         .unwrap();
 }
+
+#[test]
+#[ignore = "foto layar, butuh GPU: PDFKILL_FOTO=<folder>"]
+fn foto_layer() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut app = engineering();
+    app.ctx.set_theme(egui::Theme::Light);
+    app.run_steps(3);
+    viewer_mut(&mut app).layers = Some(crate::layers::Layers::demo());
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(30));
+        app.step();
+    }
+    app.render()
+        .expect("render")
+        .save(folder.join("layer-terang.png"))
+        .unwrap();
+}

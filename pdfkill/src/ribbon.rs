@@ -179,7 +179,7 @@ fn read_home() -> Vec<Group> {
                 item(Icon::Extents, "Mode fokus", Action::FocusMode),
                 item(Icon::Fullscreen, "Layar penuh", Action::Fullscreen),
                 soon(Icon::RotateRight, "Putar tampilan"),
-                soon(Icon::Layers, "Layer PDF"),
+                item(Icon::Layers, "Layer PDF", Action::Layers),
             ],
         ),
         group(

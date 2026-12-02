@@ -115,6 +115,7 @@ impl Viewer {
             && self.ocr_review.is_none()
             && self.grid_review.is_none()
             && self.tag_review.is_none()
+            && self.layers.is_none()
     }
 
     /// Ruang di kanan kanvas yang tertutup panel.
@@ -123,6 +124,7 @@ impl Viewer {
             || self.ocr_review.is_some()
             || self.grid_review.is_some()
             || self.tag_review.is_some()
+            || self.layers.is_some()
         {
             WIDTH + 2.0 * tokens::SPACE_4
         } else {

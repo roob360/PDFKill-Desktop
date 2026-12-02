@@ -20,6 +20,7 @@ mod grid_view;
 mod history;
 mod icons;
 mod labels;
+mod layers;
 mod mapping;
 mod mapping_view;
 mod markup;

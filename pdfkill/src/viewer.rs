@@ -139,6 +139,9 @@ pub struct Viewer {
     pub(crate) ocr_slot: crate::ocr_view::Slot,
     pub(crate) ocr_review: Option<crate::ocr_view::Review>,
     pub(crate) grid_review: Option<crate::grid_view::GridReview>,
+    pub(crate) layers: Option<crate::layers::Layers>,
+    /// Bukaan ulang untuk ganti layer: jangan pas-kan ulang tampilan.
+    pub(crate) keep_view: bool,
     pub(crate) tag_slot: crate::tag_view::Slot,
     pub(crate) tag_review: Option<crate::tag_view::TagReview>,
     pub(crate) tag_settings: crate::tag_view::TagSettings,
@@ -238,6 +241,8 @@ impl Viewer {
             ocr_slot: Default::default(),
             ocr_review: None,
             grid_review: None,
+            layers: None,
+            keep_view: false,
             tag_slot: Default::default(),
             tag_review: None,
             tag_settings: Default::default(),
@@ -308,6 +313,15 @@ impl Viewer {
     }
 
     /// Kosongkan semua yang menyangkut dokumen sekarang.
+    /// Tampilkan byte lain (mis. layer disembunyikan) tanpa mengubah dokumen di proyek.
+    pub(crate) fn redisplay(&mut self, bytes: Vec<u8>) {
+        self.keep_view = true;
+        self.tiles.clear();
+        let _ = self
+            .requests
+            .send(Request::Open(std::sync::Arc::new(bytes), self.document));
+    }
+
     fn reset(&mut self) {
         self.remember_position();
         self.name.clear();
@@ -597,7 +611,7 @@ impl Viewer {
                     }
                     self.read_ms = Some(elapsed);
                     self.sizes = sizes;
-                    self.fit_pending = true;
+                    self.fit_pending = !std::mem::take(&mut self.keep_view);
                     self.document_ready();
                 }
                 Reply::Failed(error) => {
@@ -1234,6 +1248,7 @@ impl Viewer {
                     self.ocr_panel(ui, area);
                     self.grid_panel(ui, area);
                     self.tag_panel(ui, area);
+                    self.layers_panel(ui, area);
                     self.text_marks_pill(ui, area);
                 }
                 self.tool_pill(ui, area);
