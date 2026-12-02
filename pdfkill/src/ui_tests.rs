@@ -2152,13 +2152,16 @@ fn foto_ocr() {
         let mut app = engineering();
         app.ctx.set_theme(theme);
         app.run_steps(3);
-        for (kind, open) in [("ocr", 0), ("sandi", 1)] {
+        for (kind, open) in [("ocr", 0), ("sandi", 1), ("simpan", 2)] {
             if open == 0 {
                 viewer_mut(&mut app).open_ocr();
-            } else {
+            } else if open == 1 {
                 viewer_mut(&mut app).doc_form = None;
                 app.run_steps(3);
                 viewer_mut(&mut app).open_protect();
+            } else {
+                viewer_mut(&mut app).doc_form = None;
+                viewer_mut(&mut app).dialogs.unsaved = true;
             }
             for _ in 0..30 {
                 std::thread::sleep(Duration::from_millis(30));
@@ -2169,5 +2172,84 @@ fn foto_ocr() {
                 .save(folder.join(format!("{kind}-{name}.png")))
                 .unwrap();
         }
+    }
+}
+
+#[test]
+fn ocr_review_edit_and_cancel() {
+    use crate::ocr::Line;
+    let mut app = engineering();
+    let line = |text: &str, conf: f32, y: f32| Line {
+        text: text.into(),
+        conf,
+        x0: 100.0,
+        y0: y,
+        x1: 300.0,
+        y1: y + 20.0,
+    };
+    *viewer_mut(&mut app).ocr_slot.lock().unwrap() = Some((
+        true,
+        vec![(
+            0,
+            vec![
+                line("DENAH LANTAI 1", 0.98, 100.0),
+                line("RUANG RAPAT UTAMA4", 0.61, 160.0),
+            ],
+        )],
+    ));
+    app.run_steps(4);
+    app.get_by_label("Tinjau OCR");
+    app.get_by_label("2 baris · 1 perlu dicek");
+    // Memilih baris yang diragukan menandainya sudah dicek.
+    app.get_by_label("RUANG RAPAT UTAMA4").click();
+    app.run_steps(3);
+    app.get_by_label("2 baris");
+    click(&mut app, "Batal");
+    assert!(viewer(&app).ocr_review.is_none());
+}
+
+#[test]
+#[ignore = "foto layar, butuh GPU: PDFKILL_FOTO=<folder>"]
+fn foto_tinjau_ocr() {
+    use crate::ocr::Line;
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    for (name, theme) in [("terang", egui::Theme::Light), ("gelap", egui::Theme::Dark)] {
+        let mut app = engineering();
+        app.ctx.set_theme(theme);
+        let line = |text: &str, conf: f32, y: f32, x1: f32| Line {
+            text: text.into(),
+            conf,
+            x0: 100.0,
+            y0: y,
+            x1,
+            y1: y + 22.0,
+        };
+        *viewer_mut(&mut app).ocr_slot.lock().unwrap() = Some((
+            true,
+            vec![(
+                0,
+                vec![
+                    line("DENAH LANTAI 1", 0.98, 100.0, 330.0),
+                    line("SKALA 1:100", 0.96, 160.0, 260.0),
+                    line("RUANG RAPAT UTAMA4", 0.61, 230.0, 420.0),
+                    line("A-101", 0.99, 300.0, 170.0),
+                ],
+            )],
+        ));
+        app.run_steps(4);
+        viewer_mut(&mut app)
+            .ocr_review
+            .as_mut()
+            .unwrap()
+            .select_for_photo(2);
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        app.render()
+            .expect("render")
+            .save(folder.join(format!("tinjau-{name}.png")))
+            .unwrap();
     }
 }

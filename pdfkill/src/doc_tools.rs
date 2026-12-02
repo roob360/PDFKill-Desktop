@@ -274,7 +274,7 @@ impl Viewer {
         if !apply {
             return true;
         }
-        match self.start_ocr(ctx, *scope) {
+        match self.start_ocr(ctx, *scope, *layer) {
             Ok(()) => false,
             Err(message) => {
                 *error = message;
@@ -284,7 +284,12 @@ impl Viewer {
     }
 
     /// Pilih tempat simpan, lalu baca halaman di utas lain dan tulis salinan PDF berlapis teks.
-    fn start_ocr(&mut self, ctx: &egui::Context, scope: OcrScope) -> Result<(), String> {
+    fn start_ocr(
+        &mut self,
+        ctx: &egui::Context,
+        scope: OcrScope,
+        layer: bool,
+    ) -> Result<(), String> {
         let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
         let pdf = project.pdf.clone();
         let pages = match scope {
@@ -302,12 +307,7 @@ impl Viewer {
                 "Model OCR tidak ditemukan (folder model/ppocr di samping aplikasi)".into(),
             );
         }
-        let Some(path) = self.save_picker("ocr", "pdf") else {
-            return Ok(());
-        };
-        if path.exists() && path.canonicalize().ok() == project.source_path.canonicalize().ok() {
-            return Err("Pilih nama lain; berkas sumber tidak boleh ditimpa".into());
-        }
+        let slot = self.ocr_slot.clone();
         let ctx = ctx.clone();
         self.start_task(move || {
             Task::spawn("Membaca teks (OCR)", pages.len(), ctx, move |progress| {
@@ -316,25 +316,11 @@ impl Viewer {
                     !progress.cancelled()
                 })?;
                 let count: usize = read.iter().map(|(_, l)| l.len()).sum();
-                let layers: Vec<_> = read
-                    .into_iter()
-                    .map(|(page, lines)| {
-                        let boxes = lines
-                            .into_iter()
-                            .map(|l| {
-                                let b = [l.x0, l.y0, l.x1, l.y1].map(f64::from);
-                                (b, l.text)
-                            })
-                            .collect();
-                        (page, boxes)
-                    })
-                    .collect();
-                let bytes = overlay_text::add_text_layer(&pdf, &layers)?;
-                std::fs::write(&path, bytes)
-                    .map_err(|e| format!("Tidak bisa menulis (mungkin sedang terbuka): {e}"))?;
+                if let Ok(mut slot) = slot.lock() {
+                    *slot = Some((layer, read));
+                }
                 Ok(format!(
-                    "{count} baris teks disimpan di {} halaman",
-                    layers.len()
+                    "{count} baris terbaca; periksa di panel Tinjau OCR"
                 ))
             })
         });

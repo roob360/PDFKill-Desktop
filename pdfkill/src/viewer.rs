@@ -136,6 +136,8 @@ pub struct Viewer {
     pub(crate) doc_form: Option<DocForm>,
     pub(crate) markup_state: MarkupState,
     pub(crate) task: Option<Task>,
+    pub(crate) ocr_slot: crate::ocr_view::Slot,
+    pub(crate) ocr_review: Option<crate::ocr_view::Review>,
     /// Berkas lain yang ditumpuk di atas halaman.
     pub(crate) overlay: Option<Box<revision::Stack>>,
     pub(crate) mapping_state: MappingState,
@@ -227,6 +229,8 @@ impl Viewer {
             doc_form: None,
             markup_state: MarkupState::default(),
             task: None,
+            ocr_slot: Default::default(),
+            ocr_review: None,
             overlay: None,
             mapping_state: MappingState::default(),
             drag_tool: None,
@@ -1094,6 +1098,7 @@ impl Viewer {
         self.draw_measures(ui, &painter, &response, &projection, first..=last);
         self.draw_markup(&painter, &projection, &(first..=last));
         self.draw_mapping(&painter, &projection, &(first..=last));
+        self.draw_ocr(&painter, &projection, &(first..=last));
         self.draw_drag_box(ui, &painter);
 
         self.snaps.retain(|&page, _| (first..=last).contains(&page));
@@ -1173,6 +1178,7 @@ impl Viewer {
             self.record_start(&ctx);
         }
         self.receive(&ctx);
+        self.take_ocr_result();
         self.answer_control(&ctx);
         self.guard_quit(&ctx);
         self.shortcuts(&ctx);
@@ -1207,6 +1213,7 @@ impl Viewer {
                 if !self.focus_mode {
                     self.sidebar_panel(ui, area);
                     self.takeoff_panel(ui, area);
+                    self.ocr_panel(ui, area);
                 }
                 self.tool_pill(ui, area);
                 self.brush_bar(ui, area);
