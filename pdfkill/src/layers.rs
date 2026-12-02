@@ -125,12 +125,48 @@ pub fn with_hidden(pdf: &[u8], hidden: &[ObjectId]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Salinan PDF dengan semua halaman diputar `turns` x 90 derajat searah jarum jam dari putaran aslinya.
+pub fn with_turn(pdf: &[u8], turns: u8) -> Result<Vec<u8>, String> {
+    if turns.is_multiple_of(4) {
+        return Ok(pdf.to_vec());
+    }
+    let mut doc = Document::load_mem(pdf).map_err(|e| e.to_string())?;
+    for (_, id) in doc.get_pages() {
+        let mut node = id;
+        let mut own = 0;
+        // Putaran bisa diwarisi dari induk halaman.
+        for _ in 0..16 {
+            let Ok(d) = doc.get_dictionary(node) else {
+                break;
+            };
+            if let Ok(r) = d.get(b"Rotate").and_then(Object::as_i64) {
+                own = r;
+                break;
+            }
+            match d.get(b"Parent").and_then(Object::as_reference) {
+                Ok(parent) => node = parent,
+                Err(_) => break,
+            }
+        }
+        let turned = (own + 90 * i64::from(turns)).rem_euclid(360);
+        doc.get_dictionary_mut(id)
+            .map_err(|e| e.to_string())?
+            .set("Rotate", Object::Integer(turned));
+    }
+    let mut out = Vec::new();
+    doc.save_to(&mut out).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
 impl Viewer {
     pub(crate) fn open_layers(&mut self) {
         let Some(project) = &self.project else {
             return;
         };
-        let list = list(&project.pdf);
+        let mut list = list(&project.pdf);
+        if let Some(hidden) = &self.layer_hidden {
+            list.iter_mut().for_each(|l| l.2 = !hidden.contains(&l.0));
+        }
         if list.is_empty() {
             self.toast("Dokumen ini tidak punya layer".into(), false);
             return;
@@ -138,18 +174,40 @@ impl Viewer {
         self.layers = Some(Layers { list });
     }
 
-    /// Kirim salinan dengan layer terpilih ke penampil; posisi dan zoom dipertahankan.
+    /// Simpan pilihan layer dari panel dan perbarui tampilan.
     fn show_layers(&mut self) {
-        let (Some(project), Some(layers)) = (&self.project, &self.layers) else {
+        let Some(layers) = &self.layers else {
             return;
         };
-        let hidden: Vec<_> = layers.list.iter().filter(|l| !l.2).map(|l| l.0).collect();
-        match with_hidden(&project.pdf, &hidden) {
-            Ok(bytes) => {
-                self.redisplay(bytes);
-            }
+        self.layer_hidden = Some(layers.list.iter().filter(|l| !l.2).map(|l| l.0).collect());
+        self.refresh_display();
+    }
+
+    /// Kirim ke penampil salinan dokumen dengan layer tersembunyi dan putaran tampilan terkini.
+    pub(crate) fn refresh_display(&mut self) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        let result = match &self.layer_hidden {
+            Some(hidden) => with_hidden(&project.pdf, hidden),
+            None => Ok(project.pdf.to_vec()),
+        }
+        .and_then(|bytes| with_turn(&bytes, self.view_turn));
+        match result {
+            Ok(bytes) => self.redisplay(bytes),
             Err(error) => self.toast(error, false),
         }
+    }
+
+    /// Putar tampilan 90 derajat searah jarum jam; berkas tidak berubah.
+    pub(crate) fn turn_view(&mut self) {
+        if self.mode == crate::viewer::Mode::Engineering {
+            self.toast("Putar tampilan tersedia di mode Baca".into(), false);
+            return;
+        }
+        self.view_turn = (self.view_turn + 1) % 4;
+        self.refresh_display();
+        self.toast("Hanya tampilan; berkas tidak berubah".into(), false);
     }
 
     pub(crate) fn layers_panel(&mut self, ui: &mut Ui, canvas: Rect) {
@@ -335,5 +393,39 @@ mod tests {
         let ink = |p: &crate::ocr::Pic| p.data.iter().filter(|v| **v < 200).count();
         eprintln!("tinta sebelum {} sesudah {}", ink(&a), ink(&b));
         assert!(ink(&b) < ink(&a));
+    }
+}
+
+#[cfg(test)]
+mod turn_tests {
+    use super::*;
+    use lopdf::dictionary;
+
+    #[test]
+    fn turning_adds_to_the_page_rotation_and_wraps() {
+        let mut doc = Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        let page = doc.add_object(lopdf::dictionary! {
+            "Type" => "Page", "Parent" => pages, "MediaBox" => vec![0.into(), 0.into(), 100.into(), 200.into()], "Rotate" => 270,
+        });
+        doc.objects.insert(
+            pages,
+            lopdf::dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }
+                .into(),
+        );
+        let root = doc.add_object(lopdf::dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", root);
+        let mut pdf = Vec::new();
+        doc.save_to(&mut pdf).unwrap();
+        let turned = Document::load_mem(&with_turn(&pdf, 1).unwrap()).unwrap();
+        let rotate = turned
+            .get_dictionary(page)
+            .unwrap()
+            .get(b"Rotate")
+            .unwrap()
+            .as_i64()
+            .unwrap();
+        assert_eq!(rotate, 0);
+        assert_eq!(with_turn(&pdf, 4).unwrap(), pdf);
     }
 }

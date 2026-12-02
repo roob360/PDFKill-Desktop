@@ -297,6 +297,11 @@ impl Viewer {
             if mode != Mode::Engineering && self.drawing.tool.places_points() {
                 self.drawing.tool = Tool::Select;
             }
+            // Titik ukur terikat halaman tak berputar: Engineering selalu tampil tegak.
+            if mode == Mode::Engineering && self.view_turn != 0 {
+                self.view_turn = 0;
+                self.refresh_display();
+            }
         }
     }
 

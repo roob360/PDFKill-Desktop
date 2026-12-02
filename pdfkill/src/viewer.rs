@@ -140,6 +140,10 @@ pub struct Viewer {
     pub(crate) ocr_review: Option<crate::ocr_view::Review>,
     pub(crate) grid_review: Option<crate::grid_view::GridReview>,
     pub(crate) layers: Option<crate::layers::Layers>,
+    /// Layer yang disembunyikan di tampilan (None = bawaan dokumen).
+    pub(crate) layer_hidden: Option<Vec<lopdf::ObjectId>>,
+    /// Putaran tampilan searah jarum jam, kelipatan 90 derajat (0 sampai 3).
+    pub(crate) view_turn: u8,
     /// Bukaan ulang untuk ganti layer: jangan pas-kan ulang tampilan.
     pub(crate) keep_view: bool,
     pub(crate) tag_slot: crate::tag_view::Slot,
@@ -242,6 +246,8 @@ impl Viewer {
             ocr_review: None,
             grid_review: None,
             layers: None,
+            layer_hidden: None,
+            view_turn: 0,
             keep_view: false,
             tag_slot: Default::default(),
             tag_review: None,
@@ -312,7 +318,6 @@ impl Viewer {
         }
     }
 
-    /// Kosongkan semua yang menyangkut dokumen sekarang.
     /// Tampilkan byte lain (mis. layer disembunyikan) tanpa mengubah dokumen di proyek.
     pub(crate) fn redisplay(&mut self, bytes: Vec<u8>) {
         self.keep_view = true;
@@ -322,6 +327,7 @@ impl Viewer {
             .send(Request::Open(std::sync::Arc::new(bytes), self.document));
     }
 
+    /// Kosongkan semua yang menyangkut dokumen sekarang.
     fn reset(&mut self) {
         self.remember_position();
         self.name.clear();
@@ -342,6 +348,9 @@ impl Viewer {
         self.drag_from = None;
         self.resume = None;
         self.toast = None;
+        self.layers = None;
+        self.layer_hidden = None;
+        self.view_turn = 0;
         self.recoverable = None;
         self.recorded = None;
         self.sidebar.reset();
