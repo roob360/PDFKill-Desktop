@@ -79,6 +79,7 @@ mod viewer;
 mod worker;
 mod xlsx;
 mod xref_view;
+mod zones;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

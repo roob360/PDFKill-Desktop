@@ -860,6 +860,20 @@ impl Takeoff {
         count
     }
 
+    /// Skala beberapa halaman sekaligus (satu langkah urungkan).
+    pub fn set_scales(&mut self, list: &[(usize, f64)]) {
+        let before = self.data.scales.clone();
+        let mut after = before.clone();
+        for &(page, m_per_pt) in list {
+            if m_per_pt.is_finite() && m_per_pt > 0.0 {
+                after.insert(page.to_string(), m_per_pt);
+            }
+        }
+        if after != before {
+            self.push(Step::Scales { before, after });
+        }
+    }
+
     /// Salin semua ukuran halaman `from` ke halaman `targets` (satu langkah urungkan).
     /// Item terkunci dilewati. Mengembalikan jumlah salinan.
     pub fn copy_to_pages(&mut self, from: usize, targets: &[usize]) -> usize {

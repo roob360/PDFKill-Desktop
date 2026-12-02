@@ -52,6 +52,8 @@ pub enum Tool {
     Rectify,
     /// Kotak contoh; semua simbol serupa di halaman dihitung.
     Find,
+    /// Kotak area yang dibaca di semua lembar.
+    Zone,
 }
 
 impl Tool {
@@ -92,6 +94,7 @@ impl Tool {
             Tool::Coordinate => Some(1),
             Tool::Rectify => Some(4),
             Tool::Find => Some(2),
+            Tool::Zone => Some(2),
             Tool::Mark(mark) => mark.clicks(),
             _ => None,
         }
@@ -118,6 +121,7 @@ impl Tool {
             Tool::RoomMark => "Area otomatis",
             Tool::Rectify => "Koreksi perspektif",
             Tool::Find => "Cari simbol",
+            Tool::Zone => "Baca area",
         }
     }
 
@@ -125,6 +129,9 @@ impl Tool {
         match self {
             Tool::Calibrate | Tool::Verify => "Klik dua titik yang jaraknya diketahui",
             Tool::Region => "Klik dua sudut berseberangan",
+            Tool::Zone => {
+                "Klik dua sudut kotak di sekitar tulisan (skala, nomor, atau judul gambar)"
+            }
             Tool::Find => "Klik dua sudut kotak yang pas di sekitar SATU simbol contoh",
             Tool::Rectify => {
                 "Klik empat sudut persegi panjang: kiri atas, kanan atas, kanan bawah, kiri bawah"
@@ -660,6 +667,10 @@ impl Viewer {
         if tool == Tool::Coordinate {
             self.drawing.points.clear();
             self.open_coordinate(page, p);
+        } else if tool == Tool::Zone {
+            let (a, b) = (self.drawing.points[0], self.drawing.points[1]);
+            self.drawing.points.clear();
+            self.open_zone(page, a, b);
         } else if tool == Tool::Find {
             let (a, b) = (self.drawing.points[0], self.drawing.points[1]);
             self.drawing.points.clear();
