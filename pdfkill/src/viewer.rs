@@ -159,6 +159,8 @@ pub struct Viewer {
     pub(crate) tag_slot: crate::tag_view::Slot,
     pub(crate) find_slot: crate::detect_log::Slot,
     pub(crate) learn_slot: crate::detect_log::LearnSlot,
+    /// Alat yang huruf pintasannya sedang diubah di dialog Pintasan.
+    pub(crate) key_capture: Option<usize>,
     pub(crate) find_request: Option<(usize, [f64; 2], [f64; 2])>,
     pub(crate) tag_review: Option<crate::tag_view::TagReview>,
     pub(crate) tag_settings: crate::tag_view::TagSettings,
@@ -275,6 +277,7 @@ impl Viewer {
             tag_slot: Default::default(),
             find_slot: Default::default(),
             learn_slot: Default::default(),
+            key_capture: None,
             find_request: None,
             tag_review: None,
             tag_settings: Default::default(),

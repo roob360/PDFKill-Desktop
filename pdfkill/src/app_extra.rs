@@ -84,7 +84,7 @@ pub fn palette_matches(label: &str, query: &str) -> bool {
         .all(|word| label.contains(word))
 }
 
-const SHORTCUTS: [(&str, &str); 19] = [
+const SHORTCUTS: [(&str, &str); 16] = [
     ("Ctrl O", "Buka berkas"),
     ("Ctrl S", "Simpan proyek"),
     ("Ctrl P", "Cetak"),
@@ -97,9 +97,6 @@ const SHORTCUTS: [(&str, &str); 19] = [
     ("Ctrl A", "Pilih semua penanda progres"),
     ("F11", "Mode fokus"),
     ("F9 / F8 / F10", "Snap, Ortho, Polar"),
-    ("V", "Pilih"),
-    ("C L A G O B", "Hitung, Garis, Luas, Ruas, Lingkaran, Busur"),
-    ("M J I N", "Jarak, jari-jari, diameter, sudut"),
     ("D", "Deduct"),
     ("Enter / Esc", "Selesai menggambar / batal"),
     ("Shift + seret", "Pilih penanda dengan kotak"),
@@ -373,7 +370,7 @@ impl Viewer {
         let open = match &mut form {
             AppForm::Settings => self.settings_form(ctx),
             AppForm::Palette { query } => self.palette_form(ctx, query),
-            AppForm::Shortcuts => shortcuts_form(ctx),
+            AppForm::Shortcuts => self.shortcuts_form(ctx),
             AppForm::Guide => guide_form(ctx),
             AppForm::DetectHistory => self.history_form(ctx),
             AppForm::Report { note } => self.report_form(ctx, note),
@@ -628,26 +625,85 @@ fn guide_form(ctx: &egui::Context) -> bool {
     !(close || response.should_close())
 }
 
-fn shortcuts_form(ctx: &egui::Context) -> bool {
-    let mut close = false;
-    let response = dialog::show(ctx, "pintasan", Size::Medium, "Pintasan", |ui| {
-        egui::ScrollArea::vertical()
-            .max_height(360.0)
-            .show(ui, |ui| {
-                for (keys, what) in SHORTCUTS {
-                    ui.horizontal(|ui| {
-                        ui.add_sized([130.0, 18.0], egui::Label::new(keys));
-                        dialog::text(ui, what);
-                    });
+impl Viewer {
+    /// Daftar pintasan; huruf alat Engineering bisa diubah (klik hurufnya, tekan huruf baru).
+    fn shortcuts_form(&mut self, ctx: &egui::Context) -> bool {
+        let (mut close, mut reset) = (false, false);
+        let mut start = None;
+        if let Some(index) = self.key_capture {
+            // Esc membatalkan pengubahan, bukan menutup dialog.
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                self.key_capture = None;
+            } else if let Some(key) = ctx.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if !modifiers.any() => Some(*key),
+                    _ => None,
+                })
+            }) {
+                self.key_capture = None;
+                if let Err(message) = self
+                    .ribbon
+                    .edit_tool_keys(|s| crate::keymap::assign(s, index, key))
+                {
+                    self.toast(message, false);
                 }
-            });
-        dialog::footer(
-            ui,
-            |_| {},
-            |ui| close = dialog::button(ui, Button::Primary, "Tutup").clicked(),
-        );
-    });
-    !(close || response.should_close())
+            }
+        }
+        let capture = self.key_capture;
+        let response = dialog::show(ctx, "pintasan", Size::Medium, "Pintasan", |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    for (keys, what) in SHORTCUTS {
+                        ui.horizontal(|ui| {
+                            ui.add_sized([130.0, 18.0], egui::Label::new(keys));
+                            dialog::text(ui, what);
+                        });
+                    }
+                    ui.add_space(crate::theme::tokens::SPACE_2);
+                    ui.strong("Huruf alat Engineering (klik untuk mengubah)");
+                    for (index, (_, label, _, _)) in crate::keymap::TOOLS.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            let name = if capture == Some(index) {
+                                "tekan huruf…".to_owned()
+                            } else {
+                                crate::keymap::key_of(&self.ribbon.settings, index)
+                                    .name()
+                                    .to_owned()
+                            };
+                            if ui
+                                .add_sized([130.0, 22.0], egui::Button::new(name))
+                                .clicked()
+                            {
+                                start = Some(index);
+                            }
+                            dialog::text(ui, label);
+                        });
+                    }
+                });
+            dialog::footer(
+                ui,
+                |ui| reset = dialog::button(ui, Button::Plain, "Kembalikan bawaan").clicked(),
+                |ui| close = dialog::button(ui, Button::Primary, "Tutup").clicked(),
+            );
+        });
+        if start.is_some() {
+            self.key_capture = start;
+        }
+        if reset {
+            self.ribbon.reset_tool_keys();
+        }
+        let done = close || (response.should_close() && self.key_capture.is_none());
+        if done {
+            self.key_capture = None;
+        }
+        !done
+    }
 }
 
 #[cfg(test)]

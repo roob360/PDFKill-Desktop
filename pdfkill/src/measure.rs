@@ -1293,20 +1293,7 @@ impl Viewer {
                 }
             }
         }
-        for (key, tool) in [
-            (Key::V, Tool::Select),
-            (Key::S, Tool::Calibrate),
-            (Key::C, Tool::Count),
-            (Key::L, Tool::Linear),
-            (Key::A, Tool::Area),
-            (Key::G, Tool::Segment),
-            (Key::O, Tool::Circle),
-            (Key::B, Tool::Arc),
-            (Key::M, Tool::Dimension(DimKind::Distance)),
-            (Key::J, Tool::Dimension(DimKind::Radius)),
-            (Key::I, Tool::Dimension(DimKind::Diameter)),
-            (Key::N, Tool::Dimension(DimKind::Angle)),
-        ] {
+        for (key, tool) in crate::keymap::bindings(&self.ribbon.settings) {
             if pressed(key) {
                 self.set_tool(tool);
             }

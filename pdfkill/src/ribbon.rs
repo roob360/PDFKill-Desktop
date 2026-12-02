@@ -596,6 +596,8 @@ pub struct Settings {
     pub reduce_motion: Option<bool>,
     /// Lebar dan tinggi jendela terakhir.
     pub window: Option<[f32; 2]>,
+    /// Huruf alat Engineering yang diubah pemilik: kunci alat -> nama tombol.
+    pub tool_keys: std::collections::BTreeMap<String, String>,
 }
 
 fn settings_file() -> Option<PathBuf> {
@@ -668,6 +670,21 @@ impl Ribbon {
 
     pub fn set_reduce_motion(&mut self, reduce: Option<bool>) {
         self.settings.reduce_motion = reduce;
+        self.save();
+    }
+
+    /// Ubah huruf alat lewat `change` (kembalikan galat bila ditolak); disimpan bila berhasil.
+    pub fn edit_tool_keys(
+        &mut self,
+        change: impl FnOnce(&mut Settings) -> Result<(), String>,
+    ) -> Result<(), String> {
+        change(&mut self.settings)?;
+        self.save();
+        Ok(())
+    }
+
+    pub fn reset_tool_keys(&mut self) {
+        self.settings.tool_keys.clear();
         self.save();
     }
 
