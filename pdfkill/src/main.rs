@@ -158,6 +158,7 @@ fn open_window(first: Option<PathBuf>, control: Option<u16>) -> Result<(), Strin
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_decorations(false)
+            .with_icon(window_icon())
             .with_min_inner_size([900.0, 600.0])
             .with_inner_size(ribbon::saved_window()),
         renderer: if fallback {
@@ -195,5 +196,18 @@ fn open_window(first: Option<PathBuf>, control: Option<u16>) -> Result<(), Strin
             Ok(())
         }
         other => other.map_err(|e| e.to_string()),
+    }
+}
+
+/// Ikon jendela (taskbar dan Alt+Tab), dari `desain/app-icon/64.png`.
+fn window_icon() -> egui::IconData {
+    let png = include_bytes!("../../desain/app-icon/64.png");
+    let img = image::load_from_memory(png)
+        .expect("ikon aplikasi")
+        .to_rgba8();
+    egui::IconData {
+        width: img.width(),
+        height: img.height(),
+        rgba: img.into_raw(),
     }
 }

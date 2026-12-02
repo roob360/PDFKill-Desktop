@@ -85,7 +85,9 @@ impl Viewer {
         let (slot, ctx) = (self.tag_slot.clone(), ctx.clone());
         self.start_task(move || {
             Task::spawn("Membaca tag (OCR)", 1, ctx, move |progress| {
-                let read = crate::ocr::read_pages(&pdf, &[page], 6000, |_| !progress.cancelled())?;
+                let read = crate::ocr::read_pages_with(&pdf, &[page], 6000, true, |_| {
+                    !progress.cancelled()
+                })?;
                 progress.step();
                 let lines = read.into_iter().next().map(|(_, l)| l).unwrap_or_default();
                 let count = lines.len();

@@ -82,7 +82,8 @@ fn visuals(base: egui::Visuals, t: &tokens::Theme) -> egui::Visuals {
     v.popup_shadow = shadow();
     v.extreme_bg_color = color(t.surface_2);
     v.selection.bg_fill = color(t.accent_soft);
-    v.selection.stroke = Stroke::new(1.0, color(t.accent));
+    // Cincin fokus papan ketik 2 px (egui memakai garis seleksi untuk fokus).
+    v.selection.stroke = Stroke::new(2.0, color(t.accent));
     v.hyperlink_color = color(t.accent);
     for w in [
         &mut v.widgets.inactive,
@@ -95,6 +96,8 @@ fn visuals(base: egui::Visuals, t: &tokens::Theme) -> egui::Visuals {
     }
     v.widgets.inactive.weak_bg_fill = color(t.surface_2);
     v.widgets.hovered.weak_bg_fill = color(t.hover);
+    v.widgets.active.weak_bg_fill = color(t.pressed);
+    v.widgets.active.bg_fill = color(t.pressed);
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, color(t.line));
     v
 }
@@ -121,6 +124,8 @@ pub fn install(ctx: &egui::Context) {
     apply_visuals(ctx);
     // Ctrl +/- dipakai untuk zoom halaman, bukan memperbesar seluruh UI.
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
+    // Tooltip muncul sesudah 500 ms (PANDUAN-DESAIN).
+    ctx.all_styles_mut(|st| st.interaction.tooltip_delay = 0.5);
 }
 
 /// 0 = ikuti Windows, 1 = terang, 2 = gelap. `PDFKILL_TEMA` tetap mengalahkan.

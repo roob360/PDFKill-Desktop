@@ -311,7 +311,7 @@ impl Viewer {
         let ctx = ctx.clone();
         self.start_task(move || {
             Task::spawn("Membaca teks (OCR)", pages.len(), ctx, move |progress| {
-                let read = crate::ocr::read_pages(&pdf, &pages, 1600, |_| {
+                let read = crate::ocr::read_pages_with(&pdf, &pages, 1600, true, |_| {
                     progress.step();
                     !progress.cancelled()
                 })?;

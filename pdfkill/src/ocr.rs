@@ -340,6 +340,36 @@ impl Engine {
         }
         Ok(merge(join_seams(all)))
     }
+
+    /// OCR berlapis: lintasan biasa, lintasan gambar diperbesar 1,5x (teks kecil), dan lintasan
+    /// gambar diputar 90 derajat (teks tegak). Hasil digabung; yang paling yakin dipertahankan.
+    pub fn read_image_layered(&mut self, img: &Pic, min_conf: f32) -> Result<Vec<Line>, String> {
+        let mut all = self.read_image(img, min_conf)?;
+        if img.w.max(img.h) * 3 / 2 <= 9000 {
+            let (w, h) = (img.w * 3 / 2, img.h * 3 / 2);
+            for l in self.read_image(&img.resize(w, h), min_conf)? {
+                all.push(Line {
+                    x0: l.x0 / 1.5,
+                    y0: l.y0 / 1.5,
+                    x1: l.x1 / 1.5,
+                    y1: l.y1 / 1.5,
+                    ..l
+                });
+            }
+        }
+        let width = img.w as f32;
+        for l in self.read_image(&img.rotate90(1), min_conf)? {
+            // Titik (px, py) pada gambar putar = (y, w-1-x) pada asal.
+            all.push(Line {
+                x0: width - l.y1,
+                y0: l.x0,
+                x1: width - l.y0,
+                y1: l.x1,
+                ..l
+            });
+        }
+        Ok(merge(all))
+    }
 }
 
 /// Posisi awal petak sepanjang satu sumbu.
@@ -547,6 +577,17 @@ pub fn read_pages(
     pdf: &Arc<Vec<u8>>,
     pages: &[usize],
     max_side: u32,
+    go: impl FnMut(usize) -> bool,
+) -> Result<Vec<(usize, Vec<Line>)>, String> {
+    read_pages_with(pdf, pages, max_side, false, go)
+}
+
+/// Seperti `read_pages`; `layered` = OCR berlapis (lebih lambat, teks kecil dan tegak lebih terbaca).
+pub fn read_pages_with(
+    pdf: &Arc<Vec<u8>>,
+    pages: &[usize],
+    max_side: u32,
+    layered: bool,
     mut go: impl FnMut(usize) -> bool,
 ) -> Result<Vec<(usize, Vec<Line>)>, String> {
     let dir =
@@ -558,8 +599,12 @@ pub fn read_pages(
             return Err("Dibatalkan".into());
         }
         let (pic, scale) = crate::render::page_to_pic(pdf.clone(), page, max_side)?;
-        let lines = engine
-            .read_image(&pic, 0.3)?
+        let found = if layered {
+            engine.read_image_layered(&pic, 0.3)?
+        } else {
+            engine.read_image(&pic, 0.3)?
+        };
+        let lines = found
             .into_iter()
             .map(|l| Line {
                 x0: l.x0 / scale,

@@ -2,8 +2,9 @@
 
 use eframe::egui;
 
-/// Detik; popup, dialog, dan pergantian keadaan.
-const NORMAL: f32 = 0.12;
+/// Detik; menu, dialog, tab, dan ribbon (167 ms menurut PANDUAN-DESAIN). Panel 250 ms belum bisa
+/// dibedakan: egui hanya punya satu `animation_time`.
+const NORMAL: f32 = 0.167;
 
 /// Pengaturan animasi Windows; `true` bila pengguna mematikannya.
 #[cfg(windows)]

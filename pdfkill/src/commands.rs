@@ -511,6 +511,11 @@ pub const COMMANDS: &[Command] = &[
         params: &[("edits", "array", true, "Daftar {id, stage, date}")],
     },
     Command {
+        id: "progress.table",
+        help: "Tabel progres halaman: tahap lembar dan, per penanda, tanggal tiap tahap (kosong = belum). Sama dengan dialog Tabel tahap",
+        params: &[PAGE],
+    },
+    Command {
         id: "markup.sign",
         help: "Tempel tanda tangan di halaman dari berkas gambar (PNG atau JPG; putih jadi bening) atau nama di pustaka. at = titik tengah, width = lebar di halaman (bawaan 120)",
         params: &[
@@ -563,6 +568,7 @@ fn changes(id: &str) -> bool {
             | "test.excel"
             | "coords.csv"
             | "progress.summary"
+            | "progress.table"
             | "progress.list"
             | "view.page"
             | "report.excel"
@@ -829,6 +835,35 @@ impl Viewer {
                 let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
                 let changed = project.progress.set_stage_dates(&parsed);
                 Ok(json!({ "changed": changed }))
+            }
+            "progress.table" => {
+                let page = self.page_param(&params)?;
+                let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+                let sheet = project
+                    .progress
+                    .sheet(page)
+                    .ok_or("Lembar ini belum punya tahap (Atur lembar)")?;
+                let stages: Vec<Value> = sheet
+                    .stages
+                    .iter()
+                    .map(|st| json!({ "id": st.id, "name": st.name }))
+                    .collect();
+                let rows: Vec<Value> = project
+                    .progress
+                    .data
+                    .items
+                    .iter()
+                    .filter(|m| m.page == page)
+                    .map(|m| {
+                        let dates: Vec<Value> = sheet
+                            .stages
+                            .iter()
+                            .map(|st| json!(m.st.get(&st.id)))
+                            .collect();
+                        json!({ "id": m.id, "name": m.name(), "dates": dates })
+                    })
+                    .collect();
+                Ok(json!({ "page": page, "stages": stages, "rows": rows }))
             }
             "markup.sign" => {
                 let page = self.page_param(&params)?;
