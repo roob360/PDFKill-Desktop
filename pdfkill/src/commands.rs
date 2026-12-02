@@ -555,6 +555,35 @@ impl Params<'_> {
 }
 
 impl Viewer {
+    /// Deteksi grid struktur satu halaman vektor (dipakai perintah `grid.detect` dan dialognya).
+    pub(crate) fn detect_grid(&self, page: usize) -> Result<crate::grid::Grid, String> {
+        let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+        let pdf =
+            hayro::hayro_syntax::Pdf::new(project.pdf.clone()).map_err(|e| format!("{e:?}"))?;
+        let pages = pdf.pages();
+        let sheet = pages.get(page).ok_or("Halaman tidak ada")?;
+        let content = crate::extract::page_content(
+            sheet,
+            &hayro::hayro_interpret::InterpreterCache::new(),
+            &hayro::hayro_interpret::InterpreterSettings::default(),
+        );
+        if content.segs.is_empty() {
+            return Err("Halaman ini tidak punya garis vektor (pindaian); deteksi grid butuh halaman vektor".into());
+        }
+        let segs: Vec<[[f64; 2]; 2]> = content
+            .segs
+            .iter()
+            .map(|[a, b]| [[a.x, a.y], [b.x, b.y]])
+            .collect();
+        let (w, h) = sheet.render_dimensions();
+        let lines = crate::grid::words(&content.chars);
+        Ok(crate::grid::detect(
+            &segs,
+            &lines,
+            (f64::from(w), f64::from(h)),
+        ))
+    }
+
     /// Indeks halaman (mulai 0) dari parameter `page`.
     fn page_param(&self, params: &Params) -> Result<usize, String> {
         let page = params.0.get("page").and_then(Value::as_u64);
@@ -648,27 +677,7 @@ impl Viewer {
             }
             "grid.detect" => {
                 let page = self.page_param(&params)?;
-                let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
-                let pdf = hayro::hayro_syntax::Pdf::new(project.pdf.clone())
-                    .map_err(|e| format!("{e:?}"))?;
-                let pages = pdf.pages();
-                let sheet = pages.get(page).ok_or("Halaman tidak ada")?;
-                let content = crate::extract::page_content(
-                    sheet,
-                    &hayro::hayro_interpret::InterpreterCache::new(),
-                    &hayro::hayro_interpret::InterpreterSettings::default(),
-                );
-                if content.segs.is_empty() {
-                    return Err("Halaman ini tidak punya garis vektor (pindaian); deteksi grid butuh halaman vektor".into());
-                }
-                let segs: Vec<[[f64; 2]; 2]> = content
-                    .segs
-                    .iter()
-                    .map(|[a, b]| [[a.x, a.y], [b.x, b.y]])
-                    .collect();
-                let (w, h) = sheet.render_dimensions();
-                let lines = crate::grid::words(&content.chars);
-                let grid = crate::grid::detect(&segs, &lines, (f64::from(w), f64::from(h)));
+                let grid = self.detect_grid(page)?;
                 let axis = |a: &crate::grid::Axis| json!({ "pos": a.pos, "from": a.from, "to": a.to, "label": a.label });
                 let scale = grid.scale.as_ref().map(|s| json!({
                     "mm_per_pt": s.mm_per_pt, "votes": s.votes, "total": s.total, "spread_percent": s.spread,

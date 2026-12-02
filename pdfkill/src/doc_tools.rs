@@ -72,6 +72,12 @@ pub enum DocForm {
         layer: bool,
         error: String,
     },
+    Grid {
+        page: usize,
+        grid: crate::grid::Grid,
+        /// Pasang juga titik acuan koordinat lokal.
+        refs: bool,
+    },
     Insert {
         what: Insert,
         /// Kiri, atas, lebar, tinggi dalam mm.
@@ -236,6 +242,94 @@ impl Viewer {
             layer: true,
             error: String::new(),
         });
+    }
+
+    /// Deteksi grid halaman yang sedang dilihat, lalu tampilkan hasilnya (templat Daftar hasil).
+    pub(crate) fn open_grid(&mut self) {
+        let page = self.page_at(self.center.1);
+        match self.detect_grid(page) {
+            Ok(grid) => {
+                self.doc_form = Some(DocForm::Grid {
+                    page,
+                    grid,
+                    refs: true,
+                });
+            }
+            Err(error) => self.toast(error, false),
+        }
+    }
+
+    /// Hasil deteksi grid: jumlah as, skala, dan tawaran menerapkan skala serta titik acuan.
+    fn grid_form(
+        &mut self,
+        ctx: &egui::Context,
+        page: usize,
+        grid: &crate::grid::Grid,
+        refs: &mut bool,
+    ) -> bool {
+        let (mut apply, mut cancel) = (false, false);
+        let scale = grid.scale.as_ref();
+        let points = scale
+            .map(|s| crate::grid::local_refs(grid, s.mm_per_pt))
+            .unwrap_or_default();
+        let response = dialog::show(ctx, "grid", Size::Small, "Hasil deteksi grid", |ui| {
+            let names = |axes: &[crate::grid::Axis]| {
+                axes.iter()
+                    .map(|a| a.label.as_deref().unwrap_or("?"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            dialog::text(
+                ui,
+                &format!(
+                    "As tegak: {} ({})\nAs mendatar: {} ({})",
+                    grid.axes.vertical.len(),
+                    names(&grid.axes.vertical),
+                    grid.axes.horizontal.len(),
+                    names(&grid.axes.horizontal),
+                ),
+            );
+            match scale {
+                Some(s) => {
+                    let ratio = s.mm_per_pt / 1000.0 / crate::takeoff::M_PER_PAPER_PT;
+                    dialog::text(
+                        ui,
+                        &format!(
+                            "Skala dari angka dimensi: 1:{ratio:.0} ({} dari {} angka sepakat, simpangan {:.1}%)",
+                            s.votes, s.total, s.spread
+                        ),
+                    );
+                    if !points.is_empty() {
+                        dialog::check(ui, refs, "Pasang 4 titik acuan koordinat lokal");
+                    }
+                }
+                None => dialog::caption(ui, "Skala tidak terbaca dari angka dimensi."),
+            }
+            ui.add_space(tokens::SPACE_2);
+            let (no, yes) = dialog::actions(ui, "Tutup", ("Terapkan", scale.is_some()));
+            apply |= yes;
+            cancel = no;
+        });
+        if cancel || response.should_close() {
+            return false;
+        }
+        let Some(scale) = scale.filter(|_| apply) else {
+            return true;
+        };
+        let count = self.sizes.len();
+        if let Some(project) = &mut self.project {
+            project
+                .takeoff
+                .set_scale(page, scale.mm_per_pt / 1000.0, count);
+            if *refs {
+                for r in &points {
+                    project
+                        .takeoff
+                        .add_coord_ref(page, r.pt, r.north, r.east, None);
+                }
+            }
+        }
+        false
     }
 
     /// Dialog OCR menurut desain: halaman ini atau semua halaman tanpa teks, lalu Mulai.
@@ -451,6 +545,7 @@ impl Viewer {
                 layer,
                 error,
             } => self.ocr_form(ctx, scope, layer, error),
+            DocForm::Grid { page, grid, refs } => self.grid_form(ctx, *page, grid, refs),
         };
         if open && self.doc_form.is_none() {
             self.doc_form = Some(form);
