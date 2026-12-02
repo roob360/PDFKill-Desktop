@@ -29,8 +29,16 @@ pub enum DragTool {
 
 pub enum AppForm {
     Settings,
-    Palette { query: String },
+    Palette {
+        query: String,
+    },
     Shortcuts,
+    /// Panduan singkat per mode.
+    Guide,
+    /// Laporkan masalah: catatan pemilik; laporan hanya berisi data teknis, tanpa isi dokumen.
+    Report {
+        note: String,
+    },
     Print(Box<crate::print_dialog::PrintForm>),
 }
 
@@ -364,6 +372,8 @@ impl Viewer {
             AppForm::Settings => self.settings_form(ctx),
             AppForm::Palette { query } => self.palette_form(ctx, query),
             AppForm::Shortcuts => shortcuts_form(ctx),
+            AppForm::Guide => guide_form(ctx),
+            AppForm::Report { note } => self.report_form(ctx, note),
             AppForm::Print(print) => self.print_form(ctx, print),
         };
         // Dialog lain bisa dibuka dari dalam dialog ini.
@@ -470,6 +480,149 @@ impl Viewer {
         }
         !response.should_close()
     }
+}
+
+impl Viewer {
+    /// Data teknis untuk laporan masalah. Sengaja tanpa nama berkas, jalur, dan isi dokumen.
+    fn report_text(&self, note: &str) -> String {
+        let pages = self.sizes.len();
+        let work = self.project.as_ref().map_or_else(
+            || "tidak ada dokumen".to_owned(),
+            |p| {
+                format!(
+                    "{} item takeoff, {} ukuran, {} penanda progres, {} lembar bernama",
+                    p.takeoff.data.items.len(),
+                    p.takeoff.data.measures.len(),
+                    p.progress.data.items.len(),
+                    p.sheets.sheets.len()
+                )
+            },
+        );
+        format!(
+            "PDFKill Rust {}
+Sistem: {} {}
+Mode: {:?}
+Halaman: {pages}
+Zoom: {:.0}%
+Isi proyek: {work}
+
+Catatan:
+{}
+",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            self.mode,
+            self.zoom * 100.0,
+            note.trim()
+        )
+    }
+
+    fn report_form(&mut self, ctx: &egui::Context, note: &mut String) -> bool {
+        let (mut copy, mut save, mut close) = (false, false, false);
+        let preview = self.report_text(note);
+        let response = dialog::show(
+            ctx,
+            "laporkan-masalah",
+            Size::Medium,
+            "Laporkan masalah",
+            |ui| {
+                dialog::text(ui, "Ceritakan apa yang terjadi dan apa yang Anda harapkan.");
+                ui.add(
+                    egui::TextEdit::multiline(note)
+                        .desired_rows(4)
+                        .desired_width(f32::INFINITY),
+                );
+                dialog::caption(
+                    ui,
+                    "Laporan hanya memuat data teknis di bawah; tanpa nama berkas, jalur, atau isi dokumen.",
+                );
+                egui::ScrollArea::vertical()
+                    .max_height(120.0)
+                    .show(ui, |ui| dialog::caption(ui, &preview));
+                dialog::footer(
+                    ui,
+                    |ui| save = dialog::button(ui, Button::Plain, "Simpan…").clicked(),
+                    |ui| {
+                        copy = dialog::button(ui, Button::Primary, "Salin laporan").clicked();
+                        close = dialog::button(ui, Button::Text, "Tutup").clicked();
+                    },
+                );
+            },
+        );
+        if copy {
+            ctx.copy_text(preview.clone());
+            self.toast("Laporan disalin; tempel ke pesan Anda".into(), false);
+        }
+        if save
+            && let Some(path) = rfd::FileDialog::new()
+                .set_file_name("laporan-pdfkill.txt")
+                .save_file()
+        {
+            let note = match std::fs::write(&path, &preview) {
+                Ok(()) => "Laporan disimpan".to_owned(),
+                Err(e) => format!("Tidak bisa menulis: {e}"),
+            };
+            self.toast(note, false);
+        }
+        !(close || response.should_close())
+    }
+}
+
+const GUIDE: [(&str, &[&str]); 4] = [
+    (
+        "Baca",
+        &[
+            "Buka PDF dengan Ctrl O atau seret berkasnya ke jendela.",
+            "Roda tetikus menggulir, Ctrl + roda memperbesar, klik ganda roda pas lebar.",
+            "Ctrl F mencari teks; pilih teks lalu Ctrl C menyalin.",
+        ],
+    ),
+    (
+        "Engineering: Takeoff",
+        &[
+            "Atur skala dulu: Siapkan > Kalibrasi, atau Deteksi skala di tab Otomatis.",
+            "Pilih alat Ukur (Hitung, Garis, Luas), klik titik, Enter menutup gambar.",
+            "Item dan totalnya ada di panel kanan; Laporan mengekspor ke Excel dan PDF.",
+        ],
+    ),
+    (
+        "Engineering: Progres",
+        &[
+            "Atur lembar dan tahap di tab Progres, lalu tandai elemen di gambar.",
+            "Pilih elemen, beri tanggal per tahap; peta warna menunjukkan kemajuan.",
+        ],
+    ),
+    (
+        "Edit",
+        &[
+            "Susun halaman lewat panel kiri atau tab Halaman; hasilnya berkas baru.",
+            "Berkas asli tidak pernah ditimpa; simpan sebagai .pkp agar takeoff ikut.",
+        ],
+    ),
+];
+
+fn guide_form(ctx: &egui::Context) -> bool {
+    let mut close = false;
+    let response = dialog::show(ctx, "panduan", Size::Medium, "Panduan singkat", |ui| {
+        egui::ScrollArea::vertical()
+            .max_height(380.0)
+            .show(ui, |ui| {
+                for (title, steps) in GUIDE {
+                    ui.strong(title);
+                    for step in steps {
+                        dialog::text(ui, &format!("• {step}"));
+                    }
+                    ui.add_space(crate::theme::tokens::SPACE_2);
+                }
+            });
+        dialog::footer(
+            ui,
+            |_| {},
+            |ui| close = dialog::button(ui, Button::Primary, "Tutup").clicked(),
+        );
+    });
+    !(close || response.should_close())
 }
 
 fn shortcuts_form(ctx: &egui::Context) -> bool {

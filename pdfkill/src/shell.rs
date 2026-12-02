@@ -362,6 +362,14 @@ impl Viewer {
             if menu_row(ui, Icon::Gear, "Pengaturan", "Ctrl ,", false, true) {
                 self.open_app_form(AppForm::Settings);
             }
+            if menu_row(ui, Icon::Info, "Panduan singkat", "", false, true) {
+                self.open_app_form(AppForm::Guide);
+            }
+            if menu_row(ui, Icon::Info, "Laporkan masalah", "", false, true) {
+                self.open_app_form(AppForm::Report {
+                    note: String::new(),
+                });
+            }
             if menu_row(ui, Icon::Info, "Tentang", "", false, true) {
                 self.about = true;
             }
