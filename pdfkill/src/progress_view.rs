@@ -11,6 +11,7 @@ use eframe::egui::{
 use std::path::Path;
 
 use crate::brush::{PALE, Sweep, stage_dots};
+use crate::dialog;
 use crate::labels::{Box2, Placer};
 use crate::measure::{Projection, chip, contains, fill_polygon, segment_distance, swatch};
 use crate::pdf_export::{self, Item, Rgb};
@@ -1305,16 +1306,7 @@ impl Viewer {
             note(ui, "Klik elemen untuk memilih.".into());
         }
 
-        let (mut export, mut print) = (false, false);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = tokens::SPACE_2;
-            let half = (ui.available_width() - tokens::SPACE_2) / 2.0;
-            let size = vec2(half, tokens::CONTROL_MD);
-            let button = egui::Button::new("Rekap ke Excel").min_size(size);
-            export = ui.add_enabled(!empty, button).clicked();
-            let button = egui::Button::new("Ekspor PDF").min_size(size);
-            print = ui.add_enabled(!empty, button).clicked();
-        });
+        let (export, print) = dialog::pair(ui, ("Rekap Excel", !empty), ("Ekspor PDF", !empty));
 
         self.marks.pending_only = pending_only;
         self.marks.all_sheets = all_sheets;

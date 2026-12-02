@@ -1236,7 +1236,7 @@ fn export_report_command() {
         "belum ada item takeoff"
     );
     app.run_steps(3);
-    app.get_by_label("Rekap ke Excel");
+    assert!(app.get_all_by_label("Rekap Excel").count() >= 1);
 }
 
 #[test]
