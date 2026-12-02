@@ -477,6 +477,21 @@ pub const COMMANDS: &[Command] = &[
         params: &[PAGE],
     },
     Command {
+        id: "scale.detect",
+        help: "Baca skala cetak (SKALA 1:100) dari teks PDF semua halaman. apply=true menyetel skala halaman yang pasti (bisa diurungkan); tanpa itu hanya usulan",
+        params: &[("apply", "boolean", false, "Terapkan hasil yang pasti")],
+    },
+    Command {
+        id: "takeoff.split_by_tag",
+        help: "Pecah item menjadi satu item per tag (ukuran bertag; yang tanpa tag tetap di item asal). Bisa diurungkan",
+        params: &[("item", "integer", true, "Id item")],
+    },
+    Command {
+        id: "sheets.list",
+        help: "Daftar lembar: nomor dan judul per halaman yang sudah diberi nama",
+        params: &[],
+    },
+    Command {
         id: "progress.remove",
         help: "Hapus penanda",
         params: &[IDS],
@@ -491,6 +506,7 @@ fn changes(id: &str) -> bool {
             | "takeoff.summary"
             | "takeoff.measures"
             | "markup.list"
+            | "sheets.list"
             | "test.list"
             | "test.excel"
             | "coords.csv"
@@ -674,6 +690,62 @@ impl Viewer {
                     "unmatched_measures": unmatched,
                     "unused_tags": unused,
                 }))
+            }
+            "scale.detect" => {
+                let pdf = self
+                    .project
+                    .as_ref()
+                    .ok_or("Belum ada dokumen")?
+                    .pdf
+                    .clone();
+                let found = crate::scales::scan(&pdf, count, |_| true)?;
+                let mut list = Vec::new();
+                let pages: Vec<Value> = found
+                    .iter()
+                    .enumerate()
+                    .map(|(page, choice)| match choice {
+                        crate::scales::Choice::Ok(r) => {
+                            list.push((page, f64::from(*r) * crate::takeoff::M_PER_PAPER_PT));
+                            json!({ "page": page + 1, "status": "ok", "ratio": r })
+                        }
+                        crate::scales::Choice::Ambiguous(options) => {
+                            json!({ "page": page + 1, "status": "ambiguous", "options": options })
+                        }
+                        crate::scales::Choice::None => {
+                            json!({ "page": page + 1, "status": "none" })
+                        }
+                    })
+                    .collect();
+                let applied = params.flag("apply");
+                if applied && let Some(project) = &mut self.project {
+                    project.takeoff.set_scales(&list);
+                }
+                Ok(json!({ "pages": pages, "applied": applied, "count": list.len() }))
+            }
+            "takeoff.split_by_tag" => {
+                let item = params
+                    .0
+                    .get("item")
+                    .and_then(Value::as_u64)
+                    .ok_or("Parameter item harus id item")?;
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                if project.takeoff.item(item).is_none() {
+                    return Err("Item tidak ada".into());
+                }
+                Ok(json!({ "created": project.takeoff.split_by_tag(item) }))
+            }
+            "sheets.list" => {
+                let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+                let list: Vec<Value> = project
+                    .sheets
+                    .sheets
+                    .iter()
+                    .map(|(page, s)| {
+                        let index = page.parse::<usize>().unwrap_or(0);
+                        json!({ "page": index + 1, "label": crate::sheets::label(index, Some(s)), "sheet": s })
+                    })
+                    .collect();
+                Ok(json!({ "sheets": list }))
             }
             "grid.detect" => {
                 let page = self.page_param(&params)?;

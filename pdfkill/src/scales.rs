@@ -133,6 +133,33 @@ pub fn choose(lines: &[Line], size: (f64, f64)) -> Choice {
     }
 }
 
+/// Skala tiap halaman dari teks PDF. `step(halaman)` dipanggil sesudah tiap halaman; false = berhenti
+/// (halaman sisanya dianggap tanpa skala).
+pub fn scan(
+    pdf: &std::sync::Arc<Vec<u8>>,
+    count: usize,
+    mut step: impl FnMut(usize) -> bool,
+) -> Result<Vec<Choice>, String> {
+    let doc = hayro::hayro_syntax::Pdf::new(pdf.clone()).map_err(|e| format!("{e:?}"))?;
+    let pages = doc.pages();
+    let cache = hayro::hayro_interpret::InterpreterCache::new();
+    let settings = hayro::hayro_interpret::InterpreterSettings::default();
+    let mut out = Vec::with_capacity(count);
+    for page in 0..count {
+        let choice = pages.get(page).map_or(Choice::None, |sheet| {
+            let (w, h) = sheet.render_dimensions();
+            let content = crate::extract::page_content(sheet, &cache, &settings);
+            choose(&sheets::lines(&content.chars), (f64::from(w), f64::from(h)))
+        });
+        out.push(choice);
+        if !step(page) {
+            out.resize_with(count, || Choice::None);
+            break;
+        }
+    }
+    Ok(out)
+}
+
 impl crate::viewer::Viewer {
     /// Baca skala semua halaman di utas lain; hasil ditinjau di dialog yang sama dengan Baca area.
     pub(crate) fn detect_scales(&mut self, ctx: &eframe::egui::Context) {
@@ -143,27 +170,21 @@ impl crate::viewer::Viewer {
         let count = self.sizes.len();
         self.start_task(move || {
             Task::spawn("Membaca skala di semua halaman", count, ctx, move |progress| {
-                let doc = hayro::hayro_syntax::Pdf::new(pdf).map_err(|e| format!("{e:?}"))?;
-                let pages = doc.pages();
-                let cache = hayro::hayro_interpret::InterpreterCache::new();
-                let settings = hayro::hayro_interpret::InterpreterSettings::default();
-                let (mut rows, mut ambiguous) = (Vec::new(), 0);
-                for page in 0..count {
-                    if progress.cancelled() {
-                        break;
-                    }
-                    let mut value = None;
-                    if let Some(sheet) = pages.get(page) {
-                        let (w, h) = sheet.render_dimensions();
-                        let content = crate::extract::page_content(sheet, &cache, &settings);
-                        match choose(&sheets::lines(&content.chars), (f64::from(w), f64::from(h))) {
-                            Choice::Ok(r) => value = Some(r.to_string()),
-                            Choice::Ambiguous(_) => ambiguous += 1,
-                            Choice::None => {}
-                        }
-                    }
-                    rows.push(Row { page, value });
+                let choices = scan(&pdf, count, |page| {
                     progress.step();
+                    !progress.cancelled() || page == 0
+                })?;
+                let (mut rows, mut ambiguous) = (Vec::new(), 0);
+                for (page, choice) in choices.into_iter().enumerate() {
+                    let value = match choice {
+                        Choice::Ok(r) => Some(r.to_string()),
+                        Choice::Ambiguous(_) => {
+                            ambiguous += 1;
+                            None
+                        }
+                        Choice::None => None,
+                    };
+                    rows.push(Row { page, value });
                 }
                 let found = rows.iter().filter(|r| r.value.is_some()).count();
                 if found == 0 {
