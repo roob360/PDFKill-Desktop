@@ -2253,3 +2253,47 @@ fn foto_tinjau_ocr() {
             .unwrap();
     }
 }
+
+#[test]
+#[ignore = "foto layar, butuh GPU: PDFKILL_FOTO=<folder>"]
+fn foto_grid() {
+    use crate::grid::{Axes, Axis, Grid, Scale};
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let axis = |pos: f64, label: &str| Axis {
+        pos,
+        from: 0.0,
+        to: 500.0,
+        label: Some(label.into()),
+        label_at: None,
+    };
+    for (name, theme) in [("terang", egui::Theme::Light), ("gelap", egui::Theme::Dark)] {
+        let mut app = engineering();
+        app.ctx.set_theme(theme);
+        app.run_steps(3);
+        viewer_mut(&mut app).doc_form = Some(crate::doc_tools::DocForm::Grid {
+            page: 0,
+            grid: Grid {
+                axes: Axes {
+                    vertical: vec![axis(50.0, "1"), axis(150.0, "2"), axis(250.0, "3")],
+                    horizontal: vec![axis(60.0, "A"), axis(160.0, "B")],
+                },
+                scale: Some(Scale {
+                    mm_per_pt: 35.0,
+                    votes: 5,
+                    total: 6,
+                    spread: 0.8,
+                }),
+            },
+            refs: true,
+        });
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        app.render()
+            .expect("render")
+            .save(folder.join(format!("grid-{name}.png")))
+            .unwrap();
+    }
+}
