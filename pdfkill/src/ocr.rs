@@ -209,6 +209,13 @@ fn technical(c: &str) -> bool {
 impl Engine {
     /// Muat `det.onnx`, `rec.onnx`, dan `keys.txt` dari satu folder.
     pub fn load(dir: &Path) -> Result<Engine, String> {
+        // Konvolusi besar: pakai beberapa inti, tetapi sisakan satu agar jendela tetap lancar.
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        tract_onnx::tract_core::tract_linalg::multithread::set_default_executor(
+            tract_onnx::tract_core::tract_linalg::multithread::Executor::multithread(
+                cores.saturating_sub(1).max(1),
+            ),
+        );
         let keys =
             std::fs::read_to_string(dir.join("keys.txt")).map_err(|e| format!("keys.txt: {e}"))?;
         let lines: Vec<&str> = keys.lines().collect();
@@ -304,7 +311,7 @@ impl Engine {
 
     /// OCR satu gambar halaman, satu lintasan: petak bertumpuk, deteksi, kenali, sambung.
     pub fn read_image(&mut self, img: &Pic, min_conf: f32) -> Result<Vec<Line>, String> {
-        const TILE: usize = 1500;
+        const TILE: usize = 2048;
         const OVERLAP: usize = 200;
         let mut all = Vec::new();
         for y in starts(img.h, TILE, OVERLAP) {
@@ -313,7 +320,7 @@ impl Engine {
                 if tile.w == 0 || tile.h == 0 || tile.ink() < 0.0003 {
                     continue;
                 }
-                for (b, _) in self.detect(&tile, 1536)? {
+                for (b, _) in self.detect(&tile, 2048)? {
                     let pad = ((b.y1 - b.y0) * 0.08).round().max(2.0);
                     let crop = tile.crop(b.x0 - pad, b.y0 - pad, b.x1 + pad, b.y1 + pad);
                     if let Some((text, conf)) = self.read(&crop)?
@@ -630,7 +637,15 @@ mod tests {
         let mut engine = Engine::load(&dir).unwrap();
         let path = std::env::var("PDFKILL_OCR_PDF").expect("set PDFKILL_OCR_PDF");
         let data = std::sync::Arc::new(std::fs::read(path).unwrap());
-        let (pic, _) = crate::render::page_to_pic(data, 0, 2000).unwrap();
+        let (pic, _) = crate::render::page_to_pic(
+            data,
+            0,
+            std::env::var("PDFKILL_OCR_SIDE")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(2000),
+        )
+        .unwrap();
         let started = std::time::Instant::now();
         let lines = engine.read_image(&pic, 0.3).unwrap();
         eprintln!("{} baris dalam {:?}", lines.len(), started.elapsed());
