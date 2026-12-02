@@ -59,11 +59,17 @@ struct Search {
 pub enum Grab {
     Text,
     Image,
+    /// Simpan sebagai PNG.
+    Png,
+    /// Kaca pembesar: piksel per satuan halaman yang dipakai.
+    Loupe(f32),
 }
 
 pub enum Reply {
     GrabbedText(String),
     GrabbedImage(egui::ColorImage),
+    GrabbedPng(Vec<u8>),
+    GrabbedLoupe(egui::ColorImage),
     Opened {
         sizes: Vec<(f32, f32)>,
         elapsed: Duration,
@@ -221,10 +227,13 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                         let (text, _) = extract::plain_text(&inside);
                         send(Reply::GrabbedText(text.into_iter().collect()));
                     }
-                    Grab::Image => {
+                    Grab::Image | Grab::Png | Grab::Loupe(_) => {
                         // Tiga kali ukuran halaman, dibatasi agar tidak memakan memori.
                         let (w, h) = ((x1 - x0) as f32, (y1 - y0) as f32);
-                        let scale = 3.0_f32.min(4096.0 / w.max(h).max(1.0));
+                        let scale = match what {
+                            Grab::Loupe(s) => s,
+                            _ => 3.0_f32.min(4096.0 / w.max(h).max(1.0)),
+                        };
                         let region = Region {
                             x: (x0 as f32 * scale) as u32,
                             y: (y0 as f32 * scale) as u32,
@@ -232,6 +241,22 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                             h: (h * scale).max(1.0) as u16,
                         };
                         if let Ok(pixmap) = render_region(page, &cache, &settings, scale, region) {
+                            let image = || {
+                                egui::ColorImage::from_rgba_premultiplied(
+                                    [region.w as usize, region.h as usize],
+                                    pixmap.data_as_u8_slice(),
+                                )
+                            };
+                            if matches!(what, Grab::Loupe(_)) {
+                                send(Reply::GrabbedLoupe(image()));
+                                continue;
+                            }
+                            if matches!(what, Grab::Png) {
+                                if let Ok(png) = pixmap.into_png() {
+                                    send(Reply::GrabbedPng(png));
+                                }
+                                continue;
+                            }
                             send(Reply::GrabbedImage(
                                 egui::ColorImage::from_rgba_premultiplied(
                                     [region.w as usize, region.h as usize],

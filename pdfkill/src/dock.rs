@@ -7,6 +7,7 @@ use eframe::egui;
 use crate::app_extra::DragTool;
 use crate::doc_tools::Insert;
 use crate::icons::Icon;
+use crate::mapping::Form;
 use crate::markup_view::MarkupTool;
 use crate::measure::Tool as Active;
 use crate::pages::PageOp;
@@ -75,8 +76,14 @@ pub enum Action {
     MarkupPdf,
     Annotations,
     Naming,
+    MapSelect,
+    MapPoint,
+    MapLine,
+    MapArea,
+    MapParams,
     PickText,
     CopyArea,
+    SaveArea,
     ZoomArea,
     FocusMode,
     MarkSelect,
@@ -319,10 +326,17 @@ impl Viewer {
     /// Lebar kiri kanvas yang tertutup panel lembar; halaman dipusatkan di sisa ruangnya.
     pub(crate) fn left_inset(&self) -> f32 {
         if self.sidebar.shown {
-            tokens::SPACE_3 + sidebar::WIDTH + tokens::SPACE_4
+            tokens::SPACE_4 + sidebar::WIDTH + tokens::SPACE_4
         } else {
             tokens::SPACE_4
         }
+    }
+
+    /// Alat Uji yang menyala: hanya bila tab Uji sedang terbuka.
+    fn test_tool_is(&self, form: Option<Form>) -> bool {
+        self.mode == Mode::Engineering
+            && self.tab == PanelTab::Test
+            && self.mapping_state.tool == form
     }
 
     pub(crate) fn is_active(&self, action: Option<Action>) -> bool {
@@ -349,7 +363,12 @@ impl Viewer {
             Some(Action::MarkStamp) => self.markup_state.tool == Some(MarkupTool::Stamp),
             Some(Action::MarkNote) => self.markup_state.tool == Some(MarkupTool::Note),
             Some(Action::PickText) => self.drag_tool == Some(DragTool::Text),
+            Some(Action::MapSelect) => self.test_tool_is(None),
+            Some(Action::MapPoint) => self.test_tool_is(Some(Form::Point)),
+            Some(Action::MapLine) => self.test_tool_is(Some(Form::Line)),
+            Some(Action::MapArea) => self.test_tool_is(Some(Form::Area)),
             Some(Action::CopyArea) => self.drag_tool == Some(DragTool::Image),
+            Some(Action::SaveArea) => self.drag_tool == Some(DragTool::SaveImage),
             Some(Action::ZoomArea) => self.drag_tool == Some(DragTool::Zoom),
             Some(Action::Mark(mark)) => tool == Active::Mark(mark),
             Some(Action::Radius) => tool == Active::Dimension(DimKind::Radius),
@@ -402,6 +421,11 @@ impl Viewer {
             Action::PageBlank => self.open_page_tool(PageOp::Blank),
             Action::PageInsert => self.open_page_tool(PageOp::InsertPdf),
             Action::PageCrop => self.open_page_tool(PageOp::Crop),
+            Action::MapSelect => self.mapping_tool(None),
+            Action::MapPoint => self.mapping_tool(Some(Form::Point)),
+            Action::MapLine => self.mapping_tool(Some(Form::Line)),
+            Action::MapArea => self.mapping_tool(Some(Form::Area)),
+            Action::MapParams => self.open_mapping_settings(),
             Action::PageMirrorX => self.open_page_tool(PageOp::MirrorX),
             Action::PageMirrorY => self.open_page_tool(PageOp::MirrorY),
             Action::PageNumber => self.open_page_tool(PageOp::Number),
@@ -420,6 +444,7 @@ impl Viewer {
             Action::Naming => self.open_naming(),
             Action::PickText => self.set_drag_tool(DragTool::Text),
             Action::CopyArea => self.set_drag_tool(DragTool::Image),
+            Action::SaveArea => self.set_drag_tool(DragTool::SaveImage),
             Action::ZoomArea => self.set_drag_tool(DragTool::Zoom),
             Action::FocusMode => self.toggle_focus_mode(),
             Action::ImagesOut => self.ask_export_images(ctx),

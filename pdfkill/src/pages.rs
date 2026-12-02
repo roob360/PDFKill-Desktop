@@ -589,17 +589,29 @@ pub fn merge_files(first: &[u8], others: &[PathBuf]) -> Result<Vec<u8>, String> 
 
 impl Viewer {
     pub(crate) fn open_page_tool(&mut self, op: PageOp) {
-        if self.project.is_none() || self.sizes.is_empty() {
-            return;
-        }
-        let page = self.page_at(self.center.1) + 1;
-        let mut form = PageForm::new(op);
-        form.pages = match op {
+        // Pilihan di thumbnail dipakai bila ada.
+        let chosen: Vec<String> = self
+            .sidebar
+            .selected
+            .iter()
+            .map(|p| (p + 1).to_string())
+            .collect();
+        let text = match op {
             PageOp::Reorder | PageOp::Number | PageOp::Header | PageOp::Watermark => {
                 format!("1-{}", self.sizes.len())
             }
-            _ => page.to_string(),
+            _ if !chosen.is_empty() => chosen.join(","),
+            _ => (self.page_at(self.center.1) + 1).to_string(),
         };
+        self.open_page_tool_with(op, text);
+    }
+
+    pub(crate) fn open_page_tool_with(&mut self, op: PageOp, pages: String) {
+        if self.project.is_none() || self.sizes.is_empty() {
+            return;
+        }
+        let mut form = PageForm::new(op);
+        form.pages = pages;
         self.dialogs.pages = Some(form);
     }
 

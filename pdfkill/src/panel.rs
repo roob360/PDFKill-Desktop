@@ -24,7 +24,7 @@ use crate::viewer::{Mode, PanelTab, Viewer};
 /// Judul kelompok (id, nama) dan item di dalamnya.
 type Section = (Option<(u64, String)>, Vec<Item>);
 
-pub const WIDTH: f32 = 300.0;
+pub const WIDTH: f32 = 312.0;
 const TOAST: Duration = Duration::from_secs(5);
 
 /// Isian dialog yang sedang terbuka.
@@ -115,7 +115,7 @@ impl Viewer {
     /// Ruang di kanan kanvas yang tertutup panel.
     pub(crate) fn right_inset(&self) -> f32 {
         if self.takeoff_shown() {
-            WIDTH + tokens::SPACE_4 + tokens::SPACE_3
+            WIDTH + 2.0 * tokens::SPACE_4
         } else {
             0.0
         }
@@ -146,10 +146,10 @@ impl Viewer {
                     .stroke(Stroke::new(1.0, color(t.line)))
                     .corner_radius(CornerRadius::same(tokens::RADIUS_LG as u8))
                     .shadow(theme::shadow())
-                    .inner_margin(Margin::same(12))
+                    .inner_margin(Margin::same(18))
                     .show(ui, |ui| {
-                        ui.set_width(WIDTH - 26.0);
-                        ui.set_height(height - 26.0);
+                        ui.set_width(WIDTH - 38.0);
+                        ui.set_height(height - 38.0);
                         self.panel_tabs(ui);
                         ui.add_space(tokens::SPACE_2);
                         match self.tab {
@@ -207,31 +207,8 @@ impl Viewer {
     }
 
     fn takeoff_content(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for (icon, kind) in [
-                (Icon::Count, Kind::Count),
-                (Icon::Linear, Kind::Linear),
-                (Icon::Area, Kind::Area),
-                (Icon::Segment, Kind::Segment),
-                (Icon::Circle, Kind::Circle),
-                (Icon::Arc, Kind::Arc),
-            ] {
-                let hint = format!("Tambah item {}", kind.label());
-                if icons::button(ui, icon, &hint, false, true).clicked() {
-                    if let Some(project) = &mut self.project {
-                        project.takeoff.add_item(kind);
-                    }
-                    let tool = Tool::for_kind(kind);
-                    self.set_tool(tool);
-                }
-            }
-        });
-        note(ui, "Tambah item");
+        self.top_controls(ui);
         ui.add_space(tokens::SPACE_2);
-        self.scale_box(ui);
-        ui.add_space(tokens::SPACE_2);
-        self.list_controls(ui);
 
         let bottom = 80.0
             + if self.drawing.selected.is_some() {
@@ -260,49 +237,103 @@ impl Viewer {
                 .project
                 .as_ref()
                 .is_some_and(|p| !p.takeoff.data.items.is_empty());
-            let button = egui::Button::new("Salin tabel")
-                .min_size(vec2(ui.available_width(), tokens::CONTROL_MD));
-            if ui.add_enabled(has_items, button).clicked() {
+            let (export, copy) =
+                dialog::pair(ui, ("Ekspor Excel", has_items), ("Salin tabel", has_items));
+            if copy {
                 ui.ctx().copy_text(self.table());
                 self.toast("Tabel disalin".into(), false);
             }
-            let button = egui::Button::new("Ekspor Excel")
-                .min_size(vec2(ui.available_width(), tokens::CONTROL_MD));
-            if ui.add_enabled(has_items, button).clicked() {
+            if export {
                 self.ask_export(Report::Takeoff);
             }
         });
     }
 
-    /// Pilihan tampilan daftar, kotak cari, dan tombol kelompok baru.
-    fn list_controls(&mut self, ui: &mut Ui) {
+    /// Bagian atas panel menurut desain: pilihan tampilan dan skala (kotak kecil),
+    /// tambah item dan kelompok, lalu kotak cari.
+    fn top_controls(&mut self, ui: &mut Ui) {
+        let page = self.page_at(self.center.1);
+        let scale_text = match self.project.as_ref().and_then(|p| p.takeoff.scale_of(page)) {
+            Some(s) => ratio_of(s).map_or("Skala khusus".to_owned(), |n| format!("Skala 1:{n}")),
+            None => "Skala?".to_owned(),
+        };
+        let view_text = match self.takeoff_state.view {
+            View::Item => "Item",
+            View::Page => "Halaman",
+            View::Group => "Kelompok",
+            View::Location => "Lokasi",
+            View::Measures => "Ukuran",
+        };
+        let width = (ui.available_width() - tokens::SPACE_2) / 2.0;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 1.0;
-            for (view, label, width) in [
-                (View::Item, "Item", 40.0),
-                (View::Page, "Halaman", 60.0),
-                (View::Group, "Kelompok", 66.0),
-                (View::Location, "Lokasi", 48.0),
-                (View::Measures, "Ukuran", 52.0),
-            ] {
-                let selected = self.takeoff_state.view == view;
-                if crate::sidebar::tab_button(ui, label, width, selected, true).clicked() {
-                    self.takeoff_state.view = view;
+            ui.spacing_mut().item_spacing.x = tokens::SPACE_2;
+            let show = dialog::wide_button(
+                ui,
+                dialog::Kind::Plain,
+                &format!("Tampil: {view_text}"),
+                width,
+            );
+            egui::Popup::menu(&show).show(|ui| {
+                for (view, label) in [
+                    (View::Item, "Item"),
+                    (View::Page, "Halaman"),
+                    (View::Group, "Kelompok"),
+                    (View::Location, "Lokasi"),
+                    (View::Measures, "Ukuran"),
+                ] {
+                    if ui
+                        .selectable_label(self.takeoff_state.view == view, label)
+                        .clicked()
+                    {
+                        self.takeoff_state.view = view;
+                        ui.close();
+                    }
                 }
-            }
+            });
+            let scale = dialog::wide_button(ui, dialog::Kind::Plain, &scale_text, width);
+            egui::Popup::menu(&scale)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    ui.set_width(260.0);
+                    self.scale_box(ui);
+                });
         });
-        if self.takeoff_state.view != View::Item {
-            return;
-        }
-        let mut add = false;
+        let mut new_group = false;
         ui.horizontal(|ui| {
-            let width = ui.available_width() - 34.0;
-            let query = &mut self.takeoff_state.query;
-            dialog::field(ui, query, "Cari item", width);
-            add = icons::button(ui, Icon::Library, "Kelompok baru", false, true).clicked();
+            ui.spacing_mut().item_spacing.x = tokens::SPACE_2;
+            let add = dialog::wide_button(ui, dialog::Kind::Primary, "+ Item", width);
+            egui::Popup::menu(&add).show(|ui| {
+                for (icon, kind) in [
+                    (Icon::Count, Kind::Count),
+                    (Icon::Linear, Kind::Linear),
+                    (Icon::Area, Kind::Area),
+                    (Icon::Segment, Kind::Segment),
+                    (Icon::Circle, Kind::Circle),
+                    (Icon::Arc, Kind::Arc),
+                ] {
+                    let hint = format!("Tambah item {}", kind.label());
+                    ui.horizontal(|ui| {
+                        if icons::button(ui, icon, &hint, false, true).clicked() {
+                            if let Some(project) = &mut self.project {
+                                project.takeoff.add_item(kind);
+                            }
+                            let tool = Tool::for_kind(kind);
+                            self.set_tool(tool);
+                            ui.close();
+                        }
+                        ui.label(kind.label());
+                    });
+                }
+            });
+            new_group = dialog::wide_button(ui, dialog::Kind::Plain, "+ Kelompok", width).clicked();
         });
-        if add {
+        if new_group {
             self.open_group_form(None);
+        }
+        if self.takeoff_state.view == View::Item {
+            let query = &mut self.takeoff_state.query;
+            let wide = ui.available_width();
+            dialog::field(ui, query, "Cari item", wide);
         }
     }
 

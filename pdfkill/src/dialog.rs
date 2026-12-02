@@ -91,7 +91,7 @@ pub fn warning(ui: &mut Ui, text: &str) {
 /// Pesan galat isian; tidak memakan tempat bila kosong.
 pub fn error(ui: &mut Ui, text: &str) {
     if !text.is_empty() {
-        let tint = color(palette(ui.ctx()).accent);
+        let tint = color(palette(ui.ctx()).danger);
         ui.label(RichText::new(text).color(tint));
     }
 }
@@ -107,7 +107,7 @@ fn sized_button(
     let font = FontId::proportional(tokens::FONT_LABEL);
     let ink = color(match kind {
         Kind::Primary => t.on_accent,
-        Kind::Danger => t.accent,
+        Kind::Danger => t.danger,
         Kind::Plain | Kind::Text => t.text,
     });
     let text_width = ui
@@ -124,7 +124,7 @@ fn sized_button(
         .corner_radius(CornerRadius::same(tokens::RADIUS_CONTROL as u8));
     let button = match kind {
         Kind::Primary => button.fill(color(t.accent)),
-        Kind::Danger => button.fill(color(t.accent_soft)),
+        Kind::Danger => button.fill(color([t.danger[0], t.danger[1], t.danger[2], 28])),
         Kind::Plain => button,
         Kind::Text => button.frame_when_inactive(false),
     };
@@ -135,6 +135,36 @@ fn sized_button(
 pub fn button(ui: &mut Ui, kind: Kind, label: &str) -> egui::Response {
     let (size, button) = sized_button(ui, kind, label, BUTTON_MIN);
     ui.add_sized(size, button)
+}
+
+/// Satu tombol dengan lebar tetap, untuk deretan yang dibagi rata.
+pub fn wide_button(ui: &mut Ui, kind: Kind, label: &str, width: f32) -> egui::Response {
+    let (_, button) = sized_button(ui, kind, label, width);
+    ui.add_sized(vec2(width, tokens::CONTROL_MD), button)
+}
+
+/// Dua tombol sebaris dibagi rata selebar ruang yang ada; kiri tindakan utama.
+/// Mengembalikan (kiri diklik, kanan diklik).
+pub fn pair(ui: &mut Ui, left: (&str, bool), right: (&str, bool)) -> (bool, bool) {
+    let width = (ui.available_width() - tokens::SPACE_2) / 2.0;
+    let mut clicked = (false, false);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = tokens::SPACE_2;
+        for (i, (label, enabled)) in [left, right].into_iter().enumerate() {
+            let kind = if i == 0 { Kind::Primary } else { Kind::Plain };
+            let (_, button) = sized_button(ui, kind, label, width);
+            let size = vec2(width, tokens::CONTROL_MD);
+            let hit = ui
+                .add_enabled_ui(enabled, |ui| ui.add_sized(size, button))
+                .inner;
+            if i == 0 {
+                clicked.0 = hit.clicked();
+            } else {
+                clicked.1 = hit.clicked();
+            }
+        }
+    });
+    clicked
 }
 
 /// Tombol di baris daftar: tinggi sama, lebar minimum lebih kecil.

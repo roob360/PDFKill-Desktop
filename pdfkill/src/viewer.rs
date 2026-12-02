@@ -127,6 +127,7 @@ pub struct Viewer {
     pub(crate) marks: ProgressView,
     pub(crate) ribbon: Ribbon,
     pub(crate) drawing: Drawing,
+    pub(crate) loupe: crate::measure::Loupe,
     pub(crate) dialogs: Dialogs,
     pub(crate) takeoff_state: TakeoffState,
     pub(crate) progress_form: Option<ProgressForm>,
@@ -142,6 +143,10 @@ pub struct Viewer {
     pub(crate) drag_from: Option<Pos2>,
     /// Ribbon dan panel disembunyikan.
     pub(crate) focus_mode: bool,
+    /// Golongan lebar jendela: 2 = >= 1366, 1 = >= 1100, 0 = lebih sempit; 255 = belum diukur.
+    pub(crate) band: u8,
+    /// Baca dan Edit: tampil per halaman, bukan gulir terus (tidak diingat).
+    pub(crate) paged: bool,
     /// Posisi (halaman, zoom) yang dipulihkan sesudah halaman dipaskan.
     pub(crate) resume: Option<(usize, f64)>,
     /// Server kendali luar; `None` bila tidak diminta.
@@ -203,7 +208,6 @@ impl Viewer {
         let ribbon = Ribbon::load();
         theme::set_preference(&ctx, ribbon.settings.theme);
         motion::apply(&ctx, ribbon.settings.reduce_motion);
-        theme::set_accent(&ctx, &ribbon.settings.accent);
         let (requests, replies) = worker::spawn(ctx);
         let mut viewer = Self {
             requests,
@@ -214,6 +218,7 @@ impl Viewer {
             marks: ProgressView::default(),
             ribbon,
             drawing: Drawing::default(),
+            loupe: Default::default(),
             dialogs: Dialogs::default(),
             takeoff_state: TakeoffState::default(),
             progress_form: None,
@@ -227,6 +232,8 @@ impl Viewer {
             drag_tool: None,
             drag_from: None,
             focus_mode: false,
+            band: 255,
+            paged: false,
             resume: None,
             control: None,
             toast: None,
@@ -598,6 +605,23 @@ impl Viewer {
                         self.toast(format!("{count} huruf disalin"), false);
                     }
                 }
+                Reply::GrabbedLoupe(image) => {
+                    self.loupe.busy = false;
+                    self.loupe.texture =
+                        Some(ctx.load_texture("kaca", image, egui::TextureOptions::LINEAR));
+                }
+                Reply::GrabbedPng(png) => {
+                    let target = rfd::FileDialog::new()
+                        .add_filter("PNG", &["png"])
+                        .set_file_name("area.png")
+                        .save_file();
+                    if let Some(path) = target {
+                        match std::fs::write(&path, png) {
+                            Ok(()) => self.toast("Gambar disimpan".into(), false),
+                            Err(e) => self.toast(format!("Gagal menyimpan: {e}"), false),
+                        }
+                    }
+                }
                 Reply::GrabbedImage(image) => {
                     ctx.copy_image(image);
                     self.toast("Gambar disalin".into(), false);
@@ -768,16 +792,56 @@ impl Viewer {
                 i.pointer.hover_pos(),
             )
         });
+        let engineering = self.mode == Mode::Engineering;
+        // Lembar aktif sebelum bergeser; Engineering tidak boleh keluar darinya.
+        let mut active = self.page_at(self.center.1);
         if response.hovered() {
-            if zoom_delta != 1.0 {
+            // Engineering: roda = zoom di kursor (Ctrl+roda tetap zoom di mode lain).
+            let wheel = if engineering && zoom_delta == 1.0 && scroll.y != 0.0 {
+                (scroll.y / 400.0).exp()
+            } else {
+                zoom_delta
+            };
+            if wheel != 1.0 {
                 let focus = self.focus_point(view);
                 let anchor = pointer.unwrap_or(focus) - focus;
-                self.zoom_around(anchor, zoom_delta as f64);
+                self.zoom_around(anchor, wheel as f64);
             }
-            self.center.0 -= scroll.x as f64 / self.zoom;
-            self.center.1 -= scroll.y as f64 / self.zoom;
+            if !engineering {
+                self.center.0 -= scroll.x as f64 / self.zoom;
+                self.center.1 -= scroll.y as f64 / self.zoom;
+                // Per halaman: gulir melewati tepi membalik halaman.
+                if self.paged && scroll.y != 0.0 {
+                    let (top, bottom) = (
+                        self.tops[active],
+                        self.tops[active] + self.sizes[active].1 as f64,
+                    );
+                    let half = view.height() as f64 / self.zoom / 2.0;
+                    if scroll.y < 0.0
+                        && self.center.1 + half > bottom + half * 0.5
+                        && active + 1 < self.sizes.len()
+                    {
+                        active += 1;
+                        self.fit(active, view.size());
+                    } else if scroll.y > 0.0
+                        && self.center.1 - half < top - half * 0.5
+                        && active > 0
+                    {
+                        active -= 1;
+                        self.fit(active, view.size());
+                    }
+                }
+            }
         }
-        if response.dragged()
+        if engineering && response.double_clicked_by(egui::PointerButton::Middle) {
+            self.fit(active, view.size());
+        }
+        if response.dragged_by(egui::PointerButton::Middle) {
+            let drag = response.drag_delta();
+            self.center.0 -= drag.x as f64 / self.zoom;
+            self.center.1 -= drag.y as f64 / self.zoom;
+        }
+        if response.dragged_by(egui::PointerButton::Primary)
             && self.drag_tool.is_none()
             && !self.markup_state.holds_drag()
             && self.drawing.drag.is_none()
@@ -822,8 +886,15 @@ impl Viewer {
             self.fit(page, view.size());
         }
 
-        let bottom = self.tops[last] + self.sizes[last].1 as f64;
-        self.center.1 = self.center.1.clamp(0.0, bottom);
+        let (top, bottom) = if engineering && target.is_none() {
+            (
+                self.tops[active],
+                self.tops[active] + self.sizes[active].1 as f64,
+            )
+        } else {
+            (0.0, self.tops[last] + self.sizes[last].1 as f64)
+        };
+        self.center.1 = self.center.1.clamp(top, bottom);
     }
 
     fn canvas(&mut self, ui: &mut egui::Ui) {
@@ -1105,6 +1176,8 @@ impl Viewer {
         self.answer_control(&ctx);
         self.guard_quit(&ctx);
         self.shortcuts(&ctx);
+        crate::shell::resize_edges(&ctx);
+        self.fit_to_width(&ctx);
         let t = palette(&ctx);
         let bar = egui::Frame::new().fill(color(t.surface));
         egui::Panel::top("bar-judul")

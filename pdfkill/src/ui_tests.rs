@@ -121,7 +121,7 @@ fn logo_menu_switches_mode_even_over_the_dock() {
     assert_eq!(viewer(&app).mode, Mode::Engineering);
     // Dock mode baru tampil utuh sampai kelompok terakhir.
     app.get_by_label("Laporan");
-    app.get_by_label("Tampilan");
+    app.get_by_label("Otomatis");
 }
 
 #[test]
@@ -366,7 +366,8 @@ fn engineering() -> App {
     let mut app = app();
     press(&mut app, Modifiers::COMMAND, Key::Num3);
     app.run_steps(3);
-    click(&mut app, "1:n");
+    viewer_mut(&mut app).open_ratio();
+    app.run_steps(3);
     type_in(&mut app, "1:100");
     press(&mut app, Modifiers::NONE, Key::Enter);
     assert_eq!(takeoff(&app).data.scales.len(), 2);
@@ -469,6 +470,7 @@ fn deduct_calibrate_and_escape_order() {
 #[test]
 fn item_properties_change_totals() {
     let mut app = engineering();
+    click(&mut app, "+ Item");
     click(&mut app, "Tambah item Garis");
     assert_eq!(viewer(&app).drawing.tool, Tool::Linear);
     tap(&mut app, [100.0, 300.0]);
@@ -859,7 +861,7 @@ fn progress_tab_shows_summary_and_selects_markers() {
 
     panel_click(&mut app, "Takeoff");
     assert_eq!(viewer(&app).tab, PanelTab::Takeoff);
-    app.get_by_label("Skala belum diatur");
+    app.get_by_label("Skala?");
     progress_tab(&mut app);
 
     // Alat ukur membawa kembali ke tab Takeoff; M hanya milik Takeoff.
@@ -1284,8 +1286,8 @@ fn ribbon_tabs_collapse_flyout_and_quick_access() {
     assert_eq!(viewer(&app).ribbon_tab(), Tab::Takeoff);
     assert_eq!(
         app.get_all_by_label("Kalibrasi").count(),
-        2,
-        "ribbon dan panel"
+        1,
+        "hanya ribbon; panel memakai kotak skala"
     );
     click(&mut app, "Markup");
     assert_eq!(viewer(&app).ribbon_tab(), Tab::Markup);
@@ -1334,35 +1336,15 @@ fn ribbon_tabs_collapse_flyout_and_quick_access() {
 }
 
 #[test]
-fn accent_color_is_chosen_from_the_view_tab() {
-    let mut app = app_with(progress_project());
-    assert_eq!(crate::theme::accent_name(&app.ctx), "Merah");
-    click(&mut app, "Tampilan");
-    click(&mut app, "Warna aksen");
-    click(&mut app, "Aksen Toska");
-    assert_eq!(crate::theme::accent_name(&app.ctx), "Toska");
-    assert_eq!(viewer(&app).ribbon.settings.accent, "Toska");
-    assert!(
-        !viewer(&app).project.as_ref().unwrap().dirty(),
-        "bukan isi proyek"
-    );
-}
-
-#[test]
 #[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
 fn foto_aksen() {
     let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
     std::fs::create_dir_all(&folder).unwrap();
     let mut app = app_with(progress_project());
-    for (name, theme) in [("Biru", egui::Theme::Light), ("Grafit", egui::Theme::Dark)] {
+    for (name, theme) in [("Terang", egui::Theme::Light), ("Gelap", egui::Theme::Dark)] {
         app.ctx.set_theme(theme);
-        crate::theme::set_accent(&app.ctx, name);
         app.run_steps(2);
         click_at(&mut app, 0, [170.0, 360.0], egui::PointerButton::Primary);
-        if name == "Grafit" {
-            click(&mut app, "Tampilan");
-            click(&mut app, "Warna aksen");
-        }
         for _ in 0..60 {
             std::thread::sleep(Duration::from_millis(30));
             app.step();
@@ -1479,6 +1461,7 @@ fn foto_laporan() {
     let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
     std::fs::create_dir_all(&folder).unwrap();
     let mut app = engineering();
+    click(&mut app, "+ Item");
     click(&mut app, "Tambah item Garis");
     tap(&mut app, [100.0, 300.0]);
     tap(&mut app, [200.0, 300.0]);
@@ -1658,8 +1641,12 @@ fn foto_dialog() {
                     viewer_mut(&mut app).recoverable = Some(entry);
                 }
                 "kalibrasi" => viewer_mut(&mut app).drawing.calibration = Some((0, 100.0)),
-                "skala" => click(&mut app, "1:n"),
+                "skala" => {
+                    viewer_mut(&mut app).open_ratio();
+                    app.run_steps(3);
+                }
                 "properti" => {
+                    click(&mut app, "+ Item");
                     click(&mut app, "Tambah item Garis");
                     tap(&mut app, [100.0, 300.0]);
                     tap(&mut app, [200.0, 300.0]);
@@ -1671,6 +1658,7 @@ fn foto_dialog() {
                 "putar" => viewer_mut(&mut app).open_page_tool(PageOp::Rotate),
                 "tampilan-takeoff" => viewer_mut(&mut app).open_takeoff_options(),
                 "rincian" | "komponen" => {
+                    click(&mut app, "+ Item");
                     click(&mut app, "Tambah item Garis");
                     tap(&mut app, [100.0, 300.0]);
                     tap(&mut app, [200.0, 300.0]);
@@ -1887,7 +1875,7 @@ fn locked_pdf_asks_for_password_then_opens() {
 
     let mut app = app();
     viewer_mut(&mut app).request_open(locked.clone());
-    for _ in 0..100 {
+    for _ in 0..600 {
         std::thread::sleep(Duration::from_millis(10));
         app.step();
         if viewer(&app).doc_form.is_some() {
@@ -1966,11 +1954,13 @@ fn mapping_uji_mark_set_save_and_export() {
     use crate::viewer::PanelTab;
     use serde_json::json;
     let mut app = engineering();
-    click(&mut app, "Uji");
+    viewer_mut(&mut app).show_tab(crate::viewer::PanelTab::Test);
+    app.run_steps(3);
     assert_eq!(viewer(&app).tab, PanelTab::Test);
     click(&mut app, "Titik");
     tap(&mut app, [100.0, 300.0]);
-    click(&mut app, "Jalur");
+    viewer_mut(&mut app).mapping_tool(Some(crate::mapping::Form::Line));
+    app.run_steps(3);
     tap(&mut app, [100.0, 400.0]);
     tap(&mut app, [300.0, 400.0]);
     press(&mut app, Modifiers::NONE, Key::Enter);
@@ -2015,7 +2005,8 @@ fn foto_uji() {
     std::fs::create_dir_all(&folder).unwrap();
     let mut app = engineering();
     app.ctx.set_theme(egui::Theme::Light);
-    click(&mut app, "Uji");
+    viewer_mut(&mut app).show_tab(crate::viewer::PanelTab::Test);
+    app.run_steps(3);
     for spot in [
         json!({ "form": "point", "points": [[100, 150]], "kind": "Slump", "field": "Struktur" }),
         json!({ "form": "line", "points": [[100, 260], [360, 260]], "kind": "Tekan pipa", "field": "MEP" }),

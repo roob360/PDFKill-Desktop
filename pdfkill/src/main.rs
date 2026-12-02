@@ -125,7 +125,10 @@ fn main() -> ExitCode {
 fn open_window(first: Option<PathBuf>, control: Option<u16>) -> Result<(), String> {
     let fallback = std::env::var_os("PDFKILL_WGPU").is_some();
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size(ribbon::saved_window()),
+        viewport: egui::ViewportBuilder::default()
+            .with_decorations(false)
+            .with_min_inner_size([900.0, 600.0])
+            .with_inner_size(ribbon::saved_window()),
         renderer: if fallback {
             eframe::Renderer::Wgpu
         } else {

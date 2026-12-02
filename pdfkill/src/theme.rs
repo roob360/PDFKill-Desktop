@@ -12,87 +12,15 @@ pub fn color([r, g, b, a]: tokens::Rgba) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
-/// Pilihan warna aksen: (nama, tema terang, tema gelap). Yang pertama bawaan desain.
-/// Dibuat siap pakai agar tulisan di atasnya tetap terbaca.
-const ACCENTS: [(&str, [u8; 3], [u8; 3]); 7] = [
-    ("Merah", [229, 72, 77], [255, 99, 105]),
-    ("Jingga", [183, 82, 8], [255, 146, 72]),
-    ("Hijau", [28, 125, 69], [74, 201, 126]),
-    ("Toska", [12, 118, 128], [56, 196, 204]),
-    ("Ungu", [124, 77, 199], [170, 133, 240]),
-    ("Grafit", [75, 80, 88], [176, 182, 190]),
-    ("Biru", [24, 103, 192], [96, 165, 250]),
-];
-
-const fn tinted(base: tokens::Theme, [r, g, b]: [u8; 3]) -> tokens::Theme {
-    tokens::Theme {
-        accent: [r, g, b, 255],
-        accent_soft: [r, g, b, base.accent_soft[3]],
-        ..base
-    }
-}
-
-const fn themed(base: tokens::Theme, dark: bool) -> [tokens::Theme; ACCENTS.len()] {
-    let mut out = [base; ACCENTS.len()];
-    let mut i = 0;
-    while i < ACCENTS.len() {
-        let tint = if dark { ACCENTS[i].2 } else { ACCENTS[i].1 };
-        out[i] = tinted(base, tint);
-        i += 1;
-    }
-    out
-}
-
-static LIGHTS: [tokens::Theme; ACCENTS.len()] = themed(tokens::LIGHT, false);
-static DARKS: [tokens::Theme; ACCENTS.len()] = themed(tokens::DARK, true);
-
-pub fn accent_names() -> impl Iterator<Item = &'static str> {
-    ACCENTS.iter().map(|a| a.0)
-}
-
-fn accent_key() -> egui::Id {
-    egui::Id::unique("warna-aksen")
-}
-
-fn accent_index(ctx: &egui::Context) -> usize {
-    ctx.data(|d| d.get_temp::<usize>(accent_key())).unwrap_or(0)
-}
-
-pub fn accent_name(ctx: &egui::Context) -> &'static str {
-    ACCENTS[accent_index(ctx)].0
-}
-
-/// Contoh warna sebuah pilihan menurut tema yang sedang aktif.
-pub fn accent_swatch(ctx: &egui::Context, name: &str) -> Color32 {
-    let found = ACCENTS.iter().find(|a| a.0 == name).unwrap_or(&ACCENTS[0]);
-    let [r, g, b] = match ctx.theme() {
-        egui::Theme::Light => found.1,
-        egui::Theme::Dark => found.2,
-    };
-    Color32::from_rgb(r, g, b)
-}
-
-/// Pasang warna aksen; nama yang tidak dikenal kembali ke bawaan.
-pub fn set_accent(ctx: &egui::Context, name: &str) {
-    let index = ACCENTS.iter().position(|a| a.0 == name).unwrap_or(0);
-    ctx.data_mut(|d| d.insert_temp(accent_key(), index));
-    apply_visuals(ctx);
-}
-
-/// Warna elemen terpilih di gambar: biru, kecuali aksennya sendiri biru.
-pub fn selection(ctx: &egui::Context) -> Color32 {
-    if accent_name(ctx) == "Biru" {
-        Color32::from_rgb(0xd1, 0x1d, 0x9b)
-    } else {
-        Color32::from_rgb(0x0a, 0x84, 0xff)
-    }
+/// Warna elemen terpilih di gambar: magenta, agar beda dari aksen biru.
+pub fn selection(_: &egui::Context) -> Color32 {
+    Color32::from_rgb(0xd1, 0x1d, 0x9b)
 }
 
 pub fn palette(ctx: &egui::Context) -> &'static tokens::Theme {
-    let index = accent_index(ctx);
     match ctx.theme() {
-        egui::Theme::Light => &LIGHTS[index],
-        egui::Theme::Dark => &DARKS[index],
+        egui::Theme::Light => &tokens::LIGHT,
+        egui::Theme::Dark => &tokens::DARK,
     }
 }
 
@@ -172,14 +100,13 @@ fn visuals(base: egui::Visuals, t: &tokens::Theme) -> egui::Visuals {
 }
 
 fn apply_visuals(ctx: &egui::Context) {
-    let index = accent_index(ctx);
     ctx.set_visuals_of(
         egui::Theme::Light,
-        visuals(egui::Visuals::light(), &LIGHTS[index]),
+        visuals(egui::Visuals::light(), &tokens::LIGHT),
     );
     ctx.set_visuals_of(
         egui::Theme::Dark,
-        visuals(egui::Visuals::dark(), &DARKS[index]),
+        visuals(egui::Visuals::dark(), &tokens::DARK),
     );
 }
 
@@ -232,34 +159,11 @@ mod tests {
     }
 
     #[test]
-    fn every_accent_is_readable() {
-        assert_eq!(
-            LIGHTS[0].accent,
-            tokens::LIGHT.accent,
-            "bawaan sesuai desain"
-        );
-        assert_eq!(DARKS[0].accent, tokens::DARK.accent);
-        for (i, (name, ..)) in ACCENTS.iter().enumerate() {
-            for theme in [&LIGHTS[i], &DARKS[i]] {
-                let ratio = contrast(theme.accent, theme.on_accent);
-                assert!(ratio >= 3.5, "{name}: {ratio:.2}");
-                let on_surface = contrast(theme.accent, theme.surface);
-                assert!(on_surface >= 3.5, "{name} di panel: {on_surface:.2}");
-            }
+    fn accent_is_readable() {
+        for theme in [&tokens::LIGHT, &tokens::DARK] {
+            assert!(contrast(theme.accent, theme.on_accent) >= 3.5);
+            assert!(contrast(theme.accent, theme.surface) >= 3.5);
         }
-    }
-
-    #[test]
-    fn accent_follows_choice() {
-        let ctx = egui::Context::default();
-        assert_eq!(accent_name(&ctx), "Merah");
-        let blue = selection(&ctx);
-        set_accent(&ctx, "Biru");
-        assert_eq!(accent_name(&ctx), "Biru");
-        assert_ne!(selection(&ctx), blue);
-        assert_ne!(palette(&ctx).accent, tokens::LIGHT.accent);
-        set_accent(&ctx, "tidak ada");
-        assert_eq!(accent_name(&ctx), "Merah");
     }
 
     #[test]

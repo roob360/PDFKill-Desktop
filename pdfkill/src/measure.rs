@@ -291,6 +291,77 @@ fn label_point(kind: Kind, pts: &[Pos2]) -> Pos2 {
     (sum / pts.len().max(1) as f32).to_pos2()
 }
 
+/// Kaca pembesar: gambar kecil halaman di sekitar kursor, diperbesar 3 kali.
+#[derive(Default)]
+pub struct Loupe {
+    pub texture: Option<egui::TextureHandle>,
+    pub busy: bool,
+    /// Posisi layar, halaman, dan skala permintaan terakhir.
+    last: Option<(Pos2, usize, f32)>,
+}
+
+/// Diameter menurut desain (bab Kaca pembesar).
+const LOUPE_SIZE: f32 = 128.0;
+const LOUPE_ZOOM: f32 = 3.0;
+
+impl Viewer {
+    /// Minta gambar baru bila kursor sudah bergeser cukup jauh dan tidak ada permintaan jalan.
+    fn update_loupe(&mut self, view: &Projection, ppp: f32, page: usize, p: Point, pointer: Pos2) {
+        let here = self.to_screen(view, page, p);
+        let per_unit = (self.to_screen(view, page, [p[0] + 1.0, p[1]]).x - here.x).abs();
+        if self.loupe.busy || per_unit <= 0.0 {
+            return;
+        }
+        if let Some((at, on, scale)) = self.loupe.last
+            && on == page
+            && at.distance(pointer) < 4.0
+            && (scale - per_unit).abs() < 1e-3
+        {
+            return;
+        }
+        let half = f64::from(LOUPE_SIZE / (2.0 * LOUPE_ZOOM * per_unit));
+        let rect = [p[0] - half, p[1] - half, p[0] + half, p[1] + half];
+        self.loupe.busy = true;
+        self.loupe.last = Some((pointer, page, per_unit));
+        let scale = per_unit * LOUPE_ZOOM * ppp;
+        self.send(Request::Grab(page, rect, crate::worker::Grab::Loupe(scale)));
+    }
+
+    fn draw_loupe(&self, painter: &Painter, pointer: Pos2) {
+        let Some(texture) = &self.loupe.texture else {
+            return;
+        };
+        let t = palette(painter.ctx());
+        let area = painter.clip_rect();
+        let size = egui::Vec2::splat(LOUPE_SIZE);
+        // Di kanan atas kursor (desain "Kaca pembesar saat mengukur"); pindah bila tidak muat.
+        let gap = tokens::SPACE_6 + tokens::SPACE_1;
+        let mut min = pointer + vec2(gap, -gap - size.y);
+        if min.x + size.x > area.right() {
+            min.x = pointer.x - gap - size.x;
+        }
+        if min.y < area.top() {
+            min.y = pointer.y + gap;
+        }
+        let rect = Rect::from_min_size(min, size);
+        let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        let round = egui::CornerRadius::same((LOUPE_SIZE / 2.0) as u8);
+        let shape = egui::epaint::RectShape::filled(rect, round, Color32::WHITE)
+            .with_texture(texture.id(), uv);
+        painter.add(shape);
+        // Cincin digambar terpisah: garis tepi pada bentuk bertekstur membuat egui panik.
+        painter.circle_stroke(
+            rect.center(),
+            LOUPE_SIZE / 2.0,
+            Stroke::new(2.0, color(t.accent)),
+        );
+        let ink = Stroke::new(1.0, color(t.accent));
+        let c = rect.center();
+        painter.hline(c.x - tokens::SPACE_2..=c.x + tokens::SPACE_2, c.y, ink);
+        painter.vline(c.x, c.y - tokens::SPACE_2..=c.y + tokens::SPACE_2, ink);
+    }
+}
+
 impl Viewer {
     /// Halaman dan titik halaman di bawah `pointer`.
     pub(crate) fn locate(&self, view: &Projection, pointer: Pos2) -> Option<(usize, Point)> {
@@ -945,6 +1016,13 @@ impl Viewer {
 
         if let Some((page, p, Some(kind))) = aim {
             crate::viewer::marker(painter, self.to_screen(view, page, p), kind);
+        }
+        if self.measuring()
+            && !self.ribbon.settings.loupe_off
+            && let (Some((page, p, _)), Some(pointer)) = (aim, hover)
+        {
+            self.update_loupe(view, ui.ctx().pixels_per_point(), page, p, pointer);
+            self.draw_loupe(painter, pointer);
         }
     }
 

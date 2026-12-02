@@ -1,6 +1,6 @@
 //! Panel lembar di kiri: tab Halaman (thumbnail) dan Isi (bookmark).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 
@@ -17,7 +17,7 @@ use crate::theme::{self, color, palette, tokens};
 use crate::viewer::Viewer;
 use crate::worker::Request;
 
-pub const WIDTH: f32 = 260.0;
+pub const WIDTH: f32 = 312.0;
 /// Kotak thumbnail dalam titik layar.
 pub const THUMB: Vec2 = vec2(100.0, 142.0);
 const THUMB_ROW: f32 = 176.0;
@@ -53,6 +53,10 @@ pub struct Sidebar {
     pub filter: String,
     /// Halaman saat panel terakhir digulir otomatis.
     followed: Option<usize>,
+    /// Halaman terpilih (Ctrl atau Shift + klik), nol berbasis.
+    pub selected: BTreeSet<usize>,
+    anchor: Option<usize>,
+    drag_from: Option<usize>,
 }
 
 impl Default for Sidebar {
@@ -65,6 +69,9 @@ impl Default for Sidebar {
             contents: Contents::Unread,
             filter: String::new(),
             followed: None,
+            selected: BTreeSet::new(),
+            anchor: None,
+            drag_from: None,
         }
     }
 }
@@ -129,14 +136,41 @@ pub(crate) fn tab_button(
     response
 }
 
+/// Urutan baru bila `moved` dipindah ke sebelum `target` (nol berbasis).
+fn dragged_order(count: usize, moved: Vec<usize>, target: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..count).filter(|p| !moved.contains(p)).collect();
+    let at = order
+        .iter()
+        .position(|&p| p == target)
+        .unwrap_or(order.len());
+    order.splice(at..at, moved);
+    order
+}
+
 impl Viewer {
+    /// Seret thumbnail ke atas thumbnail lain: halaman (atau pilihan) pindah ke sebelumnya.
+    /// Hasilnya dibuka sebagai dialog Susun ulang agar bisa dicek sebelum ditulis.
+    fn reorder_by_drag(&mut self, from: usize, target: usize, count: usize) {
+        let moved: Vec<usize> = if self.sidebar.selected.contains(&from) {
+            self.sidebar.selected.iter().copied().collect()
+        } else {
+            vec![from]
+        };
+        if moved.contains(&target) {
+            return;
+        }
+        let order = dragged_order(count, moved, target);
+        let list: Vec<String> = order.iter().map(|p| (p + 1).to_string()).collect();
+        self.open_page_tool_with(PageOp::Reorder, list.join(","));
+    }
+
     pub(crate) fn sidebar_panel(&mut self, ui: &mut Ui, canvas: Rect) {
         if !self.sidebar.shown {
             return;
         }
         let t = palette(ui.ctx());
         let height = canvas.height() - 2.0 * tokens::SPACE_4;
-        let at = canvas.min + vec2(tokens::SPACE_3, tokens::SPACE_4);
+        let at = canvas.min + vec2(tokens::SPACE_4, tokens::SPACE_4);
         egui::Area::new(egui::Id::unique("panel-lembar"))
             .order(egui::Order::Middle)
             .fixed_pos(at)
@@ -146,10 +180,10 @@ impl Viewer {
                     .stroke(Stroke::new(1.0, color(t.line)))
                     .corner_radius(CornerRadius::same(tokens::RADIUS_LG as u8))
                     .shadow(theme::shadow())
-                    .inner_margin(Margin::same(10))
+                    .inner_margin(Margin::same(18))
                     .show(ui, |ui| {
-                        ui.set_width(WIDTH - 22.0);
-                        ui.set_height(height - 22.0);
+                        ui.set_width(WIDTH - 38.0);
+                        ui.set_height(height - 38.0);
                         self.sidebar_tabs(ui);
                         ui.add_space(tokens::SPACE_2);
                         match self.sidebar.tab {
@@ -201,6 +235,9 @@ impl Viewer {
         let mut visible = 0..0;
         let mut jump = None;
         let mut tool = None;
+        let mut drop_on = None;
+        let count_now = count;
+        self.sidebar.selected.retain(|&p| p < count_now);
         area.show_rows(ui, THUMB_ROW, rows, |ui, range| {
             visible = range.start * 2..(range.end * 2).min(count);
             for row in range {
@@ -211,10 +248,16 @@ impl Viewer {
                     if page >= count {
                         break;
                     }
-                    let x = line.left() + 12.0 + column as f32 * (THUMB.x + 12.0);
+                    let pair = 2.0 * THUMB.x + 12.0;
+                    let x = line.left()
+                        + (line.width() - pair) / 2.0
+                        + column as f32 * (THUMB.x + 12.0);
                     let cell = Rect::from_min_size(pos2(x, line.top() + 6.0), THUMB);
-                    let response =
-                        ui.interact(cell, ui.scope_id().with(("halaman", page)), Sense::click());
+                    let response = ui.interact(
+                        cell,
+                        ui.scope_id().with(("halaman", page)),
+                        Sense::click_and_drag(),
+                    );
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(
                             egui::Role::Button,
@@ -223,9 +266,38 @@ impl Viewer {
                         )
                     });
                     if response.clicked() {
-                        jump = Some(page);
+                        let (command, shift) =
+                            ui.input(|i| (i.modifiers.command, i.modifiers.shift));
+                        if command {
+                            if !self.sidebar.selected.remove(&page) {
+                                self.sidebar.selected.insert(page);
+                            }
+                            self.sidebar.anchor = Some(page);
+                        } else if shift {
+                            let from = self.sidebar.anchor.unwrap_or(current);
+                            self.sidebar.selected = (from.min(page)..=from.max(page)).collect();
+                        } else {
+                            self.sidebar.selected.clear();
+                            self.sidebar.anchor = Some(page);
+                            jump = Some(page);
+                        }
+                    }
+                    if response.drag_started() {
+                        self.sidebar.drag_from = Some(page);
+                    }
+                    if self.sidebar.drag_from.is_some()
+                        && ui
+                            .input(|i| i.pointer.hover_pos())
+                            .is_some_and(|p| cell.expand(6.0).contains(p))
+                    {
+                        drop_on = Some(page);
                     }
                     response.context_menu(|ui| {
+                        let chosen = if self.sidebar.selected.contains(&page) {
+                            self.sidebar.selected.iter().copied().collect()
+                        } else {
+                            vec![page]
+                        };
                         for op in [
                             PageOp::Rotate,
                             PageOp::Duplicate,
@@ -235,11 +307,29 @@ impl Viewer {
                             PageOp::InsertPdf,
                         ] {
                             if ui.button(op.title()).clicked() {
-                                tool = Some((op, page));
+                                tool = Some((op, chosen.clone()));
                                 ui.close();
                             }
                         }
                     });
+                    if self.sidebar.selected.contains(&page) {
+                        ui.painter().rect_stroke(
+                            cell.expand(6.0),
+                            tokens::RADIUS_CONTROL,
+                            Stroke::new(2.0, color(t.accent)),
+                            StrokeKind::Inside,
+                        );
+                    }
+                    if let (Some(from), Some(target)) = (self.sidebar.drag_from, drop_on)
+                        && target == page
+                        && from != page
+                    {
+                        let bar = Rect::from_min_size(
+                            cell.left_top() - vec2(8.0, 0.0),
+                            vec2(3.0, cell.height()),
+                        );
+                        ui.painter().rect_filled(bar, 1.5, color(t.accent));
+                    }
                     if page == current {
                         ui.painter().rect_filled(
                             cell.expand(6.0),
@@ -282,15 +372,40 @@ impl Viewer {
             }
         });
 
+        // Kaki panel: berapa yang dipilih, atau berapa yang tampak dari seluruhnya.
+        let text = if self.sidebar.selected.is_empty() {
+            format!("{} dari {count} halaman", visible.len())
+        } else {
+            format!(
+                "{} dari {count} halaman dipilih",
+                self.sidebar.selected.len()
+            )
+        };
+        ui.painter().text(
+            pos2(ui.max_rect().center().x, ui.max_rect().bottom() - 8.0),
+            Align2::CENTER_CENTER,
+            text,
+            theme::body(tokens::FONT_LABEL),
+            color(t.text_2),
+        );
         if let Some(page) = jump {
             self.go_to(page);
             // Klik di panel tidak perlu menggulir panel.
             self.sidebar.followed = Some(page);
         }
-        // Dialog alat halaman mengambil halaman yang sedang tampil.
-        if let Some((op, page)) = tool {
-            self.go_to(page);
-            self.open_page_tool(op);
+        // Dialog alat halaman mengambil halaman yang dipilih, atau yang sedang tampil.
+        if let Some((op, pages)) = tool {
+            self.go_to(pages[0]);
+            let list: Vec<String> = pages.iter().map(|p| (p + 1).to_string()).collect();
+            self.open_page_tool_with(op, list.join(","));
+        }
+        if let Some(from) = self.sidebar.drag_from
+            && ui.input(|i| i.pointer.any_released())
+        {
+            self.sidebar.drag_from = None;
+            if let Some(target) = drop_on {
+                self.reorder_by_drag(from, target, count);
+            }
         }
         self.sidebar
             .thumbs
@@ -454,5 +569,17 @@ impl Viewer {
         if let Some(page) = jump {
             self.go_to(page);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dragged_order;
+
+    #[test]
+    fn drag_moves_before_target() {
+        assert_eq!(dragged_order(5, vec![3], 1), [0, 3, 1, 2, 4]);
+        assert_eq!(dragged_order(5, vec![0, 1], 4), [2, 3, 0, 1, 4]);
+        assert_eq!(dragged_order(3, vec![2], 0), [2, 0, 1]);
     }
 }

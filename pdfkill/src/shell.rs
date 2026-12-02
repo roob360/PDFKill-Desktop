@@ -76,9 +76,146 @@ fn menu_row(
     response.clicked()
 }
 
+fn toggle_maximize(ctx: &egui::Context) {
+    let on = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!on));
+}
+
+/// Minimalkan, maksimalkan, tutup: 46 x 44 di pojok kanan; tutup merah saat disorot.
+fn window_buttons(ui: &mut Ui) {
+    let t = palette(ui.ctx());
+    let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+    for (i, name) in ["Tutup jendela", "Maksimalkan jendela", "Minimalkan jendela"]
+        .into_iter()
+        .enumerate()
+    {
+        let (rect, r) = ui.allocate_exact_size(vec2(46.0, tokens::TITLEBAR), Sense::click());
+        let close = i == 0;
+        let danger = color(t.danger);
+        let (bg, fg) = match (r.hovered(), close) {
+            (true, true) => (danger, Color32::WHITE),
+            (true, false) => (color(t.hover), color(t.text)),
+            _ => (Color32::TRANSPARENT, color(t.text)),
+        };
+        ui.painter().rect_filled(rect, 0.0, bg);
+        let c = rect.center();
+        let st = Stroke::new(1.2, fg);
+        let p = ui.painter();
+        match i {
+            0 => {
+                p.line_segment([c + vec2(-5.0, -5.0), c + vec2(5.0, 5.0)], st);
+                p.line_segment([c + vec2(-5.0, 5.0), c + vec2(5.0, -5.0)], st);
+            }
+            1 if maximized => {
+                p.rect_stroke(
+                    Rect::from_center_size(c + vec2(-1.0, 1.0), Vec2::splat(8.0)),
+                    0.0,
+                    st,
+                    egui::StrokeKind::Inside,
+                );
+                p.line_segment([c + vec2(-2.0, -5.0), c + vec2(5.0, -5.0)], st);
+                p.line_segment([c + vec2(5.0, -5.0), c + vec2(5.0, 2.0)], st);
+            }
+            1 => {
+                p.rect_stroke(
+                    Rect::from_center_size(c, Vec2::splat(10.0)),
+                    0.0,
+                    st,
+                    egui::StrokeKind::Inside,
+                );
+            }
+            _ => {
+                p.line_segment([c + vec2(-5.0, 0.0), c + vec2(5.0, 0.0)], st);
+            }
+        }
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+        if r.clicked() {
+            let cmd = match i {
+                0 => egui::ViewportCommand::Close,
+                1 => egui::ViewportCommand::Maximized(!maximized),
+                _ => egui::ViewportCommand::Minimized(true),
+            };
+            ui.ctx().send_viewport_cmd(cmd);
+        }
+    }
+}
+
+/// Tanpa bingkai Windows, tepi jendela harus bisa ditarik sendiri (lebar 5 px).
+pub(crate) fn resize_edges(ctx: &egui::Context) {
+    use egui::{ResizeDirection as D, ViewportCommand::BeginResize};
+    let (maximized, full) =
+        ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport_rect()));
+    let Some(m) = ctx.pointer_latest_pos() else {
+        return;
+    };
+    if maximized || !full.contains(m) {
+        return;
+    }
+    const E: f32 = 5.0;
+    let (l, r, t, b) = (
+        m.x - full.left() < E,
+        full.right() - m.x < E,
+        m.y - full.top() < E,
+        full.bottom() - m.y < E,
+    );
+    let (dir, cursor) = match (l, r, t, b) {
+        (true, _, true, _) => (D::NorthWest, egui::CursorIcon::ResizeNwSe),
+        (_, true, true, _) => (D::NorthEast, egui::CursorIcon::ResizeNeSw),
+        (true, _, _, true) => (D::SouthWest, egui::CursorIcon::ResizeNeSw),
+        (_, true, _, true) => (D::SouthEast, egui::CursorIcon::ResizeNwSe),
+        (true, ..) => (D::West, egui::CursorIcon::ResizeHorizontal),
+        (_, true, ..) => (D::East, egui::CursorIcon::ResizeHorizontal),
+        (_, _, true, _) => (D::North, egui::CursorIcon::ResizeVertical),
+        (_, _, _, true) => (D::South, egui::CursorIcon::ResizeVertical),
+        _ => return,
+    };
+    ctx.set_cursor_icon(cursor);
+    if ctx.input(|i| i.pointer.primary_pressed()) {
+        ctx.send_viewport_cmd(BeginResize(dir));
+    }
+}
+
 impl Viewer {
+    /// Lebar >= 1366: dua panel; 1100-1365: panel kiri menutup; < 1100: kedua panel menutup
+    /// dan ribbon diciutkan. Hanya bertindak saat golongan berganti, agar pilihan pengguna
+    /// sesudahnya tidak ditimpa.
+    pub(crate) fn fit_to_width(&mut self, ctx: &egui::Context) {
+        let width = ctx.input(|i| i.viewport_rect().width());
+        let band = if width >= 1366.0 {
+            2
+        } else if width >= 1100.0 {
+            1
+        } else {
+            0
+        };
+        if band == self.band {
+            return;
+        }
+        if band < self.band || self.band == 255 {
+            if band < 2 {
+                self.sidebar.shown = false;
+            }
+            if band == 0 {
+                self.right_panel = false;
+            }
+        }
+        self.ribbon.narrow = band == 0;
+        self.band = band;
+    }
+
     pub(crate) fn title_bar(&mut self, ui: &mut Ui) {
         let t = palette(ui.ctx());
+        // Dibuat lebih dulu agar widget di atasnya menang; sisanya menyeret jendela.
+        let drag = ui.interact(
+            ui.max_rect(),
+            ui.scope_id().with("seret"),
+            Sense::click_and_drag(),
+        );
+        if drag.double_clicked() {
+            toggle_maximize(ui.ctx());
+        } else if drag.drag_started() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = tokens::SPACE_2;
             self.logo_menu(ui);
@@ -108,6 +245,7 @@ impl Viewer {
                 self.choose_file();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                window_buttons(ui);
                 ui.add_space(tokens::SPACE_4);
                 let can = self.mode == Mode::Engineering && self.project.is_some();
                 let shown = self.takeoff_shown();
@@ -120,6 +258,9 @@ impl Viewer {
                     self.sidebar.shown = !shown;
                     // Panel yang baru dibuka langsung menuju halaman aktif.
                     self.sidebar.refresh();
+                }
+                if icons::button(ui, Icon::Gear, "Pengaturan (Ctrl+,)", false, true).clicked() {
+                    self.open_app_form(AppForm::Settings);
                 }
                 let has_document = !self.sizes.is_empty();
                 let open = self.find.open;
@@ -248,9 +389,72 @@ impl Viewer {
             }
             if let Some(error) = &self.error {
                 ui.add_space(tokens::SPACE_4);
-                ui.label(egui::RichText::new(error).color(color(t.accent)));
+                ui.label(egui::RichText::new(error).color(color(t.danger)));
             }
             self.recent_list(ui);
+        });
+    }
+
+    /// Pil kiri mode Engineering menurut desain: skala, snap, ortho, polar, tampilan gambar.
+    fn tools_pill(&mut self, ui: &mut Ui) {
+        floating(ui).show(ui, |ui| {
+            ui.spacing_mut().interact_size.y = tokens::CONTROL_MD;
+            ui.horizontal(|ui| {
+                let page = self.page_at(self.center.1);
+                let scale = self.project.as_ref().and_then(|p| p.takeoff.scale_of(page));
+                let text = match scale {
+                    Some(s) => crate::takeoff::ratio_of(s)
+                        .map_or("Khusus".to_owned(), |n| format!("1:{n}")),
+                    None => "1:?".to_owned(),
+                };
+                let button = ui
+                    .add(
+                        egui::Button::new(text)
+                            .frame(false)
+                            .min_size(vec2(48.0, 0.0)),
+                    )
+                    .on_hover_text("Skala halaman ini");
+                let ctx = ui.ctx().clone();
+                egui::Popup::menu(&button).show(|ui| {
+                    if ui.button("Skala 1:n…").clicked() {
+                        self.run(&ctx, crate::dock::Action::Ratio);
+                    }
+                    if ui.button("Kalibrasi").clicked() {
+                        self.run(&ctx, crate::dock::Action::Calibrate);
+                    }
+                });
+                ui.separator();
+                if icons::button(ui, Icon::Snap, "Snap (F9)", self.snap_on, true).clicked() {
+                    self.snap_on = !self.snap_on;
+                }
+                if icons::button(
+                    ui,
+                    Icon::Ortho,
+                    "Ortho: garis mendatar atau tegak (F8)",
+                    self.ortho_on,
+                    true,
+                )
+                .clicked()
+                {
+                    self.ortho_on = !self.ortho_on;
+                }
+                if icons::button(
+                    ui,
+                    Icon::Polar,
+                    "Polar: sudut kelipatan 45° (F10)",
+                    self.polar_on,
+                    true,
+                )
+                .clicked()
+                {
+                    self.polar_on = !self.polar_on;
+                }
+                ui.separator();
+                let eye = icons::button(ui, Icon::Eye, "Tampilan gambar", false, true);
+                egui::Popup::menu(&eye)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| self.view_menu(ui));
+            });
         });
     }
 
@@ -269,68 +473,116 @@ impl Viewer {
 
         let middle = self.focus_point(canvas).x;
         area("pil-halaman", Align2::CENTER_BOTTOM, pos2(middle, bottom)).show(ui.ctx(), |ui| {
-            floating(ui).show(ui, |ui| {
-                // tinggi baris = tinggi tombol, agar teks ikut di tengah
-                ui.spacing_mut().interact_size.y = tokens::CONTROL_MD;
-                ui.horizontal(|ui| {
-                    ui.add_space(tokens::SPACE_2);
-                    ui.label(format!("{page} / {count}"));
-                    ui.add_space(tokens::SPACE_2);
-                    if icons::button(ui, Icon::Minus, "Perkecil (Ctrl -)", false, true).clicked() {
-                        self.zoom_around(Vec2::ZERO, 1.0 / ZOOM_STEP);
-                    }
-                    let percent = format!("{:.0}%", self.zoom * 75.0);
-                    let button = egui::Button::new(percent)
-                        .frame(false)
-                        .min_size(vec2(48.0, 0.0));
-                    let button = ui
-                        .add(button)
-                        .on_hover_text("Menu zoom (Ctrl+0 pas halaman)");
-                    egui::Popup::menu(&button).show(|ui| {
-                        if ui.button("Pas halaman").clicked() {
-                            self.fit_pending = true;
+            ui.horizontal(|ui| {
+                if self.mode == Mode::Engineering {
+                    self.tools_pill(ui);
+                }
+                floating(ui).show(ui, |ui| {
+                    // tinggi baris = tinggi tombol, agar teks ikut di tengah
+                    ui.spacing_mut().interact_size.y = tokens::CONTROL_MD;
+                    ui.horizontal(|ui| {
+                        ui.add_space(tokens::SPACE_1);
+                        if self.mode != Mode::Engineering {
+                            let modes = [
+                                (Icon::ViewScroll, "Gulir terus", true, !self.paged),
+                                (
+                                    Icon::ViewPage,
+                                    "Satu halaman sekali tampil",
+                                    true,
+                                    self.paged,
+                                ),
+                                (Icon::ViewTwo, "Dua halaman", false, false),
+                            ];
+                            for (icon, hint, enabled, on) in modes {
+                                let shown = if enabled {
+                                    hint
+                                } else {
+                                    "Dua halaman (belum tersedia)"
+                                };
+                                if icons::button(ui, icon, shown, on, enabled).clicked() {
+                                    self.paged = icon as usize == Icon::ViewPage as usize;
+                                }
+                            }
+                            ui.separator();
                         }
-                        if ui.button("Pas lebar").clicked() {
-                            self.fit_width();
+                        let arrows = self.mode != Mode::Engineering;
+                        let back = arrows
+                            && icons::button(
+                                ui,
+                                Icon::TabPrev,
+                                "Halaman sebelumnya (PageUp)",
+                                false,
+                                page > 1,
+                            )
+                            .clicked();
+                        ui.label(format!("{page} / {count}"));
+                        let forward = arrows
+                            && icons::button(
+                                ui,
+                                Icon::TabNext,
+                                "Halaman berikutnya (PageDown)",
+                                false,
+                                page < count,
+                            )
+                            .clicked();
+                        let go = if back {
+                            Some(page - 2)
+                        } else if forward {
+                            Some(page)
+                        } else {
+                            None
+                        };
+                        if let Some(target) = go {
+                            self.go_to(target);
                         }
                         ui.separator();
-                        for percent in [50.0, 75.0, 100.0, 150.0, 200.0, 400.0] {
-                            if ui.button(format!("{percent:.0}%")).clicked() {
-                                self.zoom_to(percent);
+                        if icons::button(ui, Icon::Minus, "Perkecil (Ctrl -)", false, true)
+                            .clicked()
+                        {
+                            self.zoom_around(Vec2::ZERO, 1.0 / ZOOM_STEP);
+                        }
+                        let percent = format!("{:.0}%", self.zoom * 75.0);
+                        let button = egui::Button::new(percent)
+                            .frame(false)
+                            .min_size(vec2(48.0, 0.0));
+                        let button = ui
+                            .add(button)
+                            .on_hover_text("Menu zoom (Ctrl+0 pas halaman)");
+                        egui::Popup::menu(&button).show(|ui| {
+                            if ui.button("Pas halaman").clicked() {
+                                self.fit_pending = true;
+                            }
+                            if ui.button("Pas lebar").clicked() {
+                                self.fit_width();
+                            }
+                            ui.separator();
+                            for percent in [50.0, 75.0, 100.0, 150.0, 200.0, 400.0] {
+                                if ui.button(format!("{percent:.0}%")).clicked() {
+                                    self.zoom_to(percent);
+                                }
+                            }
+                        });
+                        if icons::button(ui, Icon::Plus, "Perbesar (Ctrl +)", false, true).clicked()
+                        {
+                            self.zoom_around(Vec2::ZERO, ZOOM_STEP);
+                        }
+                        if self.mode == Mode::Engineering {
+                            ui.separator();
+                            if icons::button(ui, Icon::Extents, "Pas lembar (Ctrl+0)", false, true)
+                                .clicked()
+                            {
+                                self.fit_pending = true;
+                            }
+                            if icons::button(ui, Icon::ZoomArea, "Zoom area", false, true).clicked()
+                            {
+                                let ctx = ui.ctx().clone();
+                                self.run(&ctx, crate::dock::Action::ZoomArea);
                             }
                         }
                     });
-                    if icons::button(ui, Icon::Plus, "Perbesar (Ctrl +)", false, true).clicked() {
-                        self.zoom_around(Vec2::ZERO, ZOOM_STEP);
-                    }
                 });
             });
         });
-
-        if self.mode == Mode::Engineering {
-            let at = pos2(canvas.left() + self.left_inset(), bottom);
-            area("pil-snap", Align2::LEFT_BOTTOM, at).show(ui.ctx(), |ui| {
-                floating(ui).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if icons::button(ui, Icon::Snap, "Snap (F9)", self.snap_on, true).clicked()
-                        {
-                            self.snap_on = !self.snap_on;
-                        }
-                        let ortho = ui.selectable_label(self.ortho_on, "Ortho");
-                        if ortho
-                            .on_hover_text("Garis mendatar atau tegak (Shift)")
-                            .clicked()
-                        {
-                            self.ortho_on = !self.ortho_on;
-                        }
-                        let polar = ui.selectable_label(self.polar_on, "Polar");
-                        if polar.on_hover_text("Bantu sudut kelipatan 45°").clicked() {
-                            self.polar_on = !self.polar_on;
-                        }
-                    });
-                });
-            });
-        }
 
         if self.diagnostics {
             let text = format!(

@@ -20,6 +20,7 @@ use crate::{mapping_view, markup_export, markup_view, pdf_export, theme};
 pub enum DragTool {
     Text,
     Image,
+    SaveImage,
     Zoom,
 }
 
@@ -248,6 +249,7 @@ impl Viewer {
             }
             DragTool::Text => self.send(Request::Grab(page, rect, Grab::Text)),
             DragTool::Image => self.send(Request::Grab(page, rect, Grab::Image)),
+            DragTool::SaveImage => self.send(Request::Grab(page, rect, Grab::Png)),
         }
         true
     }
@@ -369,6 +371,8 @@ impl Viewer {
         let mut start = self.ribbon.settings.start_mode;
         let before = (look, start);
         let motion_before = self.ribbon.settings.reduce_motion;
+        let loupe_before = !self.ribbon.settings.loupe_off;
+        let mut loupe = loupe_before;
         let mut reduce = match motion_before {
             None => 0,
             Some(true) => 1,
@@ -383,6 +387,7 @@ impl Viewer {
             dialog::text(ui, "Mode saat PDF dibuka");
             let modes = [(0, "Tetap"), (1, "Baca"), (2, "Edit"), (3, "Engineering")];
             dialog::choices(ui, &mut start, &modes);
+            dialog::check(ui, &mut loupe, "Kaca pembesar saat menaruh titik");
             dialog::text(ui, "Gerak");
             let motions = [(0, "Ikuti Windows"), (1, "Kurangi"), (2, "Biasa")];
             dialog::choices(ui, &mut reduce, &motions);
@@ -403,6 +408,9 @@ impl Viewer {
             2 => Some(false),
             _ => None,
         };
+        if loupe != loupe_before {
+            self.ribbon.set_loupe(loupe);
+        }
         if chosen != motion_before {
             self.ribbon.set_reduce_motion(chosen);
             motion::apply(ctx, chosen);

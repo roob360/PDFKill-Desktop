@@ -419,14 +419,7 @@ impl Viewer {
         self.spot_editor(ui);
         let (mut export, mut configure) = (false, false);
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            ui.horizontal(|ui| {
-                let width = (ui.available_width() - 8.0) / 2.0;
-                let button = |text: &str| {
-                    egui::Button::new(text.to_owned()).min_size(vec2(width, tokens::CONTROL_MD))
-                };
-                configure = ui.add(button("Parameter")).clicked();
-                export = ui.add(button("Ekspor Excel")).clicked();
-            });
+            (export, configure) = dialog::pair(ui, ("Ekspor Excel", true), ("Parameter", true));
         });
         if configure {
             self.open_mapping_settings();

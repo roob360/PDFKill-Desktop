@@ -20,8 +20,9 @@ use crate::takeoff_tools;
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::{Mode, PanelTab, Viewer};
 
-const TABS_HEIGHT: f32 = 30.0;
-const BODY_HEIGHT: f32 = 94.0;
+const TABS_HEIGHT: f32 = 34.0;
+const BODY_HEIGHT: f32 = 112.0;
+const TAB_WIDTH: f32 = 88.0;
 const COMPACT_HEIGHT: f32 = 36.0;
 const QUICK_HEIGHT: f32 = 34.0;
 
@@ -30,10 +31,10 @@ pub enum Tab {
     Home,
     Takeoff,
     Progress,
+    Test,
     Auto,
     Markup,
     Report,
-    View,
     Pages,
     Insert,
     Annotate,
@@ -43,23 +44,22 @@ pub enum Tab {
 /// Tab tiap mode, urut kiri ke kanan.
 pub fn tabs(mode: Mode) -> &'static [(Tab, &'static str)] {
     match mode {
-        Mode::Read => &[(Tab::Home, "Beranda"), (Tab::View, "Tampilan")],
+        Mode::Read => &[(Tab::Home, "Beranda")],
         Mode::Edit => &[
             (Tab::Home, "Beranda"),
             (Tab::Pages, "Halaman"),
             (Tab::Insert, "Sisipkan"),
             (Tab::Annotate, "Anotasi"),
             (Tab::Document, "Dokumen"),
-            (Tab::View, "Tampilan"),
         ],
         Mode::Engineering => &[
             (Tab::Home, "Beranda"),
             (Tab::Takeoff, "Takeoff"),
             (Tab::Progress, "Progres"),
+            (Tab::Test, "Uji"),
             (Tab::Auto, "Otomatis"),
             (Tab::Markup, "Markup"),
             (Tab::Report, "Laporan"),
-            (Tab::View, "Tampilan"),
         ],
     }
 }
@@ -73,7 +73,6 @@ pub enum Act {
     /// Warna, label, persen, dan legenda.
     Display,
     /// Daftar warna aksen.
-    Accent,
     /// Belum diporting.
     Soon,
 }
@@ -153,18 +152,12 @@ fn from_dock(mode: Mode, title: &'static str) -> Vec<Group> {
         .collect()
 }
 
-/// Tab Tampilan: alat dock ditambah pilihan warna.
+/// Tab Tampilan: alat dock.
 fn view_tab(mode: Mode) -> Vec<Group> {
-    let mut list = from_dock(mode, "Tampilan");
-    list.push(group(
-        "Warna",
-        Icon::Swatch,
-        vec![other(Icon::Swatch, "Warna aksen", Act::Accent)],
-        Vec::new(),
-    ));
-    list
+    from_dock(mode, "Tampilan")
 }
 
+/// Beranda mode Baca menurut desain: Pilih, Teks, Tampil, Salin.
 fn read_home() -> Vec<Group> {
     vec![
         pointer_group(),
@@ -174,37 +167,28 @@ fn read_home() -> Vec<Group> {
             vec![
                 item(Icon::Text, "Pilih teks", Action::PickText),
                 item(Icon::Search, "Cari", Action::Find),
+                soon(Icon::Speaker, "Baca nyaring"),
             ],
             Vec::new(),
         ),
         group(
-            "Baca",
-            Icon::Speaker,
-            vec![soon(Icon::Speaker, "Baca nyaring")],
-            Vec::new(),
-        ),
-        group(
-            "Zoom",
-            Icon::ZoomArea,
+            "Tampil",
+            Icon::Extents,
             vec![item(Icon::ZoomArea, "Zoom area", Action::ZoomArea)],
             vec![
                 item(Icon::Extents, "Mode fokus", Action::FocusMode),
                 item(Icon::Fullscreen, "Layar penuh", Action::Fullscreen),
-            ],
-        ),
-        group(
-            "Halaman",
-            Icon::RotateRight,
-            vec![
                 soon(Icon::RotateRight, "Putar tampilan"),
                 soon(Icon::Layers, "Layer PDF"),
             ],
-            Vec::new(),
         ),
         group(
             "Salin",
             Icon::ImageCopy,
-            vec![item(Icon::ImageCopy, "Salin area", Action::CopyArea)],
+            vec![
+                item(Icon::ImageCopy, "Salin area", Action::CopyArea),
+                item(Icon::ImageSave, "Simpan area", Action::SaveArea),
+            ],
             Vec::new(),
         ),
     ]
@@ -349,28 +333,30 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
                 Vec::new(),
             ),
         ],
-        Tab::View => view_tab(Mode::Edit),
-        // Beranda: alat yang paling sering dipakai.
-        _ => vec![
-            pointer_group(),
-            group(
-                "Sering dipakai",
-                Icon::Pen,
-                vec![
-                    item(Icon::Merge, "Gabung", Action::Page(PageOp::Merge)),
-                    item(Icon::Crop, "Pangkas", Action::PageCrop),
-                    soon(Icon::Highlight, "Sorot"),
-                    soon(Icon::Sign, "Tanda tangan"),
-                ],
-                Vec::new(),
-            ),
-        ],
+        // Beranda: alat yang paling sering dipakai, lalu alat tampilan.
+        _ => {
+            let mut list = vec![
+                pointer_group(),
+                group(
+                    "Sering dipakai",
+                    Icon::Pen,
+                    vec![
+                        item(Icon::Merge, "Gabung", Action::Page(PageOp::Merge)),
+                        item(Icon::Crop, "Pangkas", Action::PageCrop),
+                        soon(Icon::Highlight, "Sorot"),
+                        soon(Icon::Sign, "Tanda tangan"),
+                    ],
+                    Vec::new(),
+                ),
+            ];
+            list.extend(view_tab(Mode::Edit));
+            list
+        }
     }
 }
 
 pub fn groups_for(mode: Mode, tab: Tab) -> Vec<Group> {
     match mode {
-        Mode::Read if tab == Tab::View => view_tab(Mode::Read),
         Mode::Read => read_home(),
         Mode::Edit => edit_groups(tab),
         Mode::Engineering => groups(tab),
@@ -504,7 +490,35 @@ fn groups(tab: Tab) -> Vec<Group> {
         ],
         Tab::Home => std::iter::once(pointer_group())
             .chain(from_dock(Mode::Engineering, "Siapkan"))
+            .chain(view_tab(Mode::Engineering))
             .collect(),
+        Tab::Test => vec![
+            group(
+                "Pilih",
+                Icon::Select,
+                vec![
+                    item(Icon::Select, "Pilih", Action::MapSelect),
+                    item(Icon::Hand, "Geser", Action::Hand),
+                ],
+                Vec::new(),
+            ),
+            group(
+                "Tandai",
+                Icon::Count,
+                vec![
+                    item(Icon::Count, "Titik uji", Action::MapPoint),
+                    item(Icon::Line, "Jalur", Action::MapLine),
+                    item(Icon::Area, "Area", Action::MapArea),
+                ],
+                Vec::new(),
+            ),
+            group(
+                "Atur",
+                Icon::Gear,
+                vec![item(Icon::Gear, "Parameter", Action::MapParams)],
+                Vec::new(),
+            ),
+        ],
         Tab::Auto => from_dock(Mode::Engineering, "Otomatis"),
         Tab::Markup => {
             let mut list = from_dock(Mode::Engineering, "Markup");
@@ -529,7 +543,6 @@ fn groups(tab: Tab) -> Vec<Group> {
             ));
             list
         }
-        Tab::View => view_tab(Mode::Engineering),
         Tab::Pages | Tab::Insert | Tab::Annotate | Tab::Document => Vec::new(),
     }
 }
@@ -564,12 +577,12 @@ pub struct Settings {
     /// Mode Baca diciutkan sebagai bawaan; ini dinyalakan bila pengguna membentangkannya.
     pub read_expanded: bool,
     pub quick_below: bool,
-    /// Nama warna aksen; kosong = bawaan.
-    pub accent: String,
     /// Alat di akses cepat, sebagai "Tab/Label". Bawaan kosong.
     pub favorites: Vec<String>,
     /// Garis silang penuh saat mengukur.
     pub crosshair: bool,
+    /// Kaca pembesar saat menaruh titik dimatikan.
+    pub loupe_off: bool,
     pub imperial: bool,
     /// Kosong = 2.
     pub decimals: Option<u32>,
@@ -637,6 +650,8 @@ pub struct Ribbon {
     pub open: Option<usize>,
     pub pinned: bool,
     pub settings: Settings,
+    /// Jendela sempit (< 1100): ribbon diciutkan sementara; tidak disimpan.
+    pub narrow: bool,
     file: Option<PathBuf>,
 }
 
@@ -657,6 +672,11 @@ impl Ribbon {
             file,
             ..Self::default()
         }
+    }
+
+    pub fn set_loupe(&mut self, on: bool) {
+        self.settings.loupe_off = !on;
+        self.save();
     }
 
     pub fn set_reduce_motion(&mut self, reduce: Option<bool>) {
@@ -740,13 +760,10 @@ impl Ribbon {
         }
     }
 
-    pub fn set_accent(&mut self, name: &str) {
-        self.settings.accent = name.to_owned();
-        self.save();
-    }
-
     pub fn collapsed(&self, mode: Mode) -> bool {
-        if mode == Mode::Read {
+        if self.narrow {
+            true
+        } else if mode == Mode::Read {
             !self.settings.read_expanded
         } else {
             self.settings.collapsed
@@ -754,6 +771,14 @@ impl Ribbon {
     }
 
     pub fn toggle_collapsed(&mut self, mode: Mode) {
+        // Membentangkan di jendela sempit: berlaku sampai lebar jendela berganti golongan.
+        if self.narrow {
+            self.narrow = false;
+            self.settings.collapsed = false;
+            self.settings.read_expanded = true;
+            self.open = None;
+            return;
+        }
         if mode == Mode::Read {
             self.settings.read_expanded = !self.settings.read_expanded;
         } else {
@@ -919,7 +944,8 @@ impl Viewer {
             Mode::Read => Tab::Home,
             Mode::Edit => Tab::Pages,
             Mode::Engineering => match self.tab {
-                PanelTab::Takeoff | PanelTab::Test => Tab::Takeoff,
+                PanelTab::Takeoff => Tab::Takeoff,
+                PanelTab::Test => Tab::Test,
                 PanelTab::Progress => Tab::Progress,
             },
         })
@@ -944,9 +970,11 @@ impl Viewer {
         match tab {
             Tab::Takeoff => self.show_tab(PanelTab::Takeoff),
             Tab::Progress => self.show_tab(PanelTab::Progress),
+            Tab::Test => self.show_tab(PanelTab::Test),
             _ => {}
         }
-        self.ribbon.other = (!matches!(tab, Tab::Takeoff | Tab::Progress)).then_some(tab);
+        self.ribbon.other =
+            (!matches!(tab, Tab::Takeoff | Tab::Progress | Tab::Test)).then_some(tab);
     }
 
     fn item_active(&self, item: &Item) -> bool {
@@ -954,7 +982,7 @@ impl Viewer {
             Act::Do(Action::ActiveStage) => self.marks.active.is_some(),
             Act::Do(action) => self.is_active(Some(action)),
             Act::Until => self.marks.until.is_some(),
-            Act::Display | Act::Accent | Act::Soon => false,
+            Act::Display | Act::Soon => false,
         }
     }
 
@@ -976,9 +1004,6 @@ impl Viewer {
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show(|ui| self.view_menu(ui));
             }
-            Act::Accent => {
-                egui::Popup::menu(response).show(|ui| self.accent_menu(ui));
-            }
             Act::Soon => {
                 response
                     .clone()
@@ -986,38 +1011,6 @@ impl Viewer {
             }
         }
         false
-    }
-
-    fn accent_menu(&mut self, ui: &mut Ui) {
-        ui.set_width(160.0);
-        let current = theme::accent_name(ui.ctx());
-        let mut chosen = None;
-        for name in theme::accent_names() {
-            let (rect, response) = ui.allocate_exact_size(vec2(160.0, 28.0), Sense::click());
-            let label = format!("Aksen {name}");
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::Button, true, name == current, &label)
-            });
-            let tint = surface(ui, rect, &response, name == current, true);
-            let dot = pos2(rect.left() + 14.0, rect.center().y);
-            ui.painter()
-                .circle_filled(dot, 7.0, theme::accent_swatch(ui.ctx(), name));
-            ui.painter().text(
-                pos2(rect.left() + 30.0, rect.center().y),
-                Align2::LEFT_CENTER,
-                name,
-                theme::body(12.0),
-                tint,
-            );
-            if response.clicked() {
-                chosen = Some(name);
-            }
-        }
-        if let Some(name) = chosen {
-            theme::set_accent(ui.ctx(), name);
-            self.ribbon.set_accent(name);
-            ui.close();
-        }
     }
 
     /// Klik kanan: tambah atau buang dari akses cepat.
@@ -1089,10 +1082,11 @@ impl Viewer {
     fn ribbon_tabs(&mut self, ui: &mut Ui, area: Rect) {
         let t = palette(ui.ctx());
         let current = self.ribbon_tab();
-        let mut x = area.left() + tokens::SPACE_3;
+        let list = tabs(self.mode);
+        let mut x = area.center().x - TAB_WIDTH * list.len() as f32 / 2.0;
         let (mut chosen, mut toggle) = (None, false);
-        for &(tab, name) in tabs(self.mode) {
-            let width = text_width(ui, name, 12.5) + 18.0;
+        for &(tab, name) in list {
+            let width = TAB_WIDTH;
             let rect = Rect::from_min_size(pos2(x, area.top()), vec2(width, area.height()));
             let response = ui.interact(
                 rect,
@@ -1132,7 +1126,7 @@ impl Viewer {
             } else if response.clicked() {
                 chosen = Some(tab);
             }
-            x += width + 6.0;
+            x += width;
         }
         let side = Rect::from_center_size(
             pos2(area.right() - 24.0, area.center().y),
@@ -1178,13 +1172,36 @@ impl Viewer {
             .id_salt("ribbon-penuh")
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
             .show(&mut inner, |ui| {
-                let origin = ui.cursor().min;
-                let mut x = origin.x + 4.0;
-                for group in groups_for(self.mode, tab) {
+                let mut origin = ui.cursor().min;
+                let list = groups_for(self.mode, tab);
+                let columns = |ui: &Ui, group: &Group| -> Vec<f32> {
+                    group
+                        .small
+                        .chunks(3)
+                        .map(|c| {
+                            c.iter()
+                                .map(|i| text_width(ui, i.label, 11.5))
+                                .fold(40.0, f32::max)
+                                + 36.0
+                        })
+                        .collect()
+                };
+                // Isi dipusatkan; bila lebih lebar dari jendela, mulai dari kiri dan bisa digulir.
+                let total: f32 = list
+                    .iter()
+                    .map(|g| {
+                        14.0 + 64.0 * g.big.len() as f32
+                            + columns(ui, g).iter().map(|w| w + 4.0).sum::<f32>()
+                    })
+                    .sum();
+                let spare = (area.width() - total) / 2.0;
+                let mut x = origin.x + spare.max(4.0);
+                origin.x = x - 4.0;
+                for group in list {
                     let start = x;
                     x += 6.0;
                     for item in &group.big {
-                        let rect = Rect::from_min_size(pos2(x, origin.y + 4.0), vec2(62.0, 68.0));
+                        let rect = Rect::from_min_size(pos2(x, origin.y + 6.0), vec2(62.0, 84.0));
                         let enabled = item.act != Act::Soon;
                         let active = self.item_active(item);
                         let response = big_button(ui, rect, item, active, enabled);
@@ -1192,16 +1209,14 @@ impl Viewer {
                         self.item_response(&response, item);
                         x += 64.0;
                     }
-                    for column in group.small.chunks(3) {
-                        let width = column
-                            .iter()
-                            .map(|i| text_width(ui, i.label, 11.5))
-                            .fold(40.0, f32::max)
-                            + 36.0;
+                    let widths = columns(ui, &group);
+                    for (column, &width) in group.small.chunks(3).zip(&widths) {
+                        // Kolom berisi 1 atau 2 tombol dipusatkan tegak.
+                        let top = origin.y + 6.0 + (3 - column.len()) as f32 * 14.0;
                         for (row, item) in column.iter().enumerate() {
                             let rect = Rect::from_min_size(
-                                pos2(x, origin.y + 4.0 + row as f32 * 23.0),
-                                vec2(width, 22.0),
+                                pos2(x, top + row as f32 * 28.0),
+                                vec2(width, 27.0),
                             );
                             let enabled = item.act != Act::Soon;
                             let active = self.item_active(item);
@@ -1213,7 +1228,7 @@ impl Viewer {
                     }
                     x += 4.0;
                     ui.painter().text(
-                        pos2((start + x) / 2.0, origin.y + 83.0),
+                        pos2((start + x) / 2.0, origin.y + 101.0),
                         Align2::CENTER_CENTER,
                         group.title,
                         theme::body(10.5),
@@ -1221,7 +1236,7 @@ impl Viewer {
                     );
                     ui.painter().vline(
                         x,
-                        origin.y + 8.0..=origin.y + 86.0,
+                        origin.y + 8.0..=origin.y + 104.0,
                         Stroke::new(1.0, color(t.line)),
                     );
                     x += 2.0;
