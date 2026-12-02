@@ -849,7 +849,7 @@ fn settings_fields(ui: &mut Ui, form: &mut SettingsForm) {
         if let Some(i) = remove {
             settings.statuses.remove(i);
         }
-        if dialog::button(ui, Button::Plain, "Tambah status").clicked() {
+        if dialog::wide_button(ui, Button::Plain, "Tambah status", ui.available_width()).clicked() {
             settings.statuses.push(Status {
                 name: String::new(),
                 color: "#0a84ff".into(),
@@ -892,7 +892,7 @@ fn settings_fields(ui: &mut Ui, form: &mut SettingsForm) {
             form.options.remove(i);
         }
     }
-    if dialog::button(ui, Button::Plain, "Tambah parameter").clicked() {
+    if dialog::wide_button(ui, Button::Plain, "Tambah parameter", ui.available_width()).clicked() {
         settings.params.push(Param::default());
         form.options.push(String::new());
     }

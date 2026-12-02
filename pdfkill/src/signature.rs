@@ -386,7 +386,8 @@ impl Viewer {
                     }
                 }
                 Tab::File => {
-                    if dialog::button(ui, Button::Plain, "Pilih gambar…").clicked()
+                    if dialog::wide_button(ui, Button::Plain, "Pilih gambar…", ui.available_width())
+                        .clicked()
                         && let Some(path) = rfd::FileDialog::new()
                             .add_filter("Gambar", &["png", "jpg", "jpeg"])
                             .pick_file()

@@ -297,10 +297,7 @@ impl Viewer {
                 .as_ref()
                 .map_or("Mengikuti Windows".to_owned(), |f| f.display().to_string());
             dialog::caption(ui, &format!("Folder bawaan: {shown}"));
-            ui.horizontal(|ui| {
-                pick = dialog::button(ui, Button::Plain, "Pilih folder…").clicked();
-                clear = dialog::button(ui, Button::Plain, "Kosongkan").clicked();
-            });
+            (pick, clear) = dialog::pair_plain(ui, ("Pilih folder…", true), ("Kosongkan", true));
             dialog::footer(
                 ui,
                 |_| {},

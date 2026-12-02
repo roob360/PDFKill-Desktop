@@ -356,7 +356,7 @@ impl Viewer {
         let (mut apply, mut cancel) = (false, false);
         let response = dialog::show(ctx, "komponen", Size::Medium, "Komponen item", |ui| {
             dialog::text(ui, "Satu baris satu komponen: nama; satuan; koefisien.");
-            dialog::caption(ui, "Kuantitas komponen = kuantitas akhir item × koefisien.");
+            dialog::text(ui, "Kuantitas komponen = kuantitas akhir item × koefisien.");
             ui.add(
                 egui::TextEdit::multiline(text)
                     .hint_text("Bata merah; bh; 70")

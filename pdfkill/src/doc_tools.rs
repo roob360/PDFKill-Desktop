@@ -638,16 +638,17 @@ impl Viewer {
                     dialog::wide_field(ui, value, "https://…");
                 }
                 Insert::Image => {
-                    ui.horizontal(|ui| {
-                        if dialog::button(ui, Button::Plain, "Pilih gambar…").clicked()
-                            && let Some(file) = rfd::FileDialog::new()
-                                .add_filter("Gambar", &["png", "jpg", "jpeg"])
-                                .pick_file()
-                        {
-                            *value = file.display().to_string();
-                        }
+                    let width = ui.available_width();
+                    if dialog::wide_button(ui, Button::Plain, "Pilih gambar…", width).clicked()
+                        && let Some(file) = rfd::FileDialog::new()
+                            .add_filter("Gambar", &["png", "jpg", "jpeg"])
+                            .pick_file()
+                    {
+                        *value = file.display().to_string();
+                    }
+                    if !value.is_empty() {
                         ui.add(egui::Label::new(value.as_str()).truncate());
-                    });
+                    }
                 }
             }
             for (label, slot) in [
