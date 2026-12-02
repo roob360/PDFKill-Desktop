@@ -115,6 +115,7 @@ icons! {
     Snap = "snap",
     Speaker = "speaker",
     SplitTag = "splittag",
+    StageTable = "stagetable",
     Stamp = "stamp",
     Swatch = "swatch",
     Ortho = "ortho",

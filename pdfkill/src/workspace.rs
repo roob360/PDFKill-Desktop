@@ -22,6 +22,8 @@ pub struct TabInfo {
 pub enum TabAction {
     Switch(usize),
     Close(usize),
+    /// Tutup semua tab lain yang tidak punya perubahan.
+    CloseOthers,
     New,
 }
 
@@ -129,6 +131,18 @@ impl eframe::App for Workspace {
                 }
             }
             Some(TabAction::New) => self.new_tab(&ctx),
+            Some(TabAction::CloseOthers) => {
+                let mut at = self.tabs.len();
+                while at > 0 {
+                    at -= 1;
+                    if at != self.active && !self.tabs[at].dirty() {
+                        self.tabs.remove(at);
+                        if at < self.active {
+                            self.active -= 1;
+                        }
+                    }
+                }
+            }
             None => {}
         }
         // Tab yang dokumennya baru ditutup hilang, kecuali satu-satunya.
@@ -164,9 +178,9 @@ impl Viewer {
                 continue;
             }
             let fill = if i == active {
-                color(t.surface_2)
+                color(t.accent_soft)
             } else {
-                egui::Color32::TRANSPARENT
+                color(t.surface_2)
             };
             let mut close = false;
             let mut pick = false;
@@ -181,6 +195,11 @@ impl Viewer {
                             format!("{name} ●")
                         } else {
                             name.clone()
+                        };
+                        let title = if i == active {
+                            egui::RichText::new(title).color(color(t.accent))
+                        } else {
+                            egui::RichText::new(title)
                         };
                         let label = ui.add(
                             egui::Label::new(title)
@@ -215,6 +234,11 @@ impl Viewer {
                         self.tab_action = Some(TabAction::Switch(i));
                         ui.close();
                     }
+                }
+                ui.separator();
+                if ui.button("Tutup tab lain").clicked() {
+                    self.tab_action = Some(TabAction::CloseOthers);
+                    ui.close();
                 }
             });
         }

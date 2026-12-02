@@ -448,7 +448,10 @@ fn groups(tab: Tab) -> Vec<Group> {
             group(
                 "Elemen",
                 Icon::Select,
-                vec![item(Icon::Select, "Pilih semua", Action::SelectMarks)],
+                vec![
+                    item(Icon::Select, "Pilih semua", Action::SelectMarks),
+                    item(Icon::StageTable, "Tabel tahap", Action::ProgressTable),
+                ],
                 vec![
                     item(
                         Icon::CalendarFilter,
@@ -456,7 +459,6 @@ fn groups(tab: Tab) -> Vec<Group> {
                         Action::SelectPending,
                     ),
                     item(Icon::Count, "Dari titik Hitung", Action::FromCount),
-                    item(Icon::CopyTable, "Tabel tahap", Action::ProgressTable),
                     item(Icon::Gear, "Ukuran penanda", Action::MarkSize),
                 ],
             ),
