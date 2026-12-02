@@ -54,6 +54,8 @@ pub enum Tool {
     Find,
     /// Kotak area yang dibaca di semua lembar.
     Zone,
+    /// Titik yang sama di gambar lama lalu baru: menyejajarkan tumpukan revisi.
+    Align,
 }
 
 impl Tool {
@@ -95,6 +97,7 @@ impl Tool {
             Tool::Rectify => Some(4),
             Tool::Find => Some(2),
             Tool::Zone => Some(2),
+            Tool::Align => Some(2),
             Tool::Mark(mark) => mark.clicks(),
             _ => None,
         }
@@ -122,6 +125,7 @@ impl Tool {
             Tool::Rectify => "Koreksi perspektif",
             Tool::Find => "Cari simbol",
             Tool::Zone => "Baca area",
+            Tool::Align => "Titik acuan revisi",
         }
     }
 
@@ -132,6 +136,7 @@ impl Tool {
             Tool::Zone => {
                 "Klik dua sudut kotak di sekitar tulisan (skala, nomor, atau judul gambar)"
             }
+            Tool::Align => "Klik satu titik di gambar LAMA, lalu titik yang sama di gambar BARU",
             Tool::Find => "Klik dua sudut kotak yang pas di sekitar SATU simbol contoh",
             Tool::Rectify => {
                 "Klik empat sudut persegi panjang: kiri atas, kanan atas, kanan bawah, kiri bawah"
@@ -667,6 +672,18 @@ impl Viewer {
         if tool == Tool::Coordinate {
             self.drawing.points.clear();
             self.open_coordinate(page, p);
+        } else if tool == Tool::Align {
+            let (old, new) = (self.drawing.points[0], self.drawing.points[1]);
+            self.drawing.points.clear();
+            if let Some(stack) = &mut self.overlay {
+                stack.shift = (
+                    (new[0] - old[0]).round() as i32,
+                    (new[1] - old[1]).round() as i32,
+                );
+                let note = format!("Geser {}, {}", stack.shift.0, stack.shift.1);
+                self.toast(format!("Disejajarkan: {note}"), false);
+            }
+            self.set_tool(Tool::Select);
         } else if tool == Tool::Zone {
             let (a, b) = (self.drawing.points[0], self.drawing.points[1]);
             self.drawing.points.clear();

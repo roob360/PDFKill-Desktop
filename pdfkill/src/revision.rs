@@ -254,7 +254,7 @@ impl Viewer {
         }
         let page = self.page_at(self.center.1);
         let at = pos2(canvas.center().x, canvas.top() + 10.0);
-        let (mut close, mut take) = (false, false);
+        let (mut close, mut take, mut align) = (false, false, false);
         let mut nudge = (0, 0);
         let mut turn = 0_i64;
         if !ui.ctx().egui_wants_keyboard_input() && !self.dialogs.any_open() {
@@ -301,6 +301,10 @@ impl Viewer {
                         ui.separator();
                         ui.label(format!("Geser {}, {}", stack.shift.0, stack.shift.1))
                             .on_hover_text("Tombol panah; Shift = 10 kali");
+                        align = ui
+                            .button("Titik acuan")
+                            .on_hover_text("Klik satu titik di gambar lama, lalu titik yang sama di gambar baru")
+                            .clicked();
                         if stack.takeoff.is_some() {
                             take = ui.button("Bawa pengukuran").clicked();
                         }
@@ -322,6 +326,13 @@ impl Viewer {
                 n => format!("{n} ukuran dibawa ke halaman {}", page + 1),
             };
             self.toast(text, count > 0);
+        }
+        if align {
+            self.toast(
+                "Klik satu titik di gambar LAMA, lalu titik yang sama di gambar BARU".into(),
+                false,
+            );
+            self.set_tool(crate::measure::Tool::Align);
         }
         if close {
             self.overlay = None;
