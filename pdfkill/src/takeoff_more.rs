@@ -306,9 +306,9 @@ impl Viewer {
         let (mut apply, mut cancel) = (false, false);
         let response = dialog::show(ctx, "region", Size::Small, "Region berskala", |ui| {
             dialog::text(ui, "Ukuran di dalam kotak ini memakai skalanya sendiri.");
-            ui.label("Nama");
+            dialog::text(ui, "Nama");
             dialog::wide_field(ui, name, "mis. Detail A");
-            ui.label("Skala");
+            dialog::text(ui, "Skala");
             let field = dialog::wide_field(ui, ratio, "1:20");
             apply |= dialog::enter(ui);
             dialog::autofocus(ui, &field);
@@ -418,14 +418,19 @@ impl Viewer {
                 .show(ui, |ui| {
                     for (i, entry) in entries.iter().enumerate() {
                         ui.horizontal(|ui| {
-                            if dialog::row_button(ui, "Pakai", true).clicked() {
-                                chosen = Some(i);
-                            }
-                            if dialog::row_button(ui, "Buang", true).clicked() {
-                                removed = Some(i);
-                            }
                             let name = entry["name"].as_str().unwrap_or("?");
                             ui.add(egui::Label::new(name).truncate());
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if dialog::row_button(ui, "Pakai", true).clicked() {
+                                        chosen = Some(i);
+                                    }
+                                    if dialog::row_button(ui, "Buang", true).clicked() {
+                                        removed = Some(i);
+                                    }
+                                },
+                            );
                         });
                     }
                 });

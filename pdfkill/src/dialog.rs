@@ -121,9 +121,22 @@ pub fn note_box(ui: &mut Ui, text: &str) {
         });
 }
 
+/// Banner peringatan desain: latar `warning_soft`, titik `warning`, tulisan `warning_text`.
 pub fn warning(ui: &mut Ui, text: &str) {
-    let tint = color(palette(ui.ctx()).warning);
-    ui.label(RichText::new(text).color(tint));
+    let t = palette(ui.ctx());
+    egui::Frame::new()
+        .fill(color(t.warning_soft))
+        .corner_radius(CornerRadius::same(tokens::RADIUS_CONTROL as u8))
+        .inner_margin(tokens::SPACE_3)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                let (dot, _) = ui.allocate_exact_size(vec2(8.0, 16.0), egui::Sense::hover());
+                ui.painter()
+                    .circle_filled(dot.center(), 4.0, color(t.warning));
+                ui.add(egui::Label::new(RichText::new(text).color(color(t.warning_text))).wrap());
+            });
+        });
 }
 
 /// Pesan galat isian; tidak memakan tempat bila kosong.

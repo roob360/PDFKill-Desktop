@@ -164,7 +164,7 @@ impl Viewer {
         let summary = project.takeoff.coord_summary();
         let (mut apply, mut cancel, mut removed, mut clear) = (false, false, None, false);
         let response = dialog::show(ctx, "titik-acuan", Size::Medium, "Titik acuan", |ui| {
-            ui.label("Sistem koordinat");
+            dialog::text(ui, "Sistem koordinat");
             dialog::choices(
                 ui,
                 &mut system.utm,
@@ -176,11 +176,11 @@ impl Viewer {
                     &mut system.south,
                     &[(true, "Selatan"), (false, "Utara")],
                 );
-                ui.label("Zona UTM (Indonesia 46 sampai 54)");
+                dialog::text(ui, "Zona UTM (Indonesia 46 sampai 54)");
                 dialog::wide_field(ui, zone, "mis. 49");
                 system.zone = zone.trim().parse().ok();
             }
-            ui.label("Urutan isian");
+            dialog::text(ui, "Urutan isian");
             dialog::choices(
                 ui,
                 &mut system.enz,
@@ -205,10 +205,10 @@ impl Viewer {
                     format_number(n, 3),
                     format_number(e, 3)
                 );
-                dialog::caption(ui, &here);
+                dialog::text(ui, &here);
                 if refs.len() > 2 {
                     let rms = format!("Selisih rata-rata {} m", format_number(fit.rms, 3));
-                    dialog::caption(ui, &rms);
+                    dialog::text(ui, &rms);
                 }
             }
             if !summary.is_empty() {
@@ -216,7 +216,7 @@ impl Viewer {
                     .iter()
                     .map(|(p, n)| format!("hal. {} ({n} titik)", p + 1))
                     .collect();
-                dialog::caption(ui, &format!("Acuan di dokumen: {}", list.join(", ")));
+                dialog::text(ui, &format!("Acuan di dokumen: {}", list.join(", ")));
             }
             if !refs.is_empty()
                 && dialog::row_button(ui, "Hapus semua acuan halaman ini", true).clicked()
@@ -225,14 +225,16 @@ impl Viewer {
             }
             for r in &refs {
                 ui.horizontal(|ui| {
-                    if dialog::row_button(ui, "Buang", true).clicked() {
-                        removed = Some(r.id);
-                    }
                     ui.label(format!(
                         "N {}  E {}",
                         format_number(r.n, 3),
                         format_number(r.e, 3)
                     ));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if dialog::row_button(ui, "Buang", true).clicked() {
+                            removed = Some(r.id);
+                        }
+                    });
                 });
             }
             dialog::footer(

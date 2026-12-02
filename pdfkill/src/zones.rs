@@ -180,7 +180,7 @@ impl Viewer {
                             ui,
                             "Posisi area dipakai di lembar lain sebagai pecahan ukuran halaman; teks dibaca dari PDF (halaman pindaian belum terbaca).",
                         );
-                        ui.label("Isi area");
+                        dialog::text(ui, "Isi area");
                         dialog::choices(
                             ui,
                             kind,
@@ -190,7 +190,7 @@ impl Viewer {
                                 (Kind::Title, "Judul"),
                             ],
                         );
-                        ui.label("Baca di");
+                        dialog::text(ui, "Baca di");
                         dialog::choices(
                             ui,
                             all,

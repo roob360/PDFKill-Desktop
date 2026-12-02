@@ -313,10 +313,10 @@ impl Viewer {
                     });
                 }
                 ui.add_space(crate::theme::tokens::SPACE_2);
-                dialog::caption(ui, &format!("Volume galian {} m³", fmt(cut)));
-                dialog::caption(ui, &format!("Volume timbunan {} m³", fmt(fill)));
+                dialog::text(ui, &format!("Volume galian {} m³", fmt(cut)));
+                dialog::text(ui, &format!("Volume timbunan {} m³", fmt(fill)));
                 let net = cut - fill;
-                dialog::caption(
+                dialog::text(
                     ui,
                     &if net.abs() < 0.005 {
                         "Selisih: seimbang".to_owned()

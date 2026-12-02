@@ -721,28 +721,38 @@ impl Viewer {
                 .show(ui, |ui| {
                     for (keys, what) in SHORTCUTS {
                         ui.horizontal(|ui| {
-                            ui.add_sized([130.0, 18.0], egui::Label::new(keys));
-                            dialog::text(ui, what);
+                            ui.label(what);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    dialog::text(ui, keys);
+                                },
+                            );
                         });
                     }
                     ui.add_space(crate::theme::tokens::SPACE_2);
                     ui.strong("Huruf alat Engineering (klik untuk mengubah)");
                     for (index, (_, label, _, _)) in crate::keymap::TOOLS.iter().enumerate() {
                         ui.horizontal(|ui| {
-                            let name = if capture == Some(index) {
-                                "tekan huruf…".to_owned()
-                            } else {
-                                crate::keymap::key_of(&self.ribbon.settings, index)
-                                    .name()
-                                    .to_owned()
-                            };
-                            if ui
-                                .add_sized([130.0, 22.0], egui::Button::new(name))
-                                .clicked()
-                            {
-                                start = Some(index);
-                            }
                             dialog::text(ui, label);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let name = if capture == Some(index) {
+                                        "tekan huruf…".to_owned()
+                                    } else {
+                                        crate::keymap::key_of(&self.ribbon.settings, index)
+                                            .name()
+                                            .to_owned()
+                                    };
+                                    if ui
+                                        .add_sized([130.0, 22.0], egui::Button::new(name))
+                                        .clicked()
+                                    {
+                                        start = Some(index);
+                                    }
+                                },
+                            );
                         });
                     }
                 });

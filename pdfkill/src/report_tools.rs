@@ -261,14 +261,9 @@ impl Viewer {
                 &format!("Total tersimpan: Rp {}", rab::rupiah(built.rounded)),
             );
             dialog::error(ui, error);
-            dialog::footer(
-                ui,
-                |ui| export = dialog::button(ui, Button::Plain, "Ekspor Excel").clicked(),
-                |ui| {
-                    save = dialog::button(ui, Button::Primary, "Simpan").clicked();
-                    cancel = dialog::button(ui, Button::Text, "Batal").clicked();
-                },
-            );
+            let width = ui.available_width();
+            export = dialog::wide_button(ui, Button::Plain, "Ekspor Excel", width).clicked();
+            (cancel, save) = dialog::actions(ui, "Batal", ("Simpan", true));
         });
         if cancel || response.should_close() {
             return false;

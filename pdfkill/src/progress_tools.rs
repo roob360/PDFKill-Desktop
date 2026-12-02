@@ -277,7 +277,7 @@ impl Viewer {
             dialog::text(ui, &format!("{selected} penanda terpilih."));
             let error = match &mut form {
                 ProgressForm::Split { gap, error } => {
-                    ui.label("Jarak antar sisi");
+                    dialog::text(ui, "Jarak antar sisi");
                     let field = dialog::wide_field(ui, gap, "mis. 15 cm");
                     dialog::autofocus(ui, &field);
                     error
@@ -287,9 +287,9 @@ impl Viewer {
                     width,
                     error,
                 } => {
-                    ui.label("Setengah lebar titik (kosong = tetap)");
+                    dialog::text(ui, "Setengah lebar titik (kosong = tetap)");
                     dialog::wide_field(ui, radius, "mis. 4");
-                    ui.label("Tebal garis (kosong = tetap)");
+                    dialog::text(ui, "Tebal garis (kosong = tetap)");
                     dialog::wide_field(ui, width, "mis. 3");
                     error
                 }
