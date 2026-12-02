@@ -47,6 +47,7 @@ mod print_dialog;
 mod probe;
 mod progress;
 mod progress_dialog;
+mod progress_table;
 mod progress_tools;
 mod progress_view;
 mod project;

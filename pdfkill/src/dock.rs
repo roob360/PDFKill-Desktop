@@ -56,6 +56,7 @@ pub enum Action {
     PageInsert,
     PageCrop,
     PageLevel,
+    ProgressTable,
     Slope,
     Earthwork,
     SplitByTag,
@@ -484,6 +485,7 @@ impl Viewer {
             Action::Earthwork => self.open_app_form(crate::app_extra::AppForm::Earthwork {
                 message: String::new(),
             }),
+            Action::ProgressTable => self.open_progress_table(),
             Action::PageLevel => self.open_page_tool(PageOp::Level),
             Action::PageSlice => self.open_page_tool(PageOp::Slice),
             Action::MapSelect => self.mapping_tool(None),

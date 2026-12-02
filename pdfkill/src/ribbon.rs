@@ -456,6 +456,7 @@ fn groups(tab: Tab) -> Vec<Group> {
                         Action::SelectPending,
                     ),
                     item(Icon::Count, "Dari titik Hitung", Action::FromCount),
+                    item(Icon::CopyTable, "Tabel tahap", Action::ProgressTable),
                     item(Icon::Gear, "Ukuran penanda", Action::MarkSize),
                 ],
             ),
