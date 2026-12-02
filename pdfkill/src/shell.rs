@@ -351,6 +351,8 @@ impl Viewer {
             if menu_row(ui, Icon::Info, "Laporkan masalah", "", false, true) {
                 self.open_app_form(AppForm::Report {
                     note: String::new(),
+                    log: true,
+                    show: false,
                 });
             }
             if menu_row(ui, Icon::Info, "Tentang", "", false, true) {

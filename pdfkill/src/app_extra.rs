@@ -52,6 +52,10 @@ pub enum AppForm {
     /// Laporkan masalah: catatan pemilik; laporan hanya berisi data teknis, tanpa isi dokumen.
     Report {
         note: String,
+        /// Sertakan data teknis aplikasi.
+        log: bool,
+        /// Tampilkan data teknis itu.
+        show: bool,
     },
     Print(Box<crate::print_dialog::PrintForm>),
 }
@@ -390,7 +394,7 @@ impl Viewer {
             AppForm::Sign(form) => self.sign_form(ctx, form),
             AppForm::Align(form) => self.align_form(ctx, form),
             AppForm::ProgressTable(form) => self.progress_table_form(ctx, form),
-            AppForm::Report { note } => self.report_form(ctx, note),
+            AppForm::Report { note, log, show } => self.report_form(ctx, note, log, show),
             AppForm::Print(print) => self.print_form(ctx, print),
         };
         // Dialog lain bisa dibuka dari dalam dialog ini.
@@ -535,52 +539,65 @@ Catatan:
         )
     }
 
-    fn report_form(&mut self, ctx: &egui::Context, note: &mut String) -> bool {
-        let (mut copy, mut save, mut close) = (false, false, false);
-        let preview = self.report_text(note);
+    fn report_form(
+        &mut self,
+        ctx: &egui::Context,
+        note: &mut String,
+        log: &mut bool,
+        show: &mut bool,
+    ) -> bool {
+        let (mut copy, mut close) = (false, false);
+        let technical = self.report_text("");
         let response = dialog::show(
             ctx,
             "laporkan-masalah",
             Size::Medium,
             "Laporkan masalah",
             |ui| {
-                dialog::text(ui, "Ceritakan apa yang terjadi dan apa yang Anda harapkan.");
+                dialog::text(
+                    ui,
+                    "Ceritakan yang terjadi. Isi dokumen tidak pernah ikut dikirim.",
+                );
                 ui.add(
                     egui::TextEdit::multiline(note)
+                        .hint_text("Apa yang sedang Anda lakukan saat masalah muncul?")
                         .desired_rows(4)
                         .desired_width(f32::INFINITY),
                 );
-                dialog::caption(
+                dialog::check(ui, log, "Sertakan log aplikasi (tanpa isi dokumen)");
+                if dialog::wide_button(
                     ui,
-                    "Laporan hanya memuat data teknis di bawah; tanpa nama berkas, jalur, atau isi dokumen.",
-                );
-                egui::ScrollArea::vertical()
-                    .max_height(120.0)
-                    .show(ui, |ui| dialog::caption(ui, &preview));
-                dialog::footer(
-                    ui,
-                    |ui| save = dialog::button(ui, Button::Plain, "Simpan…").clicked(),
-                    |ui| {
-                        copy = dialog::button(ui, Button::Primary, "Salin laporan").clicked();
-                        close = dialog::button(ui, Button::Text, "Tutup").clicked();
+                    Button::Plain,
+                    if *show {
+                        "Sembunyikan log"
+                    } else {
+                        "Lihat log"
                     },
-                );
+                    ui.available_width(),
+                )
+                .clicked()
+                {
+                    *show = !*show;
+                }
+                if *show {
+                    egui::ScrollArea::vertical()
+                        .max_height(120.0)
+                        .show(ui, |ui| dialog::caption(ui, &technical));
+                }
+                let (no, yes) = dialog::actions(ui, "Batal", ("Salin laporan", true));
+                close = no;
+                copy = yes;
             },
         );
         if copy {
-            ctx.copy_text(preview.clone());
-            self.toast("Laporan disalin; tempel ke pesan Anda".into(), false);
-        }
-        if save
-            && let Some(path) = rfd::FileDialog::new()
-                .set_file_name("laporan-pdfkill.txt")
-                .save_file()
-        {
-            let note = match std::fs::write(&path, &preview) {
-                Ok(()) => "Laporan disimpan".to_owned(),
-                Err(e) => format!("Tidak bisa menulis: {e}"),
+            let text = if *log {
+                self.report_text(note)
+            } else {
+                note.trim().to_owned()
             };
-            self.toast(note, false);
+            ctx.copy_text(text);
+            self.toast("Laporan disalin; tempel ke pesan Anda".into(), false);
+            return false;
         }
         !(close || response.should_close())
     }

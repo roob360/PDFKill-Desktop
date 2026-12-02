@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::dialog::{self, Kind as Button, Size};
 use crate::markup_view::MarkupTool;
 use crate::takeoff::Point;
+use crate::theme::tokens;
 use crate::viewer::Viewer;
 
 const PREFIX: &str = "data:image/png;base64,";
@@ -279,7 +280,6 @@ pub struct SignForm {
     strokes: Vec<Vec<[f32; 2]>>,
     typed: String,
     imported: Option<Raster>,
-    name: String,
     library: Vec<Sig>,
     message: String,
 }
@@ -307,7 +307,6 @@ impl Viewer {
             strokes: Vec::new(),
             typed: String::new(),
             imported: None,
-            name: String::new(),
             library: load_library(),
             message: String::new(),
         })));
@@ -321,31 +320,35 @@ impl Viewer {
     }
 
     pub(crate) fn sign_form(&mut self, ctx: &egui::Context, form: &mut SignForm) -> bool {
-        let (mut close, mut place, mut save) = (false, false, false);
+        let (mut close, mut place) = (false, false);
         let mut picked: Option<usize> = None;
         let mut removed: Option<usize> = None;
         let response = dialog::show(ctx, "tanda-tangan", Size::Medium, "Tanda tangan", |ui| {
-            ui.horizontal(|ui| {
-                for (tab, label) in [
+            let before = form.tab;
+            dialog::choices(
+                ui,
+                &mut form.tab,
+                &[
                     (Tab::Draw, "Gambar"),
                     (Tab::Type, "Ketik"),
                     (Tab::File, "Dari berkas"),
-                ] {
-                    if ui.selectable_label(form.tab == tab, label).clicked() {
-                        form.tab = tab;
-                        form.message.clear();
-                    }
-                }
-            });
+                ],
+            );
+            if before != form.tab {
+                form.message.clear();
+            }
             match form.tab {
                 Tab::Draw => {
-                    let (rect, response) = ui.allocate_exact_size(CANVAS, Sense::drag());
+                    let (rect, response) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), CANVAS.y),
+                        Sense::drag(),
+                    );
                     let painter = ui.painter_at(rect);
-                    painter.rect_filled(rect, 4.0, egui::Color32::WHITE);
+                    painter.rect_filled(rect, 8.0, egui::Color32::WHITE);
                     painter.rect_stroke(
                         rect,
-                        4.0,
-                        Stroke::new(1.0, egui::Color32::GRAY),
+                        8.0,
+                        Stroke::new(1.0, egui::Color32::from_gray(0xd8)),
                         egui::StrokeKind::Inside,
                     );
                     if let Some(p) = response.interact_pointer_pos() {
@@ -358,13 +361,6 @@ impl Viewer {
                             s.push(at);
                         }
                     }
-                    if response.clicked() {
-                        // Satu ketukan = satu titik.
-                        if let Some(p) = response.interact_pointer_pos() {
-                            form.strokes
-                                .push(vec![[p.x - rect.min.x, p.y - rect.min.y]]);
-                        }
-                    }
                     for s in &form.strokes {
                         let pts: Vec<Pos2> =
                             s.iter().map(|p| rect.min + Vec2::new(p[0], p[1])).collect();
@@ -373,12 +369,11 @@ impl Viewer {
                             Stroke::new(2.5, egui::Color32::from_rgb(0x11, 0x11, 0x11)),
                         ));
                     }
-                    ui.horizontal(|ui| {
-                        dialog::caption(ui, "Gambar dengan mouse atau pena.");
-                        if dialog::button(ui, Button::Text, "Hapus").clicked() {
-                            form.strokes.clear();
-                        }
-                    });
+                    if !form.strokes.is_empty()
+                        && dialog::button(ui, Button::Text, "Hapus gambar").clicked()
+                    {
+                        form.strokes.clear();
+                    }
                 }
                 Tab::Type => {
                     dialog::wide_field(ui, &mut form.typed, "Ketik nama atau paraf");
@@ -407,40 +402,41 @@ impl Viewer {
                             Err(e) => form.message = e,
                         }
                     }
-                    match &form.imported {
-                        Some(r) => dialog::caption(
-                            ui,
-                            &format!("Gambar {}×{} siap; latar putih dibuat bening.", r.w, r.h),
-                        ),
-                        None => dialog::caption(ui, "Foto tanda tangan di kertas putih juga bisa."),
+                    if let Some(r) = &form.imported {
+                        dialog::caption(ui, &format!("Gambar {}×{} siap.", r.w, r.h));
                     }
                 }
             }
+            dialog::caption(
+                ui,
+                "Latar putih dihapus otomatis untuk gambar PNG atau JPG.",
+            );
             if !form.message.is_empty() {
                 dialog::error(ui, &form.message);
             }
             if !form.library.is_empty() {
-                dialog::caption(ui, "Pustaka (klik untuk menempel)");
-                ui.horizontal_wrapped(|ui| {
-                    for (i, s) in form.library.iter().enumerate() {
-                        if ui.button(&s.name).clicked() {
-                            picked = Some(i);
-                        }
-                        if ui
-                            .small_button("✕")
-                            .on_hover_text("Hapus dari pustaka")
-                            .clicked()
-                        {
+                dialog::caption(ui, "Pustaka");
+                for (i, s) in form.library.iter().enumerate() {
+                    let row = ui.horizontal(|ui| {
+                        ui.set_min_height(tokens::CONTROL_MD);
+                        ui.label(&s.name);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if dialog::button(ui, Button::Text, "Pakai").clicked() {
+                                picked = Some(i);
+                            }
+                        });
+                    });
+                    row.response.context_menu(|ui| {
+                        if ui.button("Hapus dari pustaka").clicked() {
                             removed = Some(i);
+                            ui.close();
                         }
-                    }
-                });
+                    });
+                }
             }
-            dialog::wide_field(ui, &mut form.name, "Nama di pustaka (mis. Paraf)");
-            let (a, b) = dialog::pair_plain(ui, ("Simpan ke pustaka", true), ("Tutup", true));
-            save = a;
-            close = b;
-            place = dialog::button(ui, Button::Primary, "Tempel di halaman").clicked();
+            let (no, yes) = dialog::actions(ui, "Batal", ("Tempel di halaman", true));
+            close = no;
+            place = yes;
         });
         if let Some(i) = removed {
             form.library.remove(i);
@@ -451,33 +447,27 @@ impl Viewer {
             self.arm_sign(sig);
             return false;
         }
-        if save || place {
+        if place {
             match form
                 .current()
                 .ok_or("Belum ada tanda tangan".to_owned())
                 .and_then(|r| to_data_url(&r))
             {
                 Ok((png, w, h)) => {
-                    let name = if form.name.trim().is_empty() {
-                        format!("Tanda tangan {}", form.library.len() + 1)
-                    } else {
-                        form.name.trim().to_owned()
-                    };
+                    // Yang ditempel ikut tersimpan di pustaka (kecuali sudah ada).
+                    let name = format!("Tanda tangan {}", form.library.len() + 1);
                     let sig = Sig {
                         name,
                         png,
                         w: f64::from(w),
                         h: f64::from(h),
                     };
-                    if save {
+                    if !form.library.iter().any(|s| s.png == sig.png) {
                         add_to_library(&mut form.library, sig.clone());
                         save_library(&form.library);
-                        form.message = "Disimpan ke pustaka".into();
                     }
-                    if place {
-                        self.arm_sign(sig);
-                        return false;
-                    }
+                    self.arm_sign(sig);
+                    return false;
                 }
                 Err(e) => form.message = e,
             }

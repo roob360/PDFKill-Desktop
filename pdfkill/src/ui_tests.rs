@@ -1692,6 +1692,57 @@ fn foto_dialog() {
     }
 }
 
+/// Foto dialog baru sesi 02-12-2026 untuk dibandingkan dengan desain.
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_baru() {
+    use crate::app_extra::AppForm;
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let names = [
+        "laporkan",
+        "riwayat",
+        "tanda-tangan",
+        "galian",
+        "kemiringan",
+        "cetak",
+        "pintasan",
+        "panduan",
+    ];
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        for name in names {
+            let mut app = engineering();
+            app.ctx.set_theme(theme);
+            let v = viewer_mut(&mut app);
+            match name {
+                "laporkan" => v.open_app_form(AppForm::Report {
+                    note: String::new(),
+                    log: true,
+                    show: false,
+                }),
+                "riwayat" => v.open_app_form(AppForm::DetectHistory),
+                "tanda-tangan" => v.open_sign(),
+                "galian" => v.open_app_form(AppForm::Earthwork {
+                    message: String::new(),
+                }),
+                "kemiringan" => v.open_slope(0, [100.0, 100.0], [300.0, 100.0]),
+                "cetak" => v.open_print(),
+                "pintasan" => v.open_app_form(AppForm::Shortcuts),
+                _ => v.open_app_form(AppForm::Guide),
+            }
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_millis(30));
+                app.step();
+            }
+            let tone = format!("{theme:?}").to_lowercase();
+            app.render()
+                .expect("render")
+                .save(folder.join(format!("{name}-{tone}.png")))
+                .unwrap();
+        }
+    }
+}
+
 #[test]
 fn palette_focus_mode_zoom_and_text_grab() {
     let mut app = engineering();

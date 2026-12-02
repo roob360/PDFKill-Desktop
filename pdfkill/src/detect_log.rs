@@ -66,6 +66,9 @@ pub struct Found {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Run {
+    /// Tanggal pencarian (ISO); kosong pada catatan lama.
+    #[serde(default)]
+    pub date: String,
     pub item: u64,
     pub threshold: f64,
     pub template: Option<Packed>,
@@ -290,7 +293,10 @@ fn learn(
 
 impl Viewer {
     /// Catat pencarian yang baru diterima.
-    pub(crate) fn record_find(&mut self, run: Run) {
+    pub(crate) fn record_find(&mut self, mut run: Run) {
+        if run.date.is_empty() {
+            run.date = crate::progress_dialog::today();
+        }
         if let Some(project) = &mut self.project {
             let mut log = project.takeoff.detect_log();
             log.runs.push(run);
@@ -362,55 +368,56 @@ impl Viewer {
             .as_ref()
             .and_then(|p| p.takeoff.detect_log().calib);
         let count = |f: fn(&Verdict) -> usize| evaluated.iter().map(|(_, v)| f(v)).sum::<usize>();
-        let (kept, removed, manual) = (
+        let (_, removed, manual) = (
             count(|v| v.kept.len()),
             count(|v| v.removed.len()),
             count(|v| v.manual.len()),
         );
-        let (mut learn_now, mut reset, mut close) = (false, false, false);
+        let names: Vec<String> = evaluated
+            .iter()
+            .map(|(run, _)| {
+                self.project
+                    .as_ref()
+                    .and_then(|p| p.takeoff.item(run.item))
+                    .map_or_else(|| "Simbol".to_owned(), |i| i.name.clone())
+            })
+            .collect();
+        let (mut csv, mut reset, mut close) = (false, false, false);
         let response = dialog::show(
             ctx,
             "riwayat-cari-simbol",
             Size::Medium,
-            "Riwayat Cari simbol",
+            "Riwayat dan pelajari",
             |ui| {
                 if evaluated.is_empty() {
                     dialog::text(
                         ui,
                         "Belum ada pencarian yang tercatat. Riwayat terbentuk setelah Anda memakai Cari simbol.",
                     );
-                } else {
-                    let total = kept + removed;
-                    let pct = (kept * 100).checked_div(total).unwrap_or(100);
-                    dialog::text(
-                        ui,
-                        &format!(
-                            "{} pencarian, {total} simbol diterima: {kept} benar ({pct}%), {removed} salah (Anda hapus), {manual} terlewat (Anda tambah).",
-                            evaluated.len()
-                        ),
-                    );
-                    for (n, (run, v)) in evaluated.iter().enumerate().rev().take(6) {
-                        dialog::caption(
-                            ui,
-                            &format!(
-                                "{}. kemiripan {:.0}%, diterima {}, benar {}, salah {}, terlewat {}",
-                                n + 1,
-                                run.threshold * 100.0,
-                                run.found.len(),
-                                v.kept.len(),
-                                v.removed.len(),
-                                v.manual.len()
-                            ),
+                }
+                for (n, (run, v)) in evaluated.iter().enumerate().rev().take(6) {
+                    ui.horizontal(|ui| {
+                        ui.label(format!(
+                            "{} · {} diterima, {} ditolak",
+                            names[n],
+                            v.kept.len() + v.removed.len(),
+                            v.removed.len()
+                        ));
+                        ui.with_layout(
+                            eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+                            |ui| {
+                                ui.weak(short_date(&run.date));
+                            },
                         );
-                    }
+                    });
                 }
                 dialog::caption(
-                ui,
-                &calib.as_ref().map_or_else(
-                    || "Belum ada pelajaran. Pelajari memakai riwayat ini agar pencarian berikutnya di dokumen ini lebih tepat.".to_owned(),
-                    |c| format!("Pelajaran aktif: kemiripan awal {:.0}%, {} contoh, {} contoh salah.", c.threshold * 100.0, c.templates.len(), c.negatives.len()),
-                ),
-            );
+                    ui,
+                    &calib.as_ref().map_or_else(
+                        || "Pelajaran dipakai untuk pencarian berikutnya.".to_owned(),
+                        |c| format!("Pelajaran aktif: kemiripan awal {:.0}%, {} contoh, {} contoh salah. Dipakai untuk pencarian berikutnya.", c.threshold * 100.0, c.templates.len(), c.negatives.len()),
+                    ),
+                );
                 dialog::footer(
                     ui,
                     |ui| {
@@ -419,24 +426,62 @@ impl Viewer {
                         }
                     },
                     |ui| {
-                        ui.add_enabled_ui(removed + manual > 0, |ui| {
-                            learn_now = dialog::button(ui, Kind::Primary, "Pelajari").clicked();
-                        });
-                        close = dialog::button(ui, Kind::Text, "Tutup").clicked();
+                        // Tombol pertama berada paling kanan.
+                        close = dialog::button(ui, Kind::Primary, "Tutup").clicked();
+                        csv = dialog::button(ui, Kind::Plain, "Simpan CSV").clicked();
                     },
                 );
             },
         );
+        if csv {
+            let mut text = String::from(
+                "Pencarian,Tanggal,Diterima,Benar,Salah,Terlewat,Kemiripan
+",
+            );
+            for (n, (run, v)) in evaluated.iter().enumerate() {
+                text.push_str(&format!(
+                    "\"{}\",{},{},{},{},{},{:.0}%
+",
+                    names[n].replace('"', "\"\""),
+                    run.date,
+                    run.found.len(),
+                    v.kept.len(),
+                    v.removed.len(),
+                    v.manual.len(),
+                    run.threshold * 100.0
+                ));
+            }
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("CSV", &["csv"])
+                .set_file_name("riwayat-cari-simbol.csv")
+                .save_file()
+            {
+                match std::fs::write(&path, text) {
+                    Ok(()) => self.toast("Riwayat disimpan".into(), true),
+                    Err(e) => self.toast(format!("Gagal menyimpan: {e}"), false),
+                }
+            }
+        }
+        // Menutup riwayat memakai koreksi Anda untuk pencarian berikutnya.
+        if close && removed + manual > 0 {
+            self.start_learning(ctx);
+        }
         if reset && let Some(project) = &mut self.project {
             let mut log = project.takeoff.detect_log();
             log.calib = None;
             project.takeoff.set_detect_log(log);
             self.toast("Pelajaran dihapus".into(), false);
         }
-        if learn_now {
-            self.start_learning(ctx);
-        }
-        !(close || learn_now || response.should_close())
+        !(close || response.should_close())
+    }
+}
+
+/// "02/11" dari "2026-11-02"; kosong bila tidak ada.
+fn short_date(iso: &str) -> String {
+    if crate::progress::is_iso_date(iso) {
+        format!("{}/{}", &iso[8..10], &iso[5..7])
+    } else {
+        String::new()
     }
 }
 
@@ -458,6 +503,7 @@ mod tests {
     #[test]
     fn deleted_hits_are_wrong_and_extra_points_are_missed() {
         let run = Run {
+            date: String::new(),
             item: 1,
             threshold: 0.8,
             template: None,

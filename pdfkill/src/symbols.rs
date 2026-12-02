@@ -377,7 +377,7 @@ impl crate::viewer::Viewer {
                     })
                     .collect();
                 let count = centers.len();
-                let run = crate::detect_log::Run { item: 0, threshold, template: crate::detect_log::Packed::pack(&template, s), found };
+                let run = crate::detect_log::Run { date: String::new(), item: 0, threshold, template: crate::detect_log::Packed::pack(&template, s), found };
                 if let Ok(mut slot) = slot.lock() {
                     *slot = Some((page, crate::detect_log::Outcome { centers, run }));
                 }
