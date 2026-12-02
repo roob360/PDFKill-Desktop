@@ -161,6 +161,8 @@ pub struct Viewer {
     pub(crate) learn_slot: crate::detect_log::LearnSlot,
     /// Alat yang huruf pintasannya sedang diubah di dialog Pintasan.
     pub(crate) key_capture: Option<usize>,
+    /// Ukuran revisi yang terbawa ke area berubah: (halaman, titik pertama). Hanya sesi ini.
+    pub(crate) revision_flags: Vec<(usize, [f64; 2])>,
     pub(crate) find_request: Option<(usize, [f64; 2], [f64; 2])>,
     pub(crate) tag_review: Option<crate::tag_view::TagReview>,
     pub(crate) tag_settings: crate::tag_view::TagSettings,
@@ -278,6 +280,7 @@ impl Viewer {
             find_slot: Default::default(),
             learn_slot: Default::default(),
             key_capture: None,
+            revision_flags: Vec::new(),
             find_request: None,
             tag_review: None,
             tag_settings: Default::default(),
@@ -1170,6 +1173,7 @@ impl Viewer {
         self.draw_mapping(&painter, &projection, &(first..=last));
         self.draw_ocr(&painter, &projection, &(first..=last));
         self.draw_grid(&painter, &projection, &(first..=last));
+        self.draw_revision_flags(&painter, &projection, &(first..=last));
         self.draw_tags(&painter, &projection, &(first..=last));
         self.draw_xref(ui, &painter, &projection, &(first..=last));
         self.draw_vector(&painter, &projection, &(first..=last));

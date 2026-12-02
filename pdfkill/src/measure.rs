@@ -99,7 +99,7 @@ impl Tool {
             Tool::Rectify => Some(4),
             Tool::Find => Some(2),
             Tool::Zone => Some(2),
-            Tool::Align => Some(2),
+            Tool::Align => Some(4),
             Tool::Slope => Some(2),
             Tool::Mark(mark) => mark.clicks(),
             _ => None,
@@ -140,7 +140,9 @@ impl Tool {
             Tool::Zone => {
                 "Klik dua sudut kotak di sekitar tulisan (skala, nomor, atau judul gambar)"
             }
-            Tool::Align => "Klik satu titik di gambar LAMA, lalu titik yang sama di gambar BARU",
+            Tool::Align => {
+                "Klik satu titik di gambar LAMA, lalu titik yang sama di gambar BARU; pasangan kedua (opsional) menghitung skala dan putaran"
+            }
             Tool::Slope => "Klik dua titik, lalu isi elevasinya",
             Tool::Find => "Klik dua sudut kotak yang pas di sekitar SATU simbol contoh",
             Tool::Rectify => {
@@ -673,6 +675,10 @@ impl Viewer {
             return;
         }
         self.drawing.points.push(p);
+        if tool == Tool::Align && self.drawing.points.len() == 2 {
+            self.align_first_pair();
+            return;
+        }
         if tool.fixed_points() != Some(self.drawing.points.len()) {
             return;
         }
@@ -680,17 +686,7 @@ impl Viewer {
             self.drawing.points.clear();
             self.open_coordinate(page, p);
         } else if tool == Tool::Align {
-            let (old, new) = (self.drawing.points[0], self.drawing.points[1]);
-            self.drawing.points.clear();
-            if let Some(stack) = &mut self.overlay {
-                stack.shift = (
-                    (new[0] - old[0]).round() as i32,
-                    (new[1] - old[1]).round() as i32,
-                );
-                let note = format!("Geser {}, {}", stack.shift.0, stack.shift.1);
-                self.toast(format!("Disejajarkan: {note}"), false);
-            }
-            self.set_tool(Tool::Select);
+            self.open_align_pairs();
         } else if tool == Tool::Slope {
             let (a, b) = (self.drawing.points[0], self.drawing.points[1]);
             self.drawing.points.clear();
