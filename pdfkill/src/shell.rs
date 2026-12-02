@@ -362,6 +362,9 @@ impl Viewer {
             if menu_row(ui, Icon::Gear, "Pengaturan", "Ctrl ,", false, true) {
                 self.open_app_form(AppForm::Settings);
             }
+            if menu_row(ui, Icon::Search, "Riwayat Cari simbol", "", false, ready) {
+                self.open_app_form(AppForm::DetectHistory);
+            }
             if menu_row(ui, Icon::Info, "Panduan singkat", "", false, true) {
                 self.open_app_form(AppForm::Guide);
             }

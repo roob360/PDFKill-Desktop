@@ -10,6 +10,7 @@ mod commands;
 mod control;
 mod coords;
 mod deskew;
+mod detect_log;
 mod dialog;
 mod doc_ops;
 mod doc_tools;

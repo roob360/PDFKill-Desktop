@@ -157,7 +157,8 @@ pub struct Viewer {
     pub(crate) vector_slot: crate::vector_view::Slot,
     pub(crate) raster_shown: bool,
     pub(crate) tag_slot: crate::tag_view::Slot,
-    pub(crate) find_slot: crate::symbols::Slot,
+    pub(crate) find_slot: crate::detect_log::Slot,
+    pub(crate) learn_slot: crate::detect_log::LearnSlot,
     pub(crate) find_request: Option<(usize, [f64; 2], [f64; 2])>,
     pub(crate) tag_review: Option<crate::tag_view::TagReview>,
     pub(crate) tag_settings: crate::tag_view::TagSettings,
@@ -273,6 +274,7 @@ impl Viewer {
             raster_shown: true,
             tag_slot: Default::default(),
             find_slot: Default::default(),
+            learn_slot: Default::default(),
             find_request: None,
             tag_review: None,
             tag_settings: Default::default(),
@@ -1259,6 +1261,7 @@ impl Viewer {
         self.lembar_dialog(&ctx);
         self.run_find(&ctx);
         self.take_find_result();
+        self.take_learn_result();
         self.tag_dialog(&ctx);
         self.answer_control(&ctx);
         self.guard_quit(&ctx);

@@ -155,6 +155,7 @@ pub struct Hit {
     pub y: f64,
     pub w: f64,
     pub h: f64,
+    pub score: f64,
 }
 
 struct Found {
@@ -306,11 +307,10 @@ pub fn find_matches(
             y: (c.y * f) as f64,
             w: c.ow as f64,
             h: c.oh as f64,
+            score: c.score,
         })
         .collect())
 }
-
-pub type Slot = std::sync::Arc<std::sync::Mutex<Option<(usize, Vec<[f64; 2]>)>>>;
 
 impl crate::viewer::Viewer {
     /// Cari semua simbol serupa kotak contoh (titik halaman) di halaman itu, di utas lain.
@@ -322,6 +322,7 @@ impl crate::viewer::Viewer {
             return;
         };
         let pdf = project.pdf.clone();
+        let calib = project.takeoff.detect_log().calib;
         let (slot, ctx) = (self.find_slot.clone(), ctx.clone());
         self.start_task(move || {
             crate::background::Task::spawn("Mencari simbol serupa", 100, ctx, move |progress| {
@@ -337,37 +338,71 @@ impl crate::viewer::Viewer {
                 if template.w > 400 || template.h > 400 {
                     return Err("Kotak contoh terlalu besar. Tarik kotak yang pas di sekitar satu elemen.".into());
                 }
+                let threshold = calib.as_ref().map_or(0.8, |c| c.threshold);
+                // shortcut: contoh pelajaran hanya dipakai bila skala render sama (+-15%), kalau tidak dilewati.
+                let usable = |list: &[crate::detect_log::Packed]| -> Vec<Img> {
+                    list.iter().filter(|p| (p.scale / s - 1.0).abs() < 0.15).filter_map(|p| p.unpack()).collect()
+                };
+                let mut templates = vec![template.clone()];
+                if let Some(c) = &calib {
+                    templates.extend(usable(&c.templates));
+                }
                 let mut shown = 0;
-                let hits = find_matches(&img, &[template], 0.8, 24, |f| {
-                    while shown < ((f * 100.0) as usize).min(99) {
+                let mut hits = find_matches(&img, &templates, threshold, 24, |f| {
+                    while shown < ((f * 90.0) as usize).min(89) {
                         progress.step();
                         shown += 1;
                     }
                     !progress.cancelled()
                 })?;
+                // Yang mirip contoh salah pelajaran dibuang.
+                let negatives = calib.as_ref().map(|c| usable(&c.negatives)).unwrap_or_default();
+                if !negatives.is_empty() {
+                    let wrong = find_matches(&img, &negatives, 0.9, 24, |_| !progress.cancelled())?;
+                    hits.retain(|h| {
+                        let (cx, cy) = (h.x + h.w / 2.0, h.y + h.h / 2.0);
+                        !wrong.iter().any(|n| (n.x + n.w / 2.0 - cx).hypot(n.y + n.h / 2.0 - cy) < h.w.min(h.h) * 0.6)
+                    });
+                }
                 let centers: Vec<[f64; 2]> = hits.iter().map(|h| [(h.x + h.w / 2.0) / s, (h.y + h.h / 2.0) / s]).collect();
+                let found = hits
+                    .iter()
+                    .map(|h| crate::detect_log::Found {
+                        page,
+                        x: (h.x + h.w / 2.0) / s,
+                        y: (h.y + h.h / 2.0) / s,
+                        w: h.w / s,
+                        h: h.h / s,
+                        score: (h.score * 1000.0).round() / 1000.0,
+                    })
+                    .collect();
                 let count = centers.len();
+                let run = crate::detect_log::Run { item: 0, threshold, template: crate::detect_log::Packed::pack(&template, s), found };
                 if let Ok(mut slot) = slot.lock() {
-                    *slot = Some((page, centers));
+                    *slot = Some((page, crate::detect_log::Outcome { centers, run }));
                 }
                 Ok(format!("{count} simbol ditemukan dan dihitung"))
             })
         });
     }
 
-    /// Hasil pencarian jadi penanda hitung (satu langkah urungkan).
+    /// Hasil pencarian jadi penanda hitung (satu langkah urungkan) dan dicatat di riwayat.
     pub(crate) fn take_find_result(&mut self) {
-        let Some((page, centers)) = self.find_slot.lock().ok().and_then(|mut s| s.take()) else {
+        let Some((page, outcome)) = self.find_slot.lock().ok().and_then(|mut s| s.take()) else {
             return;
         };
-        if let Some(project) = &mut self.project {
-            let item = project.takeoff.add_item(crate::takeoff::Kind::Count);
-            let added = project.takeoff.add_points(item, page, centers);
-            self.toast(
-                format!("{added} simbol dihitung; periksa dan hapus yang keliru"),
-                false,
-            );
-        }
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        let item = project.takeoff.add_item(crate::takeoff::Kind::Count);
+        let added = project.takeoff.add_points(item, page, outcome.centers);
+        let mut run = outcome.run;
+        run.item = item;
+        self.record_find(run);
+        self.toast(
+            format!("{added} simbol dihitung; periksa dan hapus yang keliru"),
+            false,
+        );
     }
 }
 

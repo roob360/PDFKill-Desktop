@@ -35,6 +35,8 @@ pub enum AppForm {
     Shortcuts,
     /// Panduan singkat per mode.
     Guide,
+    /// Riwayat dan pelajari Cari simbol.
+    DetectHistory,
     /// Laporkan masalah: catatan pemilik; laporan hanya berisi data teknis, tanpa isi dokumen.
     Report {
         note: String,
@@ -373,6 +375,7 @@ impl Viewer {
             AppForm::Palette { query } => self.palette_form(ctx, query),
             AppForm::Shortcuts => shortcuts_form(ctx),
             AppForm::Guide => guide_form(ctx),
+            AppForm::DetectHistory => self.history_form(ctx),
             AppForm::Report { note } => self.report_form(ctx, note),
             AppForm::Print(print) => self.print_form(ctx, print),
         };
