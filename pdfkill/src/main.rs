@@ -58,6 +58,7 @@ mod report_tools;
 mod revision;
 mod ribbon;
 mod rooms;
+mod scales;
 mod sheets;
 mod sheets_view;
 mod shell;
