@@ -83,7 +83,7 @@ const SHORTCUTS: [(&str, &str); 19] = [
     ("Ctrl Z / Y", "Urungkan, ulangi"),
     ("Ctrl A", "Pilih semua penanda progres"),
     ("F11", "Mode fokus"),
-    ("F9", "Snap"),
+    ("F9 / F8 / F10", "Snap, Ortho, Polar"),
     ("V", "Pilih"),
     ("C L A G O B", "Hitung, Garis, Luas, Ruas, Lingkaran, Busur"),
     ("M J I N", "Jarak, jari-jari, diameter, sudut"),

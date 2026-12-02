@@ -713,10 +713,12 @@ impl Viewer {
         if has_document && pressed(Key::Minus) {
             self.zoom_around(Vec2::ZERO, 1.0 / ZOOM_STEP);
         }
-        let (escape, snap, diagnostics, dropped) = ctx.input(|i| {
+        let (escape, snap, ortho, polar, diagnostics, dropped) = ctx.input(|i| {
             (
                 i.key_pressed(Key::Escape),
                 i.key_pressed(Key::F9),
+                i.key_pressed(Key::F8),
+                i.key_pressed(Key::F10),
                 i.key_pressed(Key::F12),
                 i.raw
                     .dropped_files
@@ -735,8 +737,10 @@ impl Viewer {
         } else if escape && !escape_used && self.find.open {
             self.close_find();
         }
-        if snap && self.mode == Mode::Engineering {
-            self.snap_on = !self.snap_on;
+        if self.mode == Mode::Engineering {
+            self.snap_on ^= snap;
+            self.ortho_on ^= ortho;
+            self.polar_on ^= polar;
         }
         if diagnostics {
             self.diagnostics = !self.diagnostics;
