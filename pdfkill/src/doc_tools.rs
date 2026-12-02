@@ -10,6 +10,7 @@ use crate::dialog::{self, Kind as Button, Size};
 use crate::doc_ops::{self, Field, FieldKind};
 use crate::overlay_text;
 use crate::project::{Bytes, Opened};
+use crate::theme::tokens;
 use crate::viewer::Viewer;
 
 struct ImageJob {
@@ -262,14 +263,10 @@ impl Viewer {
             dialog::check(ui, layer, "Simpan sebagai lapisan teks");
             dialog::caption(ui, "Area terpilih: belum tersedia.");
             dialog::error(ui, error);
-            dialog::footer(
-                ui,
-                |_| {},
-                |ui| {
-                    apply |= dialog::button(ui, Button::Primary, "Mulai").clicked();
-                    cancel = dialog::button(ui, Button::Text, "Batal").clicked();
-                },
-            );
+            ui.add_space(tokens::SPACE_2);
+            let (no, yes) = dialog::actions(ui, "Batal", ("Mulai", true));
+            apply |= yes;
+            cancel = no;
         });
         if cancel || response.should_close() {
             return false;

@@ -39,6 +39,8 @@ pub enum Kind {
     Plain,
     /// Tanpa latar, mis. "Batal".
     Text,
+    /// Pilihan yang sedang aktif di deretan pilihan.
+    Soft,
     /// Membuang data.
     Danger,
 }
@@ -107,6 +109,7 @@ fn sized_button(
     let font = FontId::proportional(tokens::FONT_LABEL);
     let ink = color(match kind {
         Kind::Primary => t.on_accent,
+        Kind::Soft => t.accent,
         Kind::Danger => t.danger,
         Kind::Plain | Kind::Text => t.text,
     });
@@ -124,6 +127,7 @@ fn sized_button(
         .corner_radius(CornerRadius::same(tokens::RADIUS_CONTROL as u8));
     let button = match kind {
         Kind::Primary => button.fill(color(t.accent)),
+        Kind::Soft => button.fill(color(t.accent_soft)),
         Kind::Danger => button.fill(color([t.danger[0], t.danger[1], t.danger[2], 28])),
         Kind::Plain => button,
         Kind::Text => button.frame_when_inactive(false),
@@ -149,6 +153,12 @@ pub fn wide_button(ui: &mut Ui, kind: Kind, label: &str, width: f32) -> egui::Re
 /// Mengembalikan (kiri diklik, kanan diklik).
 pub fn pair(ui: &mut Ui, left: (&str, bool), right: (&str, bool)) -> (bool, bool) {
     pair_of(ui, [Kind::Primary, Kind::Plain], left, right)
+}
+
+/// Tombol dialog dibagi rata: batal di kiri, tindakan utama di kanan.
+/// Mengembalikan (batal diklik, utama diklik).
+pub fn actions(ui: &mut Ui, cancel: &str, ok: (&str, bool)) -> (bool, bool) {
+    pair_of(ui, [Kind::Plain, Kind::Primary], (cancel, true), ok)
 }
 
 /// Seperti `pair`, tetapi keduanya tombol biasa (mis. "Beri nama" | "Hapus penanda").
@@ -215,7 +225,7 @@ pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &
     ui.horizontal(|ui| {
         for &(option, label) in options {
             let kind = if *value == option {
-                Kind::Danger
+                Kind::Soft
             } else {
                 Kind::Plain
             };

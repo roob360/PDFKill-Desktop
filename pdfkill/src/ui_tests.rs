@@ -2142,3 +2142,24 @@ fn foto_kecil() {
             .unwrap();
     }
 }
+
+#[test]
+#[ignore = "foto layar, butuh GPU: PDFKILL_FOTO=<folder>"]
+fn foto_ocr() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    for (name, theme) in [("terang", egui::Theme::Light), ("gelap", egui::Theme::Dark)] {
+        let mut app = engineering();
+        app.ctx.set_theme(theme);
+        app.run_steps(3);
+        viewer_mut(&mut app).open_ocr();
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        app.render()
+            .expect("render")
+            .save(folder.join(format!("ocr-{name}.png")))
+            .unwrap();
+    }
+}
