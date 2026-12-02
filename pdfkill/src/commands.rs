@@ -453,6 +453,25 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        id: "ocr.tags",
+        help: "Baca tag elemen (K1, KT1-1A, ...) pada satu halaman dengan OCR lalu kaitkan ke pengukuran terdekat; hanya membaca, tidak mengubah data",
+        params: &[
+            PAGE,
+            (
+                "pattern",
+                "string",
+                false,
+                "Ekspresi reguler tag; kosong = pola bawaan",
+            ),
+            (
+                "max_dist",
+                "number",
+                false,
+                "Jarak terjauh tag ke pengukuran, satuan PDF (bawaan 60)",
+            ),
+        ],
+    },
+    Command {
         id: "progress.remove",
         help: "Hapus penanda",
         params: &[IDS],
@@ -478,6 +497,7 @@ fn changes(id: &str) -> bool {
             | "report.takeoff"
             | "report.pdf"
             | "ocr.page"
+            | "ocr.tags"
             | "page.edit"
             | "page.merge"
     )
@@ -575,6 +595,50 @@ impl Viewer {
                     })
                     .collect();
                 Ok(json!({ "page": page + 1, "ms": started.elapsed().as_millis(), "lines": lines }))
+            }
+            "ocr.tags" => {
+                let page = self.page_param(&params)?;
+                let re = crate::tags::compile(&params.text("pattern").unwrap_or_default())?;
+                let max = params
+                    .0
+                    .get("max_dist")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(60.0);
+                let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+                let read = crate::ocr::read_pages(&project.pdf, &[page], 1600, |_| true)?;
+                let lines = read.into_iter().next().map(|(_, l)| l).unwrap_or_default();
+                let found = crate::tags::find(&lines, &re);
+                let takeoff = &project.takeoff;
+                let measures: Vec<_> = takeoff
+                    .data
+                    .measures
+                    .iter()
+                    .filter(|m| m.page == page && !m.deduct)
+                    .collect();
+                let shapes: Vec<_> = measures
+                    .iter()
+                    .map(|m| crate::tags::Shape {
+                        id: m.id,
+                        pts: &m.pts,
+                        closed: takeoff
+                            .item(m.item_id)
+                            .is_some_and(|i| i.kind == Kind::Area),
+                    })
+                    .collect();
+                let (assigned, unused) = crate::tags::assign(&shapes, &found, max);
+                let unmatched: Vec<u64> = measures
+                    .iter()
+                    .map(|m| m.id)
+                    .filter(|id| !assigned.iter().any(|a| a.id == *id))
+                    .collect();
+                Ok(json!({
+                    "page": page + 1,
+                    "tags": found.iter().map(|t| json!({ "text": t.text, "at": [t.cx, t.cy] })).collect::<Vec<_>>(),
+                    "assigned": assigned.iter().map(|a| json!({ "measure": a.id, "tag": a.tag, "distance": a.distance })).collect::<Vec<_>>(),
+                    "counts": crate::tags::count(&assigned).into_iter().map(|(tag, n)| json!({ "tag": tag, "count": n })).collect::<Vec<_>>(),
+                    "unmatched_measures": unmatched,
+                    "unused_tags": unused,
+                }))
             }
             "file.save" => self.command_save(params.text("path"), params.flag("overwrite")),
             "report.excel" => {
