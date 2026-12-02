@@ -79,6 +79,8 @@ pub enum FieldKind {
     Text,
     Check,
     Choice,
+    /// Pilihan tunggal; `Field::options` memuat nama keadaan tiap tombol.
+    Radio,
 }
 
 #[derive(Clone, Debug)]
@@ -88,6 +90,8 @@ pub struct Field {
     pub kind: FieldKind,
     /// Teks isian; untuk kotak centang "ya" atau kosong.
     pub value: String,
+    /// Pilihan radio (nama keadaan "hidup" tiap tombol); kosong untuk jenis lain.
+    pub options: Vec<String>,
 }
 
 fn text_of(object: &Object) -> String {
@@ -142,8 +146,10 @@ fn walk(
         .unwrap_or(0);
     let kind = match kind.as_slice() {
         b"Tx" => FieldKind::Text,
-        // Tombol tekan dan pilihan radio belum didukung.
-        b"Btn" if flags & (1 << 15 | 1 << 16) == 0 => FieldKind::Check,
+        // Tombol tekan tidak ditawarkan.
+        b"Btn" if flags & (1 << 16) != 0 => return,
+        b"Btn" if flags & (1 << 15) != 0 => FieldKind::Radio,
+        b"Btn" => FieldKind::Check,
         b"Ch" => FieldKind::Choice,
         _ => return,
     };
@@ -161,11 +167,26 @@ fn walk(
             "ya".into()
         };
     }
+    let mut options = Vec::new();
+    if kind == FieldKind::Radio {
+        for &kid in &kids {
+            if let Some(state) = on_state(doc, kid) {
+                let state = String::from_utf8_lossy(&state).into_owned();
+                if !options.contains(&state) {
+                    options.push(state);
+                }
+            }
+        }
+        if value == "Off" {
+            value.clear();
+        }
+    }
     out.push(Field {
         id,
         name,
         kind,
         value,
+        options,
     });
 }
 
@@ -246,6 +267,28 @@ pub fn fill(pdf: &[u8], values: &[Field]) -> Result<Vec<u8>, String> {
                     .and_then(Object::as_dict_mut)
                     .map_err(err)?
                     .set("V", Object::Name(state));
+            }
+            FieldKind::Radio => {
+                let chosen = if field.value.is_empty() {
+                    b"Off".to_vec()
+                } else {
+                    field.value.clone().into_bytes()
+                };
+                for &widget in &widgets {
+                    let mine = on_state(&doc, widget).unwrap_or_default();
+                    let state = if mine == chosen {
+                        chosen.clone()
+                    } else {
+                        b"Off".to_vec()
+                    };
+                    if let Ok(d) = doc.get_object_mut(widget).and_then(Object::as_dict_mut) {
+                        d.set("AS", Object::Name(state));
+                    }
+                }
+                doc.get_object_mut(field.id)
+                    .and_then(Object::as_dict_mut)
+                    .map_err(err)?
+                    .set("V", Object::Name(chosen));
             }
             FieldKind::Text | FieldKind::Choice => {
                 doc.get_object_mut(field.id)
@@ -560,6 +603,53 @@ mod tests {
         });
         doc.trailer.set("Root", catalog);
         Arc::new(bytes_of(doc).unwrap())
+    }
+
+    #[test]
+    fn radio_group_lists_options_and_selects_one() {
+        let mut doc = Document::with_version("1.5");
+        let state = |name: &str| {
+            dictionary! { "N" => dictionary! { name => Object::Null, "Off" => Object::Null } }
+        };
+        let group = doc.new_object_id();
+        let a = doc.add_object(dictionary! { "Subtype" => "Widget", "Parent" => group, "AP" => state("Ya"), "AS" => "Off" });
+        let b = doc.add_object(dictionary! { "Subtype" => "Widget", "Parent" => group, "AP" => state("Tidak"), "AS" => "Off" });
+        doc.objects.insert(
+            group,
+            dictionary! {
+                "FT" => "Btn", "Ff" => 1 << 15, "T" => Object::string_literal("setuju"),
+                "Kids" => vec![a.into(), b.into()],
+            }
+            .into(),
+        );
+        let pages = doc.add_object(
+            dictionary! { "Type" => "Pages", "Kids" => Vec::<Object>::new(), "Count" => 0 },
+        );
+        let catalog = doc.add_object(dictionary! {
+            "Type" => "Catalog", "Pages" => pages,
+            "AcroForm" => dictionary! { "Fields" => vec![group.into()] },
+        });
+        doc.trailer.set("Root", catalog);
+        let bytes = bytes_of(doc).unwrap();
+        let mut found = fields(&bytes).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, FieldKind::Radio);
+        assert_eq!(found[0].options.len(), 2);
+        found[0].value = "Tidak".into();
+        let out = fill(&bytes, &found).unwrap();
+        assert_eq!(fields(&out).unwrap()[0].value, "Tidak");
+        let doc = Document::load_mem(&out).unwrap();
+        let state_of = |id| {
+            doc.get_dictionary(id)
+                .unwrap()
+                .get(b"AS")
+                .unwrap()
+                .as_name()
+                .unwrap()
+                .to_vec()
+        };
+        assert_eq!(state_of(a), b"Off");
+        assert_eq!(state_of(b), b"Tidak");
     }
 
     #[test]

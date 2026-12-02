@@ -566,6 +566,16 @@ impl Viewer {
                             if dialog::check(ui, &mut on, &field.name).changed() {
                                 field.value = if on { "ya".into() } else { String::new() };
                             }
+                        } else if field.kind == FieldKind::Radio {
+                            ui.label(&field.name);
+                            ui.horizontal_wrapped(|ui| {
+                                for option in field.options.clone() {
+                                    let chosen = field.value == option;
+                                    if ui.radio(chosen, &option).clicked() {
+                                        field.value = if chosen { String::new() } else { option };
+                                    }
+                                }
+                            });
                         } else {
                             dialog::form_row(ui, &field.name, &mut field.value);
                         }
