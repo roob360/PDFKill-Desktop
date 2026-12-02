@@ -75,6 +75,8 @@ pub struct ProgressView {
     pub name: String,
     pub name_for: Option<u64>,
     pub focus_name: bool,
+    /// Tombol "Beri nama" di kaki panel ditekan untuk banyak elemen.
+    pub rename_now: bool,
     pub prefix: String,
     pub start: String,
     /// Letak legenda di layar pada bingkai terakhir.
@@ -105,6 +107,7 @@ impl Default for ProgressView {
             name: String::new(),
             name_for: None,
             focus_name: false,
+            rename_now: false,
             prefix: "D-".into(),
             start: "1".into(),
             legend_areas: Default::default(),
@@ -705,7 +708,7 @@ impl Viewer {
             }
             return;
         }
-        let mut apply = false;
+        let apply = std::mem::take(&mut self.marks.rename_now);
         ui.horizontal(|ui| {
             ui.label("Nama");
             let field = ui.add(
@@ -718,7 +721,6 @@ impl Viewer {
             }
             ui.label("mulai");
             ui.add(egui::TextEdit::singleline(&mut self.marks.start).desired_width(36.0));
-            apply = ui.button("Beri nama").clicked();
         });
         if apply {
             let (prefix, start) = (self.marks.prefix.clone(), self.marks.start.trim().parse());
@@ -1109,6 +1111,8 @@ impl Viewer {
             self.brush_content(ui);
             return;
         }
+        // Daftar bergulir menambah lebar bilah gulir; tahan agar kaki tidak keluar panel.
+        ui.set_max_width(ui.available_width());
         let chosen = self.marks.selected.len();
         if chosen > 0 {
             ui.spacing_mut().item_spacing.y = 4.0;
@@ -1134,28 +1138,24 @@ impl Viewer {
 
         let mut setup = false;
         if chosen == 0 {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(format!("Lembar {}", page + 1))
-                        .font(theme::strong(tokens::FONT_HEADING)),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    setup = ui.button("Atur lembar").clicked();
-                });
-            });
-            note(
-                ui,
-                sheet.map_or("Lembar belum bertahap".into(), |s| {
-                    format!("{} · {} tahap", s.work, s.stages.len())
-                }),
-            );
-            ui.add_space(tokens::SPACE_2);
-
             let headline = match summary.overall {
                 Some(percent) => format!("{} elemen · {percent}% selesai", summary.total),
                 None => format!("{} elemen · {} bertanggal", summary.total, summary.dated),
             };
-            ui.label(headline);
+            let work = sheet.map_or("belum bertahap".to_owned(), |s| s.work.clone());
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("Lembar {} · {work}", page + 1))
+                            .font(theme::strong(tokens::FONT_HEADING)),
+                    );
+                    note(ui, headline);
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    setup = dialog::row_button(ui, "Atur lembar", true).clicked();
+                });
+            });
+            ui.add_space(tokens::SPACE_1);
             let fraction = match summary.overall {
                 Some(percent) => percent as f32 / 100.0,
                 None if summary.total > 0 => summary.dated as f32 / summary.total as f32,
@@ -1168,37 +1168,58 @@ impl Viewer {
             ui.painter().rect_filled(filled, 3.0, color(t.success));
 
             if let Some(sheet) = sheet {
-                ui.add_space(tokens::SPACE_2);
-                for (stage, &count) in sheet.stages.iter().zip(&summary.stage_counts) {
-                    ui.horizontal(|ui| {
-                        let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                        ui.painter().rect_filled(dot, 3.0, swatch(&stage.color));
-                        ui.label(&stage.name);
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let share = count as f64 / summary.total.max(1) as f64;
-                            let percent = (share * 100.0).round();
-                            ui.label(format!("{percent}%"));
-                            note(ui, format!("{count} elemen"));
+                let title = format!("Tahap ({})", sheet.stages.len());
+                egui::CollapsingHeader::new(
+                    egui::RichText::new(title).font(theme::strong(tokens::FONT_BODY)),
+                )
+                .default_open(false)
+                .show(ui, |ui| {
+                    for (stage, &count) in sheet.stages.iter().zip(&summary.stage_counts) {
+                        ui.horizontal(|ui| {
+                            let (dot, _) =
+                                ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                            ui.painter().rect_filled(dot, 3.0, swatch(&stage.color));
+                            ui.label(&stage.name);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let share = count as f64 / summary.total.max(1) as f64;
+                                ui.label(format!("{}%", (share * 100.0).round()));
+                                note(ui, format!("{count} elemen"));
+                            });
                         });
-                    });
-                }
+                    }
+                });
             }
-
-            ui.separator();
         }
         let mut pending_only = self.marks.pending_only;
         let mut all_sheets = self.marks.all_sheets;
         let mut shown = progress.data.show;
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Elemen").font(theme::strong(tokens::FONT_BODY)));
-            if ui.selectable_label(!pending_only, "Semua").clicked() {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                note(ui, format!("{} penanda", progress.data.items.len()));
+            });
+        });
+        let third = (ui.available_width() - 2.0 * tokens::SPACE_2) / 3.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = tokens::SPACE_2;
+            ui.spacing_mut().button_padding.x = 2.0;
+            let kind = |on: bool| {
+                if on {
+                    dialog::Kind::Primary
+                } else {
+                    dialog::Kind::Plain
+                }
+            };
+            if dialog::wide_button(ui, kind(!pending_only), "Semua", third).clicked() {
                 pending_only = false;
             }
-            if ui.selectable_label(pending_only, "Belum").clicked() {
+            if dialog::wide_button(ui, kind(pending_only), "Belum", third).clicked() {
                 pending_only = true;
             }
+            if dialog::wide_button(ui, kind(all_sheets), "Semua lembar", third).clicked() {
+                all_sheets = !all_sheets;
+            }
         });
-        ui.checkbox(&mut all_sheets, "Semua lembar");
         ui.checkbox(&mut shown, "Tampilkan di gambar");
 
         let rows: Vec<(u64, usize, String, String)> = progress
@@ -1225,11 +1246,12 @@ impl Viewer {
             .collect();
         let empty = progress.data.items.is_empty();
 
-        let footer = 70.0;
+        let footer = 120.0;
         let list = (ui.available_height() - footer).max(60.0);
         let mut clicked = None;
         ui.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::vertical()
+            .max_width(ui.available_width())
             .max_height(list)
             .min_scrolled_height(list)
             .auto_shrink([false, false])
@@ -1292,21 +1314,21 @@ impl Viewer {
                     }
                 }
             });
-        let mut remove = false;
-        if chosen > 0 {
-            ui.horizontal(|ui| {
-                note(ui, format!("{chosen} elemen dipilih"));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    remove = ui.button("Hapus penanda").clicked();
-                });
-            });
-        } else if empty {
-            note(ui, "Belum ada penanda. Pilih alat di ribbon.".into());
-        } else {
-            note(ui, "Klik elemen untuk memilih.".into());
+        if chosen == 0 {
+            let text = if empty {
+                "Belum ada penanda. Pilih alat di ribbon."
+            } else {
+                "Klik elemen untuk memilih."
+            };
+            note(ui, text.into());
         }
-
+        let (rename, remove) =
+            dialog::pair_plain(ui, ("Beri nama", chosen > 0), ("Hapus penanda", chosen > 0));
         let (export, print) = dialog::pair(ui, ("Rekap Excel", !empty), ("Ekspor PDF", !empty));
+        if rename {
+            self.marks.focus_name = chosen == 1;
+            self.marks.rename_now = chosen > 1;
+        }
 
         self.marks.pending_only = pending_only;
         self.marks.all_sheets = all_sheets;

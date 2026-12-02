@@ -830,7 +830,7 @@ fn progress_tab_shows_summary_and_selects_markers() {
     assert_eq!(viewer(&app).mode, Mode::Engineering);
     assert_eq!(viewer(&app).tab, PanelTab::Progress, "proyek progres saja");
     app.get_by_label("3 elemen · 50% selesai");
-    app.get_by_label("Dinding · 2 tahap");
+    app.get_by_label("Lembar 1 · Dinding");
 
     // Klik di gambar memilih; Ctrl menambah; daftar ikut menandai.
     click_at(&mut app, 0, [250.0, 200.0], egui::PointerButton::Primary);

@@ -139,20 +139,30 @@ pub fn button(ui: &mut Ui, kind: Kind, label: &str) -> egui::Response {
 
 /// Satu tombol dengan lebar tetap, untuk deretan yang dibagi rata.
 pub fn wide_button(ui: &mut Ui, kind: Kind, label: &str, width: f32) -> egui::Response {
+    let size = vec2(width, tokens::CONTROL_MD);
     let (_, button) = sized_button(ui, kind, label, width);
-    ui.add_sized(vec2(width, tokens::CONTROL_MD), button)
+    // Lebar tetap menang atas lebar teks, supaya deretan tidak melebar keluar panel.
+    ui.add_sized(size, button.min_size(size))
 }
 
 /// Dua tombol sebaris dibagi rata selebar ruang yang ada; kiri tindakan utama.
 /// Mengembalikan (kiri diklik, kanan diklik).
 pub fn pair(ui: &mut Ui, left: (&str, bool), right: (&str, bool)) -> (bool, bool) {
+    pair_of(ui, [Kind::Primary, Kind::Plain], left, right)
+}
+
+/// Seperti `pair`, tetapi keduanya tombol biasa (mis. "Beri nama" | "Hapus penanda").
+pub fn pair_plain(ui: &mut Ui, left: (&str, bool), right: (&str, bool)) -> (bool, bool) {
+    pair_of(ui, [Kind::Plain, Kind::Plain], left, right)
+}
+
+fn pair_of(ui: &mut Ui, kinds: [Kind; 2], left: (&str, bool), right: (&str, bool)) -> (bool, bool) {
     let width = (ui.available_width() - tokens::SPACE_2) / 2.0;
     let mut clicked = (false, false);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = tokens::SPACE_2;
         for (i, (label, enabled)) in [left, right].into_iter().enumerate() {
-            let kind = if i == 0 { Kind::Primary } else { Kind::Plain };
-            let (_, button) = sized_button(ui, kind, label, width);
+            let (_, button) = sized_button(ui, kinds[i], label, width);
             let size = vec2(width, tokens::CONTROL_MD);
             let hit = ui
                 .add_enabled_ui(enabled, |ui| ui.add_sized(size, button))
