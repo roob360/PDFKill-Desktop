@@ -868,13 +868,13 @@ impl Viewer {
                         ui,
                         "Takeoff dan progres di lembar itu dipertahankan; periksa posisinya.",
                     );
-                    ui.label(format!("Lembar yang diganti (1 sampai {count})"));
+                    dialog::text(ui, &format!("Lembar yang diganti (1 sampai {count})"));
                     dialog::wide_field(ui, &mut form.pages, "1");
                 } else if form.op == PageOp::InsertPdf {
-                    ui.label(format!("Sisipkan sesudah halaman (0 sampai {count})"));
+                    dialog::text(ui, &format!("Sisipkan sesudah halaman (0 sampai {count})"));
                     dialog::wide_field(ui, &mut form.pages, "0 = di awal");
                 } else {
-                    ui.label("Dokumen ini, lalu:");
+                    dialog::text(ui, "Dokumen ini, lalu:");
                 }
                 let mut remove = None;
                 for (i, path) in form.others.iter().enumerate() {
@@ -892,7 +892,8 @@ impl Viewer {
                 if let Some(i) = remove {
                     form.others.remove(i);
                 }
-                if dialog::button(ui, Button::Plain, "Tambah PDF…").clicked()
+                let width = ui.available_width();
+                if dialog::wide_button(ui, Button::Plain, "Tambah PDF…", width).clicked()
                     && let Some(files) = rfd::FileDialog::new()
                         .add_filter("PDF", &["pdf"])
                         .pick_files()
@@ -911,11 +912,16 @@ impl Viewer {
                     dialog::text(ui, &format!("Hal. {}: {title}", page + 1));
                 }
             } else {
-                ui.label(match form.op {
-                    PageOp::Reorder => format!("Urutan baru ({count} halaman), mis. 3, 1, 2"),
-                    PageOp::Blank => format!("Sisipkan sesudah halaman (dokumen punya {count})"),
-                    _ => format!("Halaman (dokumen punya {count}), mis. 1-3, 5"),
-                });
+                dialog::text(
+                    ui,
+                    &match form.op {
+                        PageOp::Reorder => format!("Urutan baru ({count} halaman), mis. 3, 1, 2"),
+                        PageOp::Blank => {
+                            format!("Sisipkan sesudah halaman (dokumen punya {count})")
+                        }
+                        _ => format!("Halaman (dokumen punya {count}), mis. 1-3, 5"),
+                    },
+                );
                 dialog::wide_field(ui, &mut form.pages, "1-3, 5");
                 if form.op == PageOp::Rotate {
                     let turns = [(90, "Kanan 90°"), (-90, "Kiri 90°"), (180, "180°")];
@@ -923,23 +929,23 @@ impl Viewer {
                 }
                 match form.op {
                     PageOp::Number => {
-                        ui.label("Pola: {n} = halaman, {N} = jumlah halaman");
+                        dialog::text(ui, "Pola: {n} = halaman, {N} = jumlah halaman");
                         dialog::wide_field(ui, &mut form.text, "{n} / {N}");
                     }
                     PageOp::Header => {
-                        ui.label("Header (atas tengah)");
+                        dialog::text(ui, "Header (atas tengah)");
                         dialog::wide_field(ui, &mut form.text, "mis. Proyek Gedung A");
-                        ui.label("Footer (bawah tengah)");
+                        dialog::text(ui, "Footer (bawah tengah)");
                         dialog::wide_field(ui, &mut form.footer, "mis. Halaman {n}");
                     }
                     PageOp::Watermark => {
-                        ui.label("Tulisan watermark");
+                        dialog::text(ui, "Tulisan watermark");
                         dialog::wide_field(ui, &mut form.text, "mis. DRAF");
                     }
                     _ => {}
                 }
                 if form.op == PageOp::Rectify {
-                    ui.label("Ukuran nyata persegi panjang (meter): lebar tinggi");
+                    dialog::text(ui, "Ukuran nyata persegi panjang (meter): lebar tinggi");
                     dialog::wide_field(ui, &mut form.text, "12,5 8");
                     dialog::warning(
                         ui,
@@ -947,7 +953,10 @@ impl Viewer {
                     );
                 }
                 if form.op == PageOp::Level {
-                    ui.label("Sudut putar searah jarum jam (derajat, negatif = berlawanan)");
+                    dialog::text(
+                        ui,
+                        "Sudut putar searah jarum jam (derajat, negatif = berlawanan)",
+                    );
                     dialog::wide_field(ui, &mut form.text, "-1,5");
                     dialog::warning(
                         ui,
@@ -955,11 +964,14 @@ impl Viewer {
                     );
                 }
                 if matches!(form.op, PageOp::Crop | PageOp::Slice) {
-                    ui.label(if form.op == PageOp::Slice {
-                        "Area (mm dari tepi): kiri, atas, kanan, bawah"
-                    } else {
-                        "Pangkas (mm): kiri, atas, kanan, bawah"
-                    });
+                    dialog::text(
+                        ui,
+                        if form.op == PageOp::Slice {
+                            "Area (mm dari tepi): kiri, atas, kanan, bawah"
+                        } else {
+                            "Pangkas (mm): kiri, atas, kanan, bawah"
+                        },
+                    );
                     dialog::wide_field(ui, &mut form.margins, "10, 10, 10, 10");
                 }
             }

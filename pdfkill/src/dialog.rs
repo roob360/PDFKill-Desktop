@@ -42,8 +42,6 @@ pub enum Kind {
     Plain,
     /// Tanpa latar, mis. "Batal".
     Text,
-    /// Pilihan yang sedang aktif di deretan pilihan.
-    Soft,
     /// Membuang data.
     Danger,
 }
@@ -88,6 +86,41 @@ pub fn caption(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).color(tint).size(tokens::FONT_CAPTION));
 }
 
+/// Baris navigasi samping (tinggi 32, sudut 8); yang terpilih berlatar aksen lembut.
+pub fn nav_item(ui: &mut Ui, label: &str, selected: bool, width: f32) -> egui::Response {
+    let t = palette(ui.ctx());
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(width, tokens::CONTROL_MD), egui::Sense::click());
+    let radius = CornerRadius::same(tokens::RADIUS_CONTROL as u8);
+    if selected {
+        ui.painter().rect_filled(rect, radius, color(t.accent_soft));
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, radius, color(t.hover));
+    }
+    let font = FontId::proportional(tokens::FONT_BODY);
+    ui.painter().text(
+        rect.left_center() + vec2(tokens::SPACE_3, 0.0),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font,
+        color(if selected { t.accent } else { t.text }),
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Kotak `surface_2` berisi keterangan panjang (mis. daftar lisensi), sudut 8.
+pub fn note_box(ui: &mut Ui, text: &str) {
+    let t = palette(ui.ctx());
+    egui::Frame::new()
+        .fill(color(t.surface_2))
+        .corner_radius(CornerRadius::same(tokens::RADIUS_CONTROL as u8))
+        .inner_margin(tokens::SPACE_3)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(text).color(color(t.text_2)));
+        });
+}
+
 pub fn warning(ui: &mut Ui, text: &str) {
     let tint = color(palette(ui.ctx()).warning);
     ui.label(RichText::new(text).color(tint));
@@ -111,9 +144,7 @@ fn sized_button(
     let t = palette(ui.ctx());
     let font = FontId::proportional(tokens::FONT_LABEL);
     let ink = color(match kind {
-        Kind::Primary => t.on_accent,
-        Kind::Soft => t.accent,
-        Kind::Danger => t.danger,
+        Kind::Primary | Kind::Danger => t.on_accent,
         Kind::Plain | Kind::Text => t.text,
     });
     let text_width = ui
@@ -130,8 +161,7 @@ fn sized_button(
         .corner_radius(CornerRadius::same(tokens::RADIUS_CONTROL as u8));
     let button = match kind {
         Kind::Primary => button.fill(color(t.accent)),
-        Kind::Soft => button.fill(color(t.accent_soft)),
-        Kind::Danger => button.fill(color([t.danger[0], t.danger[1], t.danger[2], 28])),
+        Kind::Danger => button.fill(color(t.danger)),
         Kind::Plain => button,
         Kind::Text => button.frame_when_inactive(false),
     };
@@ -233,24 +263,51 @@ pub fn check(ui: &mut Ui, value: &mut bool, label: &str) -> egui::Response {
     .inner
 }
 
-/// Pilihan sama lebar selebar dialog; yang terpilih berlatar aksen lembut.
+/// Segmen desain: jalur `surface_2` setinggi 32, sudut 8; segmen 28 sama lebar, sudut 6,
+/// yang terpilih putih (`surface`) bertulisan tebal, sisanya redup.
 pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) {
-    let count = options.len() as f32;
-    let gap = ui.spacing().item_spacing.x;
-    let width = ((ui.available_width() - gap * (count - 1.0)) / count).floor();
-    ui.horizontal(|ui| {
-        for &(option, label) in options {
-            let kind = if *value == option {
-                Kind::Soft
-            } else {
-                Kind::Plain
-            };
-            let (size, button) = sized_button(ui, kind, label, width);
-            if ui.add_sized(size, button).clicked() {
-                *value = option;
-            }
+    let t = palette(ui.ctx());
+    let (track, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), tokens::CONTROL_MD),
+        egui::Sense::hover(),
+    );
+    ui.painter().rect_filled(
+        track,
+        CornerRadius::same(tokens::RADIUS_CONTROL as u8),
+        color(t.surface_2),
+    );
+    let width = track.width() / options.len() as f32;
+    for (i, &(option, label)) in options.iter().enumerate() {
+        let rect = egui::Rect::from_min_size(
+            track.min + vec2(width * i as f32, 2.0),
+            vec2(width, tokens::CONTROL_MD - 4.0),
+        );
+        let response = ui
+            .interact(
+                rect,
+                ui.make_persistent_id(("segmen", track.min.y as i32, i)),
+                egui::Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let selected = *value == option;
+        let radius = CornerRadius::same(6);
+        if selected {
+            ui.painter().rect_filled(rect, radius, color(t.surface));
+        } else if response.hovered() {
+            ui.painter().rect_filled(rect, radius, color(t.hover));
         }
-    });
+        let font = if selected {
+            crate::theme::strong(tokens::FONT_LABEL)
+        } else {
+            FontId::proportional(tokens::FONT_LABEL)
+        };
+        let ink = color(if selected { t.text } else { t.text_2 });
+        ui.painter()
+            .text(rect.center(), egui::Align2::CENTER_CENTER, label, font, ink);
+        if response.clicked() {
+            *value = option;
+        }
+    }
 }
 
 /// `Enter` menjalankan tindakan utama, kecuali fokus ada di tombol atau kontrol lain.

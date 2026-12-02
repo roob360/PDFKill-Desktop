@@ -234,8 +234,9 @@ impl Viewer {
             if let Some(i) = gone {
                 form.stages.remove(i);
             }
+            let width = ui.available_width();
             let add = ui.add_enabled_ui(count < MAX_STAGES, |ui| {
-                dialog::button(ui, Button::Plain, "Tambah tahap")
+                dialog::wide_button(ui, Button::Plain, "Tambah tahap", width)
             });
             if add.inner.clicked() {
                 form.stages.push(blank_stage(count));

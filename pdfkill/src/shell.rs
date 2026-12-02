@@ -960,8 +960,8 @@ impl Viewer {
         let response = dialog::show(ctx, "tentang", size, "Tentang PDFKill", |ui| {
             let version = env!("CARGO_PKG_VERSION");
             dialog::text(ui, &format!("Versi Rust {version} (prototipe)"));
-            dialog::caption(ui, "Lisensi pihak ketiga:");
-            dialog::caption(ui, app_extra::license_note());
+            dialog::text(ui, "Lisensi pihak ketiga:");
+            dialog::note_box(ui, app_extra::license_note());
             dialog::footer(
                 ui,
                 |_| {},

@@ -11,6 +11,7 @@ use crate::dialog::{self, Kind as Button, Size};
 use crate::dock::{self, Action};
 use crate::measure::Projection;
 use crate::motion;
+use crate::theme::tokens;
 use crate::viewer::{Mode, Viewer};
 use crate::worker::{Grab, Request};
 use crate::{mapping_view, markup_export, markup_view, pdf_export, theme};
@@ -384,22 +385,79 @@ impl Viewer {
         };
         let (mut done, mut naming, mut help) = (false, false, false);
         let has_document = self.project.is_some();
-        let response = dialog::show(ctx, "pengaturan", Size::Medium, "Pengaturan", |ui| {
-            dialog::text(ui, "Tema");
-            let themes = [(0, "Ikuti Windows"), (1, "Terang"), (2, "Gelap")];
-            dialog::choices(ui, &mut look, &themes);
-            dialog::text(ui, "Mode saat PDF dibuka");
-            let modes = [(0, "Tetap"), (1, "Baca"), (2, "Edit"), (3, "Engineering")];
-            dialog::choices(ui, &mut start, &modes);
-            dialog::check(ui, &mut loupe, "Kaca pembesar saat menaruh titik");
-            dialog::text(ui, "Gerak");
-            let motions = [(0, "Ikuti Windows"), (1, "Kurangi"), (2, "Biasa")];
-            dialog::choices(ui, &mut reduce, &motions);
-            ui.horizontal(|ui| {
-                ui.add_enabled_ui(has_document, |ui| {
-                    naming = dialog::button(ui, Button::Plain, "Nama ekspor…").clicked();
-                });
-                help = dialog::button(ui, Button::Plain, "Pintasan…").clicked();
+        let tab_key = egui::Id::NULL.with("pengaturan-tab");
+        let mut tab: usize = ctx.data(|d| d.get_temp(tab_key)).unwrap_or(0);
+        let response = dialog::show(ctx, "pengaturan", Size::Table, "Pengaturan", |ui| {
+            let nav_width = 148.0;
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = tokens::SPACE_4;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(nav_width, 260.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.y = tokens::SPACE_1;
+                        for (i, name) in ["Umum", "Tampilan", "Takeoff", "Pintasan"]
+                            .into_iter()
+                            .enumerate()
+                        {
+                            if dialog::nav_item(ui, name, tab == i, nav_width).clicked() {
+                                tab = i;
+                            }
+                        }
+                    },
+                );
+                let (line, _) =
+                    ui.allocate_exact_size(egui::vec2(1.0, 260.0), egui::Sense::hover());
+                ui.painter().rect_filled(
+                    line,
+                    0.0,
+                    crate::theme::color(crate::theme::palette(ctx).line),
+                );
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), 260.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| match tab {
+                        0 => {
+                            dialog::text(ui, "Mode saat PDF dibuka");
+                            let modes =
+                                [(0, "Tetap"), (1, "Baca"), (2, "Edit"), (3, "Engineering")];
+                            dialog::choices(ui, &mut start, &modes);
+                            ui.add_enabled_ui(has_document, |ui| {
+                                naming = dialog::wide_button(
+                                    ui,
+                                    Button::Plain,
+                                    "Nama ekspor…",
+                                    ui.available_width(),
+                                )
+                                .clicked();
+                            });
+                            if !has_document {
+                                dialog::caption(ui, "Nama ekspor aktif setelah dokumen dibuka.");
+                            }
+                        }
+                        1 => {
+                            dialog::text(ui, "Tema");
+                            let themes = [(0, "Ikuti Windows"), (1, "Terang"), (2, "Gelap")];
+                            dialog::choices(ui, &mut look, &themes);
+                            dialog::text(ui, "Gerak");
+                            let motions = [(0, "Ikuti Windows"), (1, "Kurangi"), (2, "Biasa")];
+                            dialog::choices(ui, &mut reduce, &motions);
+                        }
+                        2 => {
+                            dialog::check(ui, &mut loupe, "Kaca pembesar saat menaruh titik");
+                        }
+                        _ => {
+                            dialog::text(ui, "Ubah huruf pintasan alat Engineering.");
+                            help = dialog::wide_button(
+                                ui,
+                                Button::Plain,
+                                "Atur pintasan…",
+                                ui.available_width(),
+                            )
+                            .clicked();
+                        }
+                    },
+                );
             });
             dialog::footer(
                 ui,
@@ -407,6 +465,7 @@ impl Viewer {
                 |ui| done = dialog::button(ui, Button::Primary, "Selesai").clicked(),
             );
         });
+        ctx.data_mut(|d| d.insert_temp(tab_key, tab));
         let chosen = match reduce {
             1 => Some(true),
             2 => Some(false),
