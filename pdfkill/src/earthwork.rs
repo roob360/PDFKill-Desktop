@@ -208,18 +208,66 @@ impl Viewer {
                     ui,
                     "Isi luas penampang tiap stasiun. Volume = rata-rata dua luas × jarak.",
                 );
-                egui::Grid::new("galian-tabel")
-                    .num_columns(5)
-                    .spacing([8.0, 6.0])
+                // Kolom: nama, jarak, galian, timbunan (rata kanan), hapus.
+                const W: [f32; 5] = [140.0, 100.0, 120.0, 130.0, 28.0];
+                let cell = |ui: &mut egui::Ui,
+                            n: usize,
+                            right: bool,
+                            add: &mut dyn FnMut(&mut egui::Ui)| {
+                    let layout = if right {
+                        Layout::right_to_left(Align::Center)
+                    } else {
+                        Layout::left_to_right(Align::Center)
+                    };
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(W[n], crate::theme::tokens::CONTROL_MD),
+                        layout,
+                        |ui| {
+                            ui.set_min_size(egui::vec2(W[n], crate::theme::tokens::CONTROL_MD));
+                            add(ui);
+                        },
+                    );
+                };
+                let band = crate::theme::color(crate::theme::palette(ctx).surface_2);
+                egui::Frame::new()
+                    .fill(band)
+                    .corner_radius(crate::theme::tokens::RADIUS_CONTROL)
+                    .inner_margin(egui::Margin::symmetric(8, 2))
                     .show(ui, |ui| {
-                        for h in ["Stasiun", "Jarak (m)", "Galian (m²)", "Timbunan (m²)", ""] {
-                            ui.label(egui::RichText::new(h).small().strong());
-                        }
-                        ui.end_row();
-                        for (i, s) in rows.iter_mut().enumerate() {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            for (n, h) in
+                                ["Stasiun", "Jarak (m)", "Galian (m²)", "Timbunan (m²)", ""]
+                                    .iter()
+                                    .enumerate()
+                            {
+                                cell(ui, n, n > 0, &mut |ui| {
+                                    ui.label(
+                                        egui::RichText::new(*h)
+                                            .small()
+                                            .color(ui.visuals().weak_text_color()),
+                                    );
+                                });
+                            }
+                        });
+                    });
+                if rows.is_empty() {
+                    dialog::caption(
+                        ui,
+                        "Belum ada stasiun. Tekan + Stasiun atau tempel tabel dari Excel.",
+                    );
+                }
+                for (i, s) in rows.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.add_space(8.0);
+                        cell(ui, 0, false, &mut |ui| {
                             changed |= ui
-                                .add(egui::TextEdit::singleline(&mut s.name).desired_width(120.0))
+                                .add(egui::TextEdit::singleline(&mut s.name).desired_width(W[0]))
                                 .changed();
+                        });
+                        cell(ui, 1, true, &mut |ui| {
                             if i == 0 {
                                 ui.label("—");
                             } else {
@@ -232,6 +280,8 @@ impl Viewer {
                                     )
                                     .changed();
                             }
+                        });
+                        cell(ui, 2, true, &mut |ui| {
                             changed |= ui
                                 .add(
                                     egui::DragValue::new(&mut s.cut)
@@ -240,6 +290,8 @@ impl Viewer {
                                         .fixed_decimals(2),
                                 )
                                 .changed();
+                        });
+                        cell(ui, 3, true, &mut |ui| {
                             changed |= ui
                                 .add(
                                     egui::DragValue::new(&mut s.fill)
@@ -248,6 +300,8 @@ impl Viewer {
                                         .fixed_decimals(2),
                                 )
                                 .changed();
+                        });
+                        cell(ui, 4, true, &mut |ui| {
                             if ui
                                 .small_button("×")
                                 .on_hover_text("Hapus stasiun")
@@ -255,9 +309,9 @@ impl Viewer {
                             {
                                 remove = Some(i);
                             }
-                            ui.end_row();
-                        }
+                        });
                     });
+                }
                 ui.add_space(crate::theme::tokens::SPACE_2);
                 dialog::caption(ui, &format!("Volume galian {} m³", fmt(cut)));
                 dialog::caption(ui, &format!("Volume timbunan {} m³", fmt(fill)));

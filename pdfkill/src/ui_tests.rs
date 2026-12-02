@@ -1722,9 +1722,23 @@ fn foto_baru() {
                 }),
                 "riwayat" => v.open_app_form(AppForm::DetectHistory),
                 "tanda-tangan" => v.open_sign(),
-                "galian" => v.open_app_form(AppForm::Earthwork {
-                    message: String::new(),
-                }),
+                "galian" => {
+                    let st = |n: &str, d: f64, c: f64, f: f64| crate::earthwork::Station {
+                        name: n.into(),
+                        dist: d,
+                        cut: c,
+                        fill: f,
+                    };
+                    v.project.as_mut().unwrap().takeoff.set_earthwork(&[
+                        st("STA 0+000", 0.0, 12.4, 0.0),
+                        st("STA 0+025", 25.0, 9.8, 1.2),
+                        st("STA 0+050", 25.0, 4.1, 6.5),
+                        st("STA 0+075", 25.0, 0.0, 11.3),
+                    ]);
+                    v.open_app_form(AppForm::Earthwork {
+                        message: String::new(),
+                    });
+                }
                 "kemiringan" => v.open_slope(0, [100.0, 100.0], [300.0, 100.0]),
                 "cetak" => v.open_print(),
                 "pintasan" => v.open_app_form(AppForm::Shortcuts),
