@@ -413,7 +413,7 @@ fn groups(tab: Tab) -> Vec<Group> {
                     item(Icon::CopyTable, "Legenda", Action::TakeoffLegend),
                     item(Icon::CopyTable, "Daftar ukuran", Action::CopyTable),
                     item(Icon::CutFill, "Galian", Action::Earthwork),
-                    soon(Icon::Slope, "Kemiringan"),
+                    item(Icon::Slope, "Kemiringan", Action::Slope),
                 ],
             ),
         ],

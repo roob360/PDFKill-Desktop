@@ -611,8 +611,45 @@ impl Takeoff {
         Some(polyline_length(&d.pts) * scale)
     }
 
+    /// Jarak datar nyata (m) antara dua titik halaman, bila skala halaman diketahui.
+    pub fn run_between(&self, page: usize, a: Point, b: Point) -> Option<f64> {
+        Some(polyline_length(&[a, b]) * self.scale_at(page, Some(a))?)
+    }
+
+    /// Jarak yang diberi elevasi kedua ujungnya: dibaca sebagai kemiringan di gambar.
+    /// Disimpan sebagai jarak biasa dengan `z` di bagian tambahan, jadi aplikasi lama tetap
+    /// membacanya sebagai jarak.
+    pub fn add_slope(&mut self, page: usize, a: Point, b: Point, z: [f64; 2]) -> bool {
+        let id = self.id();
+        let mut extra = Map::new();
+        extra.insert("z".into(), serde_json::json!(z));
+        self.push(Step::AddDimension(Dimension {
+            id,
+            page,
+            pts: vec![a, b],
+            kind: None,
+            extra,
+        }));
+        true
+    }
+
     pub fn dimension_text(&self, d: &Dimension) -> String {
         let value = self.dimension_value(d);
+        if d.kind() == DimKind::Distance
+            && let (Some(run), Some(z)) = (
+                value,
+                d.extra
+                    .get("z")
+                    .and_then(|v| serde_json::from_value::<[f64; 2]>(v.clone()).ok()),
+            )
+        {
+            let s = crate::slope::slope(run, z[1] - z[0]);
+            return format!(
+                "{}% · {}°",
+                format_number(s.percent, 1),
+                format_number(s.degrees, 1)
+            );
+        }
         match (d.kind(), value) {
             (DimKind::Angle, Some(v)) => format!("{}°", format_number(v, 1)),
             (DimKind::Angle, None) => String::new(),

@@ -66,6 +66,7 @@ mod sheets;
 mod sheets_view;
 mod shell;
 mod sidebar;
+mod slope;
 mod snap;
 mod symbols;
 mod tag_view;

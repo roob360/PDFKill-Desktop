@@ -56,6 +56,8 @@ pub enum Tool {
     Zone,
     /// Titik yang sama di gambar lama lalu baru: menyejajarkan tumpukan revisi.
     Align,
+    /// Dua titik lalu elevasinya: kemiringan dalam persen dan derajat.
+    Slope,
 }
 
 impl Tool {
@@ -98,6 +100,7 @@ impl Tool {
             Tool::Find => Some(2),
             Tool::Zone => Some(2),
             Tool::Align => Some(2),
+            Tool::Slope => Some(2),
             Tool::Mark(mark) => mark.clicks(),
             _ => None,
         }
@@ -126,6 +129,7 @@ impl Tool {
             Tool::Find => "Cari simbol",
             Tool::Zone => "Baca area",
             Tool::Align => "Titik acuan revisi",
+            Tool::Slope => "Kemiringan",
         }
     }
 
@@ -137,6 +141,7 @@ impl Tool {
                 "Klik dua sudut kotak di sekitar tulisan (skala, nomor, atau judul gambar)"
             }
             Tool::Align => "Klik satu titik di gambar LAMA, lalu titik yang sama di gambar BARU",
+            Tool::Slope => "Klik dua titik, lalu isi elevasinya",
             Tool::Find => "Klik dua sudut kotak yang pas di sekitar SATU simbol contoh",
             Tool::Rectify => {
                 "Klik empat sudut persegi panjang: kiri atas, kanan atas, kanan bawah, kiri bawah"
@@ -686,6 +691,10 @@ impl Viewer {
                 self.toast(format!("Disejajarkan: {note}"), false);
             }
             self.set_tool(Tool::Select);
+        } else if tool == Tool::Slope {
+            let (a, b) = (self.drawing.points[0], self.drawing.points[1]);
+            self.drawing.points.clear();
+            self.open_slope(page, a, b);
         } else if tool == Tool::Zone {
             let (a, b) = (self.drawing.points[0], self.drawing.points[1]);
             self.drawing.points.clear();

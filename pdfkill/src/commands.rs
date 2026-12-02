@@ -487,6 +487,15 @@ pub const COMMANDS: &[Command] = &[
         params: &[("item", "integer", true, "Id item")],
     },
     Command {
+        id: "takeoff.slope",
+        help: "Simpan kemiringan di gambar: dua titik dan elevasinya (m). Hasil: persen, derajat, panjang miring",
+        params: &[
+            PAGE,
+            POINTS,
+            ("z", "array", true, "[elevasi titik 1, elevasi titik 2]"),
+        ],
+    },
+    Command {
         id: "earthwork.get",
         help: "Tabel galian dan timbunan (stasiun, jarak, luas penampang) beserta volumenya",
         params: &[],
@@ -744,6 +753,27 @@ impl Viewer {
                     return Err("Item tidak ada".into());
                 }
                 Ok(json!({ "created": project.takeoff.split_by_tag(item) }))
+            }
+            "takeoff.slope" => {
+                let page = self.page_param(&params)?;
+                let pts = params.points()?;
+                let z: [f64; 2] = params.list("z")?;
+                let [a, b] = pts[..] else {
+                    return Err("Parameter points harus berisi tepat dua titik".into());
+                };
+                if !z.iter().all(|n| n.is_finite()) {
+                    return Err("Parameter z harus dua angka".into());
+                }
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                let run = project
+                    .takeoff
+                    .run_between(page, a, b)
+                    .ok_or("Skala halaman belum diatur")?;
+                project.takeoff.add_slope(page, a, b, z);
+                let s = crate::slope::slope(run, z[1] - z[0]);
+                Ok(
+                    json!({ "run_m": run, "percent": s.percent.is_finite().then_some(s.percent), "degrees": s.degrees, "slant_m": s.slant }),
+                )
             }
             "earthwork.get" | "earthwork.set" => {
                 let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
