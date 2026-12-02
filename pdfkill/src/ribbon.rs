@@ -386,7 +386,7 @@ fn groups(tab: Tab) -> Vec<Group> {
                     item(Icon::Arc, "Busur", Action::Arc),
                     item(Icon::Deduct, "Deduct", Action::Deduct),
                     item(Icon::Area, "Segitiga", Action::Triangle),
-                    soon(Icon::Grid, "Ruangan"),
+                    item(Icon::Grid, "Ruangan", Action::Room),
                 ],
             ),
             group(
@@ -428,7 +428,7 @@ fn groups(tab: Tab) -> Vec<Group> {
                     item(Icon::Pen, "Bebas", Action::Mark(Free)),
                     item(Icon::Rectangle, "Persegi", Action::Mark(Rect)),
                     item(Icon::Circle, "Lingkaran", Action::Mark(Circle)),
-                    soon(Icon::Crosshair, "Area otomatis"),
+                    item(Icon::Crosshair, "Area otomatis", Action::RoomMark),
                 ],
             ),
             group(

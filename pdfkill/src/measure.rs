@@ -44,6 +44,10 @@ pub enum Tool {
     Coordinate,
     /// Penanda progres.
     Mark(MarkTool),
+    /// Klik di dalam ruangan: luas takeoff dari garis vektor halaman.
+    Room,
+    /// Klik di dalam ruangan: area penanda progres dari garis vektor halaman.
+    RoomMark,
 }
 
 impl Tool {
@@ -104,6 +108,8 @@ impl Tool {
             Tool::Region => "Region berskala",
             Tool::Coordinate => "Titik acuan",
             Tool::Mark(mark) => mark.label(),
+            Tool::Room => "Ruangan",
+            Tool::RoomMark => "Area otomatis",
         }
     }
 
@@ -120,6 +126,7 @@ impl Tool {
             Tool::Dimension(DimKind::Angle) => "Klik lengan, titik sudut, lengan",
             Tool::Dimension(_) => "Klik dua titik",
             Tool::Mark(mark) => mark.hint(),
+            Tool::Room | Tool::RoomMark => "Klik di dalam ruangan yang dindingnya tertutup",
             _ => "Klik titik · Enter selesai · Alt tanpa snap",
         }
     }
@@ -519,6 +526,60 @@ impl Viewer {
         }
     }
 
+    /// Deteksi ruangan di titik klik dan jadikan luas takeoff atau area penanda progres.
+    fn place_room(&mut self, page: usize, p: Point, marker: bool) {
+        let result = self.room_at(page, p);
+        let room = match result {
+            Ok(room) => room,
+            Err(message) => {
+                self.toast(message, false);
+                return;
+            }
+        };
+        let points: Vec<Point> = room.pts;
+        if marker {
+            self.add_marker(page, progress::Shape::Poly, points);
+        } else {
+            let deduct = self.drawing.deduct;
+            if let Some(project) = &mut self.project {
+                let item = project.takeoff.ensure_item(Kind::Area);
+                project.takeoff.add_measure(item, page, points, deduct);
+            }
+        }
+        if room.low_confidence {
+            self.toast(
+                "Ruangan terdeteksi; periksa batasnya (keyakinan rendah)".into(),
+                false,
+            );
+        }
+    }
+
+    fn room_at(&self, page: usize, p: Point) -> Result<crate::rooms::Room, String> {
+        let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+        let pdf =
+            hayro::hayro_syntax::Pdf::new(project.pdf.clone()).map_err(|e| format!("{e:?}"))?;
+        let pages = pdf.pages();
+        let sheet = pages.get(page).ok_or("Halaman tidak ada")?;
+        let content = crate::extract::page_content(
+            sheet,
+            &hayro::hayro_interpret::InterpreterCache::new(),
+            &hayro::hayro_interpret::InterpreterSettings::default(),
+        );
+        if content.segs.is_empty() {
+            return Err(
+                "Halaman ini tidak punya garis vektor (pindaian); gambar luasnya manual".into(),
+            );
+        }
+        let segs: Vec<[[f64; 2]; 2]> = content
+            .segs
+            .iter()
+            .map(|[a, b]| [[a.x, a.y], [b.x, b.y]])
+            .collect();
+        let (w, h) = sheet.render_dimensions();
+        crate::rooms::detect(&segs, p, (f64::from(w), f64::from(h)))
+            .map_err(|m| m.message().to_owned())
+    }
+
     /// Klik pada penanda titik yang sudah ada memilihnya, tidak menumpuk titik baru.
     fn place_point(&mut self, page: usize, p: Point) {
         let (w, h) = self.sizes[page];
@@ -551,6 +612,10 @@ impl Viewer {
         }
         if tool == Tool::Mark(MarkTool::Point) {
             self.place_point(page, p);
+            return;
+        }
+        if matches!(tool, Tool::Room | Tool::RoomMark) {
+            self.place_room(page, p, tool == Tool::RoomMark);
             return;
         }
         if tool == Tool::Count {

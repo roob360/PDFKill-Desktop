@@ -55,6 +55,7 @@ mod report_pdf;
 mod report_tools;
 mod revision;
 mod ribbon;
+mod rooms;
 mod shell;
 mod sidebar;
 mod snap;
