@@ -359,42 +359,297 @@ impl Viewer {
     }
 
     /// Layar saat belum ada dokumen.
-    /// Layar awal menurut desain "Welcome / Start screen": logo, ajakan seret, tombol, berkas terakhir.
+    /// Layar awal menurut desain C "Mulai dari tugas": pertanyaan, empat ubin mode, panel kanan
+    /// berisi berkas terakhir dan area seret PDF (menyala saat berkas diseret ke jendela).
     pub(crate) fn start_screen(&mut self, ui: &mut Ui) {
         let t = palette(ui.ctx());
         let area = ui.max_rect();
-        let width = 480.0_f32.min(area.width() - 48.0);
-        let column = Rect::from_center_size(
-            pos2(area.center().x, area.center().y - 24.0),
-            vec2(width, 320.0),
+        let dragging = ui.input(|i| !i.raw.hovered_files.is_empty());
+        let wide = area.width() >= 1000.0;
+        let margin = 64.0_f32.min(area.width() * 0.05);
+        let left = Rect::from_min_max(
+            area.min + vec2(margin, margin),
+            pos2(
+                if wide {
+                    area.center().x + 40.0
+                } else {
+                    area.max.x - margin
+                },
+                area.max.y - margin,
+            ),
         );
-        ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
-            ui.with_layout(egui::Layout::top_down(Align::Center), |ui| {
-                let (logo, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
-                ui.painter().image(
-                    theme::logo(ui.ctx()).id(),
-                    logo,
-                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                    egui::Color32::WHITE,
+        let logo = Rect::from_min_size(left.min, Vec2::splat(44.0));
+        ui.painter().image(
+            theme::logo(ui.ctx()).id(),
+            logo,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+        ui.painter().text(
+            left.min + vec2(0.0, 84.0),
+            Align2::LEFT_TOP,
+            "Mau mengerjakan\napa hari ini?",
+            theme::strong(48.0),
+            color(t.text),
+        );
+        // Empat ubin 2 x 2 di bagian bawah kolom kiri.
+        let tile_w = ((left.width() - 16.0) / 2.0).min(316.0);
+        let tile_h = 160.0_f32
+            .min((left.height() - 300.0) / 2.0 - 8.0)
+            .max(110.0);
+        let tiles = [
+            ("Baca", "Buka PDF, cari, sorot, baca nyaring.", Mode::Read),
+            (
+                "Edit",
+                "Ubah teks, tambah catatan, tanda tangan.",
+                Mode::Edit,
+            ),
+            (
+                "Takeoff",
+                "Ukur luas, panjang, hitung volume.",
+                Mode::Engineering,
+            ),
+            (
+                "Progres",
+                "Tandai kemajuan per elemen dan tanggal.",
+                Mode::Engineering,
+            ),
+        ];
+        let top = left.max.y - 2.0 * tile_h - 16.0;
+        let mut open_with = None;
+        for (n, (title, text, mode)) in tiles.into_iter().enumerate() {
+            let rect = Rect::from_min_size(
+                pos2(
+                    left.min.x + (n % 2) as f32 * (tile_w + 16.0),
+                    top + (n / 2) as f32 * (tile_h + 16.0),
+                ),
+                vec2(tile_w, tile_h),
+            );
+            let response = ui.interact(rect, egui::Id::unique(("ubin-awal", n)), Sense::click());
+            let (fill, ink, soft) = match n {
+                2 => (t.accent, t.on_accent, t.on_accent),
+                3 => (t.inverse, t.on_accent, t.on_accent),
+                _ => (t.surface, t.text, t.text_2),
+            };
+            let fill = if response.hovered() && n < 2 {
+                t.hover
+            } else {
+                fill
+            };
+            ui.painter().rect(
+                rect,
+                16.0,
+                color(fill),
+                Stroke::new(if n < 2 { 1.0 } else { 0.0 }, color(t.line)),
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().text(
+                rect.min + vec2(20.0, 18.0),
+                Align2::LEFT_TOP,
+                title,
+                theme::strong(24.0),
+                color(ink),
+            );
+            let galley = ui.painter().layout(
+                text.to_owned(),
+                theme::body(tokens::FONT_BODY),
+                color(soft),
+                rect.width() - 40.0,
+            );
+            ui.painter()
+                .galley(rect.min + vec2(20.0, 56.0), galley, color(soft));
+            ui.painter().text(
+                rect.left_bottom() + vec2(20.0, -18.0),
+                Align2::LEFT_BOTTOM,
+                "Buka berkas →",
+                theme::strong(tokens::FONT_BODY),
+                color(if n < 2 { t.accent } else { ink }),
+            );
+            if response.clicked() {
+                open_with = Some((n, mode));
+            }
+        }
+        if let Some((n, mode)) = open_with {
+            self.set_mode(mode);
+            self.tab = if n == 3 {
+                crate::viewer::PanelTab::Progress
+            } else {
+                crate::viewer::PanelTab::Takeoff
+            };
+            self.choose_file();
+        }
+
+        // Panel kanan.
+        if !wide {
+            return;
+        }
+        let panel = Rect::from_min_max(
+            pos2(left.max.x + 64.0, area.min.y + margin),
+            pos2(area.max.x - margin, area.max.y - margin),
+        );
+        ui.painter().rect(
+            panel,
+            tokens::RADIUS_PILL * 1.4,
+            color(t.surface),
+            Stroke::new(1.0, color(t.line)),
+            egui::StrokeKind::Inside,
+        );
+        let inner = panel.shrink(32.0);
+        ui.painter().text(
+            inner.min,
+            Align2::LEFT_TOP,
+            "Terakhir dibuka",
+            theme::strong(22.0),
+            color(t.text),
+        );
+        let recent: Vec<std::path::PathBuf> = self
+            .ribbon
+            .settings
+            .recent
+            .iter()
+            .filter(|p| p.exists())
+            .take(3)
+            .cloned()
+            .collect();
+        let mut chosen = None;
+        for (n, path) in recent.iter().enumerate() {
+            let rect = Rect::from_min_size(
+                inner.min + vec2(0.0, 48.0 + n as f32 * 80.0),
+                vec2(inner.width(), 68.0),
+            );
+            let response = ui.interact(rect, egui::Id::unique(("terakhir", n)), Sense::click());
+            if response.hovered() {
+                ui.painter()
+                    .rect_filled(rect, tokens::RADIUS_MD, color(t.hover));
+            }
+            let page = Rect::from_min_size(rect.min + vec2(0.0, 2.0), vec2(48.0, 64.0));
+            ui.painter().rect(
+                page,
+                4.0,
+                color(t.surface),
+                Stroke::new(1.0, color(t.line)),
+                egui::StrokeKind::Inside,
+            );
+            for k in 0..5 {
+                let y = page.top() + 12.0 + k as f32 * 9.0;
+                let w = if k % 2 == 0 { 30.0 } else { 20.0 };
+                ui.painter().line_segment(
+                    [pos2(page.left() + 9.0, y), pos2(page.left() + 9.0 + w, y)],
+                    Stroke::new(2.0, color(t.line)),
                 );
-                ui.add_space(tokens::SPACE_3);
-                ui.label(egui::RichText::new("Seret PDF ke sini").font(theme::strong(16.0)));
-                ui.label(egui::RichText::new("atau proyek .pkp").color(color(t.text_2)));
-                ui.add_space(tokens::SPACE_3);
-                let open =
-                    egui::Button::new(egui::RichText::new("Buka berkas").color(color(t.on_accent)))
-                        .fill(color(t.accent))
-                        .min_size(vec2(120.0, tokens::CONTROL_MD));
-                if ui.add(open).clicked() {
-                    self.choose_file();
-                }
-                if let Some(error) = &self.error {
-                    ui.add_space(tokens::SPACE_3);
-                    ui.label(egui::RichText::new(error).color(color(t.danger)));
-                }
-                self.recent_list(ui);
-            });
-        });
+            }
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let folder = path
+                .parent()
+                .and_then(|p| p.file_name())
+                .unwrap_or_default()
+                .to_string_lossy();
+            ui.painter().text(
+                rect.min + vec2(64.0, 10.0),
+                Align2::LEFT_TOP,
+                name.as_ref(),
+                theme::strong(tokens::FONT_BODY + 1.0),
+                color(t.text),
+            );
+            ui.painter().text(
+                rect.min + vec2(64.0, 36.0),
+                Align2::LEFT_TOP,
+                folder.as_ref(),
+                theme::body(tokens::FONT_CAPTION),
+                color(t.text_2),
+            );
+            if response.on_hover_text(path.display().to_string()).clicked() {
+                chosen = Some(path.clone());
+            }
+        }
+        if let Some(path) = chosen {
+            self.request_open(path);
+        }
+        // Area seret di bawah daftar.
+        let zone = Rect::from_min_max(
+            pos2(
+                inner.min.x,
+                inner.min.y + 48.0 + recent.len().max(1) as f32 * 80.0 + 24.0,
+            ),
+            pos2(
+                inner.max.x,
+                inner.min.y + 48.0 + recent.len().max(1) as f32 * 80.0 + 24.0 + 224.0,
+            ),
+        );
+        let fill = if dragging { t.accent_soft } else { t.surface_2 };
+        ui.painter()
+            .rect_filled(zone, tokens::RADIUS_LG * 1.5, color(fill));
+        let edge = if dragging {
+            Stroke::new(3.0, color(t.accent))
+        } else {
+            Stroke::new(2.0, color(t.accent))
+        };
+        ui.painter().add(egui::Shape::dashed_line(
+            &[
+                zone.left_top(),
+                zone.right_top(),
+                zone.right_bottom(),
+                zone.left_bottom(),
+                zone.left_top(),
+            ],
+            edge,
+            10.0,
+            8.0,
+        ));
+        let mid = zone.center();
+        ui.painter().text(
+            mid + vec2(0.0, -36.0),
+            Align2::CENTER_CENTER,
+            "↓",
+            theme::strong(36.0),
+            color(t.accent),
+        );
+        ui.painter().text(
+            mid + vec2(0.0, 6.0),
+            Align2::CENTER_CENTER,
+            if dragging {
+                "Lepaskan untuk membuka"
+            } else {
+                "Seret PDF ke sini"
+            },
+            theme::strong(26.0),
+            color(t.text),
+        );
+        ui.painter().text(
+            mid + vec2(0.0, 36.0),
+            Align2::CENTER_CENTER,
+            "atau proyek .pkp, boleh banyak berkas sekaligus",
+            theme::body(tokens::FONT_CAPTION),
+            color(t.text_2),
+        );
+        let button = Rect::from_center_size(mid + vec2(0.0, 82.0), vec2(200.0, tokens::CONTROL_MD));
+        let response = ui.interact(button, egui::Id::unique("buka-awal"), Sense::click());
+        let fill = if response.hovered() {
+            t.pressed
+        } else {
+            t.accent
+        };
+        ui.painter()
+            .rect_filled(button, tokens::RADIUS_CONTROL, color(fill));
+        ui.painter().text(
+            button.center(),
+            Align2::CENTER_CENTER,
+            "Buka berkas",
+            theme::body(tokens::FONT_BODY),
+            color(t.on_accent),
+        );
+        if response.clicked() {
+            self.choose_file();
+        }
+        if let Some(error) = &self.error {
+            ui.painter().text(
+                zone.center_bottom() + vec2(0.0, -8.0),
+                Align2::CENTER_BOTTOM,
+                error,
+                theme::body(tokens::FONT_CAPTION),
+                color(t.danger),
+            );
+        }
     }
 
     /// Pil kiri mode Engineering menurut desain: skala, snap, ortho, polar, tampilan gambar.
