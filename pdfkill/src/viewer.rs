@@ -147,6 +147,8 @@ pub struct Viewer {
     /// Bukaan ulang untuk ganti layer: jangan pas-kan ulang tampilan.
     pub(crate) keep_view: bool,
     pub(crate) tag_slot: crate::tag_view::Slot,
+    pub(crate) find_slot: crate::symbols::Slot,
+    pub(crate) find_request: Option<(usize, [f64; 2], [f64; 2])>,
     pub(crate) tag_review: Option<crate::tag_view::TagReview>,
     pub(crate) tag_settings: crate::tag_view::TagSettings,
     pub(crate) tag_form: Option<crate::tag_view::TagForm>,
@@ -250,6 +252,8 @@ impl Viewer {
             view_turn: 0,
             keep_view: false,
             tag_slot: Default::default(),
+            find_slot: Default::default(),
+            find_request: None,
             tag_review: None,
             tag_settings: Default::default(),
             tag_form: None,
@@ -1219,6 +1223,8 @@ impl Viewer {
         self.receive(&ctx);
         self.take_ocr_result();
         self.take_tag_result();
+        self.run_find(&ctx);
+        self.take_find_result();
         self.tag_dialog(&ctx);
         self.answer_control(&ctx);
         self.guard_quit(&ctx);

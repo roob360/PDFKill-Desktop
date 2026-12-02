@@ -61,6 +61,7 @@ mod rooms;
 mod shell;
 mod sidebar;
 mod snap;
+mod symbols;
 mod tag_view;
 mod tags;
 mod takeoff;

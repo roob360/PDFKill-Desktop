@@ -832,6 +832,34 @@ impl Takeoff {
         extra
     }
 
+    /// Satu penanda hitung per titik (satu langkah urungkan). Hasil: jumlah yang ditambahkan.
+    pub fn add_points(&mut self, item_id: u64, page: usize, points: Vec<Point>) -> usize {
+        let Some(item) = self.item(item_id) else {
+            return 0;
+        };
+        if item.kind != Kind::Count {
+            return 0;
+        }
+        let list: Vec<Measure> = points
+            .into_iter()
+            .map(|p| Measure {
+                id: self.id(),
+                item_id,
+                page,
+                pts: vec![p],
+                deduct: false,
+                height: None,
+                depth: None,
+                extra: Map::new(),
+            })
+            .collect();
+        let count = list.len();
+        if count > 0 {
+            self.push(Step::AddMeasures(list));
+        }
+        count
+    }
+
     /// Salin semua ukuran halaman `from` ke halaman `targets` (satu langkah urungkan).
     /// Item terkunci dilewati. Mengembalikan jumlah salinan.
     pub fn copy_to_pages(&mut self, from: usize, targets: &[usize]) -> usize {

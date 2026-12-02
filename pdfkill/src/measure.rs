@@ -50,6 +50,8 @@ pub enum Tool {
     RoomMark,
     /// Empat sudut persegi panjang bergambar miring (koreksi perspektif).
     Rectify,
+    /// Kotak contoh; semua simbol serupa di halaman dihitung.
+    Find,
 }
 
 impl Tool {
@@ -89,6 +91,7 @@ impl Tool {
             Tool::Dimension(kind) => Some(kind.points()),
             Tool::Coordinate => Some(1),
             Tool::Rectify => Some(4),
+            Tool::Find => Some(2),
             Tool::Mark(mark) => mark.clicks(),
             _ => None,
         }
@@ -114,6 +117,7 @@ impl Tool {
             Tool::Room => "Ruangan",
             Tool::RoomMark => "Area otomatis",
             Tool::Rectify => "Koreksi perspektif",
+            Tool::Find => "Cari simbol",
         }
     }
 
@@ -121,6 +125,7 @@ impl Tool {
         match self {
             Tool::Calibrate | Tool::Verify => "Klik dua titik yang jaraknya diketahui",
             Tool::Region => "Klik dua sudut berseberangan",
+            Tool::Find => "Klik dua sudut kotak yang pas di sekitar SATU simbol contoh",
             Tool::Rectify => {
                 "Klik empat sudut persegi panjang: kiri atas, kanan atas, kanan bawah, kiri bawah"
             }
@@ -655,6 +660,10 @@ impl Viewer {
         if tool == Tool::Coordinate {
             self.drawing.points.clear();
             self.open_coordinate(page, p);
+        } else if tool == Tool::Find {
+            let (a, b) = (self.drawing.points[0], self.drawing.points[1]);
+            self.drawing.points.clear();
+            self.find_request = Some((page, a, b));
         } else if tool == Tool::Rectify {
             let pts = [
                 self.drawing.points[0],
