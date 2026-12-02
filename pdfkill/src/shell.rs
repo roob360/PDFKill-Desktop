@@ -426,6 +426,7 @@ impl Viewer {
                 vec2(tile_w, tile_h),
             );
             let response = ui.interact(rect, egui::Id::unique(("ubin-awal", n)), Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
             let (fill, ink, soft) = match n {
                 2 => (t.accent, t.on_accent, t.on_accent),
                 3 => (t.inverse, t.on_accent, t.on_accent),
@@ -624,6 +625,7 @@ impl Viewer {
         );
         let button = Rect::from_center_size(mid + vec2(0.0, 82.0), vec2(200.0, tokens::CONTROL_MD));
         let response = ui.interact(button, egui::Id::unique("buka-awal"), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Buka berkas"));
         let fill = if response.hovered() {
             t.pressed
         } else {
