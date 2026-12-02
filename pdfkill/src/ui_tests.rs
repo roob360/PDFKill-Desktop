@@ -478,7 +478,7 @@ fn item_properties_change_totals() {
     press(&mut app, Modifiers::NONE, Key::Enter);
     let item = takeoff(&app).data.items[0].id;
 
-    click(&mut app, "Properti item");
+    click(&mut app, "Properti");
     app.get_by_role_and_label(egui::Role::TextInput, "Tinggi (m)")
         .focus();
     app.run_steps(2);
@@ -1651,7 +1651,7 @@ fn foto_dialog() {
                     tap(&mut app, [100.0, 300.0]);
                     tap(&mut app, [200.0, 300.0]);
                     press(&mut app, Modifiers::NONE, Key::Enter);
-                    click(&mut app, "Properti item");
+                    click(&mut app, "Properti");
                 }
                 "lembar" => viewer_mut(&mut app).open_sheet_setup(),
                 "gabung" => viewer_mut(&mut app).open_page_tool(PageOp::Merge),

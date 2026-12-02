@@ -713,55 +713,72 @@ impl Viewer {
     }
 
     fn item_actions(&mut self, ui: &mut Ui, item: &Item) {
-        ui.horizontal(|ui| {
-            ui.add_space(20.0);
-            let eye = if item.hidden { Icon::EyeOff } else { Icon::Eye };
-            if icons::button(ui, eye, "Tampil atau sembunyi", item.hidden, true).clicked()
-                && let Some(project) = &mut self.project
-            {
-                project
-                    .takeoff
-                    .update_item(item.id, |i| i.hidden = !i.hidden);
+        let (mut open_props, mut toggle_hidden, mut remove) = (false, false, false);
+        let solo = self.takeoff_state.solo == Some(item.id);
+        let kind = |on: bool| {
+            if on {
+                dialog::Kind::Primary
+            } else {
+                dialog::Kind::Plain
             }
-            if icons::button(ui, Icon::Lock, "Kunci item", item.locked, true).clicked()
+        };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = tokens::SPACE_2;
+            let more = tokens::CONTROL_MD;
+            let width = (ui.available_width() - more - 3.0 * tokens::SPACE_2) / 3.0;
+            ui.spacing_mut().button_padding.x = 2.0;
+            open_props = dialog::wide_button(ui, dialog::Kind::Plain, "Properti", width).clicked();
+            if dialog::wide_button(ui, kind(solo), "Solo", width).clicked() {
+                self.takeoff_state.solo = (!solo).then_some(item.id);
+            }
+            if dialog::wide_button(ui, kind(item.locked), "Kunci", width).clicked()
                 && let Some(project) = &mut self.project
             {
                 project
                     .takeoff
                     .update_item(item.id, |i| i.locked = !i.locked);
             }
-            let solo = self.takeoff_state.solo == Some(item.id);
-            if icons::button(ui, Icon::Extents, "Tampilkan hanya item ini", solo, true).clicked() {
-                self.takeoff_state.solo = (!solo).then_some(item.id);
-            }
-            if icons::button(ui, Icon::Gear, "Properti item", false, true).clicked() {
-                self.dialogs.properties = Some(Properties {
-                    location: item
-                        .extra
-                        .get("location")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_owned(),
-                    id: item.id,
-                    title: format!("Properti: {}", item.name),
-                    name: item.name.clone(),
-                    height: number_field(item.height),
-                    thickness: number_field(item.thickness),
-                    waste: number_field(item.waste),
-                    multiplier: number_field(item.multiplier),
-                    pitch: number_field(item.extra.get("pitch").and_then(|v| v.as_f64())),
-                });
-                self.dialogs.error.clear();
-            }
-            if icons::button(ui, Icon::Delete, "Hapus item", false, true).clicked()
-                && let Some(project) = &mut self.project
-            {
-                project.takeoff.remove_item(item.id);
-                self.drawing.selected = None;
-                self.drawing.cancel();
-                self.toast(format!("Item \"{}\" dihapus", item.name), true);
-            }
+            let button = dialog::wide_button(ui, dialog::Kind::Plain, "...", more);
+            egui::Popup::menu(&button).show(|ui| {
+                let label = if item.hidden {
+                    "Tampilkan item"
+                } else {
+                    "Sembunyikan item"
+                };
+                toggle_hidden = ui.button(label).clicked();
+                remove = ui.button("Hapus item").clicked();
+            });
         });
+        if toggle_hidden && let Some(project) = &mut self.project {
+            project
+                .takeoff
+                .update_item(item.id, |i| i.hidden = !i.hidden);
+        }
+        if open_props {
+            self.dialogs.properties = Some(Properties {
+                location: item
+                    .extra
+                    .get("location")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_owned(),
+                id: item.id,
+                title: format!("Properti: {}", item.name),
+                name: item.name.clone(),
+                height: number_field(item.height),
+                thickness: number_field(item.thickness),
+                waste: number_field(item.waste),
+                multiplier: number_field(item.multiplier),
+                pitch: number_field(item.extra.get("pitch").and_then(|v| v.as_f64())),
+            });
+            self.dialogs.error.clear();
+        }
+        if remove && let Some(project) = &mut self.project {
+            project.takeoff.remove_item(item.id);
+            self.drawing.selected = None;
+            self.drawing.cancel();
+            self.toast(format!("Item \"{}\" dihapus", item.name), true);
+        }
         let extra = match (&self.project, item.kind) {
             (Some(project), Kind::Count) => project.takeoff.duplicate_points(item.id),
             _ => 0,
