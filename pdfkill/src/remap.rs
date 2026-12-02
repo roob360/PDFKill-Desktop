@@ -17,6 +17,8 @@ pub enum Move {
     MirrorY,
     /// Dipangkas: sudut kiri atas yang baru.
     Shift(f64, f64),
+    /// Diputar searah jarum jam `derajat` mengelilingi pusat halaman (ukuran tetap).
+    Level(f64),
 }
 
 impl Move {
@@ -33,6 +35,11 @@ impl Move {
             Move::MirrorX => [w - x, y],
             Move::MirrorY => [x, h - y],
             Move::Shift(dx, dy) => [x - dx, y - dy],
+            Move::Level(degrees) => {
+                let (s, c) = degrees.to_radians().sin_cos();
+                let (dx, dy) = (x - w / 2.0, y - h / 2.0);
+                [w / 2.0 + dx * c - dy * s, h / 2.0 + dx * s + dy * c]
+            }
         }
     }
 }

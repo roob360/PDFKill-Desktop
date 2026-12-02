@@ -37,10 +37,12 @@ pub enum PageOp {
     Header,
     Watermark,
     Replace,
+    Level,
+    Slice,
 }
 
 impl PageOp {
-    pub const ALL: [(&'static str, PageOp); 15] = [
+    pub const ALL: [(&'static str, PageOp); 17] = [
         ("rotate", PageOp::Rotate),
         ("delete", PageOp::Delete),
         ("extract", PageOp::Extract),
@@ -56,6 +58,8 @@ impl PageOp {
         ("header", PageOp::Header),
         ("watermark", PageOp::Watermark),
         ("replace", PageOp::Replace),
+        ("level", PageOp::Level),
+        ("slice", PageOp::Slice),
     ];
 
     pub fn title(self) -> &'static str {
@@ -75,6 +79,8 @@ impl PageOp {
             PageOp::Header => "Header dan footer",
             PageOp::Watermark => "Watermark",
             PageOp::Replace => "Ganti lembar revisi",
+            PageOp::Level => "Ratakan halaman",
+            PageOp::Slice => "Potong jadi halaman",
         }
     }
 
@@ -94,6 +100,8 @@ impl PageOp {
             PageOp::Header => "berheader",
             PageOp::Watermark => "berwatermark",
             PageOp::Replace => "direvisi",
+            PageOp::Level => "diratakan",
+            PageOp::Slice => "dipotong",
         }
     }
 
@@ -403,6 +411,49 @@ fn mirror(doc: &mut Document, number: u32, horizontal: bool) -> Result<(), Strin
     Ok(())
 }
 
+/// Putar isi halaman `degrees` searah jarum jam mengelilingi pusat; ukuran halaman tetap.
+fn level(doc: &mut Document, number: u32, degrees: f64) -> Result<(), String> {
+    let id = *doc
+        .get_pages()
+        .get(&number)
+        .ok_or_else(|| format!("halaman {number} tidak ada"))?;
+    let ([x0, y0, x1, y1], _) = view_box(doc, id)?;
+    let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    // Searah jarum jam di layar = sudut negatif di ruang PDF (y ke atas).
+    let (s, c) = (-degrees).to_radians().sin_cos();
+    let matrix = format!(
+        "q {c} {s} {} {c} {} {} cm
+",
+        -s,
+        cx - (cx * c - cy * s),
+        cy - (cx * s + cy * c)
+    );
+    let before = doc.add_object(Stream::new(dictionary! {}, matrix.into_bytes()));
+    let after = doc.add_object(Stream::new(
+        dictionary! {},
+        b"
+Q"
+        .to_vec(),
+    ));
+    let mut contents: Vec<Object> = vec![before.into()];
+    contents.extend(doc.get_page_contents(id).into_iter().map(Object::from));
+    contents.push(after.into());
+    doc.get_object_mut(id)
+        .and_then(Object::as_dict_mut)
+        .map_err(err)?
+        .set("Contents", contents);
+    Ok(())
+}
+
+fn parse_angle(text: &str) -> Result<f64, String> {
+    text.trim()
+        .replace(',', ".")
+        .parse::<f64>()
+        .ok()
+        .filter(|d| d.is_finite() && d.abs() <= 45.0 && *d != 0.0)
+        .ok_or_else(|| "Isi sudut antara -45 dan 45 derajat (bukan 0), mis. -1,5".to_owned())
+}
+
 /// Pangkas menurut tampilan: `margins` = kiri, atas, kanan, bawah dalam satuan PDF.
 fn crop(doc: &mut Document, number: u32, margins: [f64; 4]) -> Result<(), String> {
     let id = *doc
@@ -512,6 +563,27 @@ pub fn apply(pdf: &[u8], form: &PageForm) -> Result<(Vec<u8>, Vec<Source>), Stri
                 } else {
                     Move::MirrorY
                 };
+            }
+        }
+        PageOp::Level => {
+            let degrees = parse_angle(&form.text)?;
+            for n in selected()? {
+                level(&mut doc, n, degrees)?;
+                map[n as usize - 1].change = Move::Level(degrees);
+            }
+        }
+        PageOp::Slice => {
+            let margins = parse_margins(&form.margins)?;
+            // Dari belakang agar nomor yang belum diproses tidak bergeser.
+            for n in selected()?.into_iter().rev() {
+                duplicate(&mut doc, n)?;
+                crop(&mut doc, n + 1, margins)?;
+                let copy = Source {
+                    copy: true,
+                    change: Move::Shift(margins[0], margins[1]),
+                    ..kept[n as usize - 1]
+                };
+                map.insert(n as usize, copy);
             }
         }
         PageOp::Crop => {
@@ -729,8 +801,20 @@ impl Viewer {
                     }
                     _ => {}
                 }
-                if form.op == PageOp::Crop {
-                    ui.label("Pangkas (mm): kiri, atas, kanan, bawah");
+                if form.op == PageOp::Level {
+                    ui.label("Sudut putar searah jarum jam (derajat, negatif = berlawanan)");
+                    dialog::wide_field(ui, &mut form.text, "-1,5");
+                    dialog::warning(
+                        ui,
+                        "Sudut gambar yang terpotong hilang; anotasi tidak ikut.",
+                    );
+                }
+                if matches!(form.op, PageOp::Crop | PageOp::Slice) {
+                    ui.label(if form.op == PageOp::Slice {
+                        "Area (mm dari tepi): kiri, atas, kanan, bawah"
+                    } else {
+                        "Pangkas (mm): kiri, atas, kanan, bawah"
+                    });
                     dialog::wide_field(ui, &mut form.margins, "10, 10, 10, 10");
                 }
             }

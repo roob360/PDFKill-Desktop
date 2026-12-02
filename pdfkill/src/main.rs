@@ -9,6 +9,7 @@ mod brush;
 mod commands;
 mod control;
 mod coords;
+mod deskew;
 mod dialog;
 mod doc_ops;
 mod doc_tools;

@@ -216,7 +216,7 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
                     item(Icon::RotateRight, "Putar", Action::Page(PageOp::Rotate)),
                     item(Icon::Blank, "Halaman kosong", Action::PageBlank),
                     item(Icon::InsertPdf, "Sisipkan dari PDF", Action::PageInsert),
-                    soon(Icon::CropPage, "Potong jadi halaman"),
+                    item(Icon::CropPage, "Potong jadi halaman", Action::PageSlice),
                 ],
             ),
             group(
@@ -224,7 +224,7 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
                 Icon::Crop,
                 vec![item(Icon::Crop, "Pangkas", Action::PageCrop)],
                 vec![
-                    soon(Icon::Deskew, "Luruskan dan ratakan"),
+                    item(Icon::Deskew, "Luruskan dan ratakan", Action::PageLevel),
                     item(Icon::Compare, "Cermin kiri-kanan", Action::PageMirrorX),
                     item(Icon::Compare, "Cermin atas-bawah", Action::PageMirrorY),
                 ],
