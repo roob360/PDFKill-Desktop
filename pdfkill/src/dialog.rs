@@ -13,7 +13,7 @@ const BUTTON_MIN: f32 = 88.0;
 pub const ROW_BUTTON_MIN: f32 = 64.0;
 const BUTTON_PAD: f32 = 14.0;
 /// Lebar kolom label pada dialog formulir.
-const LABEL_WIDTH: f32 = 160.0;
+pub const LABEL_WIDTH: f32 = 160.0;
 
 /// Lebar dialog yang dipakai.
 #[derive(Clone, Copy)]

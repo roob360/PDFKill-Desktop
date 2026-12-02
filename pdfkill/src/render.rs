@@ -70,12 +70,21 @@ pub fn page_to_pic(
     index: usize,
     max_side: u32,
 ) -> Result<(crate::ocr::Pic, f32), String> {
+    page_to_pic_with(data, index, |w, h| max_side as f32 / w.max(h))
+}
+
+/// Seperti `page_to_pic`, skala (piksel per satuan PDF) dihitung dari ukuran halaman.
+pub fn page_to_pic_with(
+    data: std::sync::Arc<Vec<u8>>,
+    index: usize,
+    scale_for: impl FnOnce(f32, f32) -> f32,
+) -> Result<(crate::ocr::Pic, f32), String> {
     use hayro::hayro_syntax::Pdf;
     let pdf = Pdf::new(data).map_err(|e| format!("{e:?}"))?;
     let pages = pdf.pages();
     let page = pages.get(index).ok_or("halaman tidak ada")?;
     let (w, h) = page.render_dimensions();
-    let scale = max_side as f32 / w.max(h);
+    let scale = scale_for(w, h);
     let (pw, ph) = ((w * scale).round() as u16, (h * scale).round() as u16);
     let region = Region {
         x: 0,

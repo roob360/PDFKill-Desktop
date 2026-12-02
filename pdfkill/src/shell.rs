@@ -351,7 +351,7 @@ impl Viewer {
             }
             let ready = !self.sizes.is_empty();
             if menu_row(ui, Icon::Print, "Cetak…", "Ctrl P", false, ready) {
-                self.open_app_form(AppForm::Print);
+                self.open_print();
             }
             ui.separator();
             if menu_row(ui, Icon::Search, "Palet perintah", "Ctrl K", false, true) {

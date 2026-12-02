@@ -38,6 +38,8 @@ mod panel;
 mod pdf_export;
 mod pkp;
 mod presets;
+mod print;
+mod print_dialog;
 mod probe;
 mod progress;
 mod progress_dialog;

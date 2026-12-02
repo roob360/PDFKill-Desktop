@@ -31,7 +31,7 @@ pub enum AppForm {
     Settings,
     Palette { query: String },
     Shortcuts,
-    Print,
+    Print(Box<crate::print_dialog::PrintForm>),
 }
 
 /// Yang dicetak selain dokumen.
@@ -314,7 +314,7 @@ impl Viewer {
         Ok(path)
     }
 
-    fn print(&mut self, with: PrintWith) {
+    pub(crate) fn print(&mut self, with: PrintWith) {
         let opened = self.print_copy(with).and_then(|path| {
             // Tanpa shell, jadi nama berkas tidak pernah ditafsirkan sebagai perintah.
             std::process::Command::new("explorer.exe")
@@ -339,7 +339,7 @@ impl Viewer {
             self.open_app_form(AppForm::Settings);
         }
         if command(Key::P) && !self.sizes.is_empty() {
-            self.open_app_form(AppForm::Print);
+            self.open_print();
         }
         if ctx.input(|i| !i.modifiers.command && i.key_pressed(Key::F1)) {
             self.open_app_form(AppForm::Shortcuts);
@@ -364,7 +364,7 @@ impl Viewer {
             AppForm::Settings => self.settings_form(ctx),
             AppForm::Palette { query } => self.palette_form(ctx, query),
             AppForm::Shortcuts => shortcuts_form(ctx),
-            AppForm::Print => self.print_form(ctx),
+            AppForm::Print(print) => self.print_form(ctx, print),
         };
         // Dialog lain bisa dibuka dari dalam dialog ini.
         if open && self.app_form.is_none() {
@@ -469,48 +469,6 @@ impl Viewer {
             return false;
         }
         !response.should_close()
-    }
-
-    fn print_form(&mut self, ctx: &egui::Context) -> bool {
-        let Some(project) = &self.project else {
-            return false;
-        };
-        let takeoff = !project.takeoff.data.measures.is_empty()
-            || !project.markup.data.items.is_empty()
-            || !project.mapping.data.items.is_empty();
-        let progress = !project.progress.data.items.is_empty();
-        let (mut chosen, mut cancel) = (None, false);
-        let response = dialog::show(ctx, "cetak", Size::Medium, "Cetak", |ui| {
-            dialog::text(
-                ui,
-                "Salinan sementara dibuka di penampil PDF; cetak dari sana.",
-            );
-            ui.horizontal(|ui| {
-                if dialog::button(ui, Button::Plain, "Dokumen saja").clicked() {
-                    chosen = Some(PrintWith::Plain);
-                }
-                ui.add_enabled_ui(takeoff, |ui| {
-                    if dialog::button(ui, Button::Plain, "Dengan takeoff dan markup").clicked() {
-                        chosen = Some(PrintWith::Takeoff);
-                    }
-                });
-                ui.add_enabled_ui(progress, |ui| {
-                    if dialog::button(ui, Button::Plain, "Dengan progres").clicked() {
-                        chosen = Some(PrintWith::Progress);
-                    }
-                });
-            });
-            dialog::footer(
-                ui,
-                |_| {},
-                |ui| cancel = dialog::button(ui, Button::Text, "Batal").clicked(),
-            );
-        });
-        if let Some(with) = chosen {
-            self.print(with);
-            return false;
-        }
-        !(cancel || response.should_close())
     }
 }
 

@@ -1734,14 +1734,17 @@ fn foto_harian() {
     for name in ["pengaturan", "palet", "pintasan", "cetak"] {
         let mut app = engineering();
         app.ctx.set_theme(egui::Theme::Light);
-        viewer_mut(&mut app).open_app_form(match name {
-            "pengaturan" => AppForm::Settings,
-            "palet" => AppForm::Palette {
-                query: String::new(),
-            },
-            "pintasan" => AppForm::Shortcuts,
-            _ => AppForm::Print,
-        });
+        if name == "cetak" {
+            viewer_mut(&mut app).open_print();
+        } else {
+            viewer_mut(&mut app).open_app_form(match name {
+                "pengaturan" => AppForm::Settings,
+                "palet" => AppForm::Palette {
+                    query: String::new(),
+                },
+                _ => AppForm::Shortcuts,
+            });
+        }
         for _ in 0..40 {
             std::thread::sleep(Duration::from_millis(30));
             app.step();
