@@ -132,6 +132,55 @@ pub fn visible(entries: &[Entry], open: &[bool], filter: &str) -> Vec<usize> {
     shown
 }
 
+/// Ganti daftar isi dengan bookmark datar `(halaman mulai 0, judul)`; yang lama dibuang.
+pub fn write(doc: &mut Document, entries: &[(usize, String)]) -> Result<(), String> {
+    use lopdf::StringFormat;
+    let pages: Vec<ObjectId> = doc.get_pages().values().copied().collect();
+    let list: Vec<&(usize, String)> = entries
+        .iter()
+        .filter(|(p, t)| *p < pages.len() && !t.trim().is_empty())
+        .collect();
+    let root = doc.catalog().map_err(|e| e.to_string())?;
+    let had = root.has(b"Outlines");
+    if list.is_empty() {
+        if had {
+            doc.catalog_mut()
+                .map_err(|e| e.to_string())?
+                .remove(b"Outlines");
+        }
+        return Ok(());
+    }
+    let outlines = doc.new_object_id();
+    let ids: Vec<ObjectId> = list.iter().map(|_| doc.new_object_id()).collect();
+    for (k, (page, title)) in list.iter().enumerate() {
+        let mut utf16 = vec![0xFE, 0xFF];
+        for unit in title.trim().encode_utf16() {
+            utf16.extend(unit.to_be_bytes());
+        }
+        let mut item = Dictionary::new();
+        item.set("Title", Object::String(utf16, StringFormat::Hexadecimal));
+        item.set("Parent", outlines);
+        item.set("Dest", vec![Object::Reference(pages[*page]), "Fit".into()]);
+        if k > 0 {
+            item.set("Prev", ids[k - 1]);
+        }
+        if k + 1 < ids.len() {
+            item.set("Next", ids[k + 1]);
+        }
+        doc.objects.insert(ids[k], item.into());
+    }
+    let mut top = Dictionary::new();
+    top.set("Type", "Outlines");
+    top.set("First", ids[0]);
+    top.set("Last", ids[ids.len() - 1]);
+    top.set("Count", ids.len() as i64);
+    doc.objects.insert(outlines, top.into());
+    doc.catalog_mut()
+        .map_err(|e| e.to_string())?
+        .set("Outlines", outlines);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

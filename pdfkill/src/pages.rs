@@ -41,10 +41,11 @@ pub enum PageOp {
     Level,
     Slice,
     Rectify,
+    Bookmarks,
 }
 
 impl PageOp {
-    pub const ALL: [(&'static str, PageOp); 18] = [
+    pub const ALL: [(&'static str, PageOp); 19] = [
         ("rotate", PageOp::Rotate),
         ("delete", PageOp::Delete),
         ("extract", PageOp::Extract),
@@ -63,6 +64,7 @@ impl PageOp {
         ("level", PageOp::Level),
         ("slice", PageOp::Slice),
         ("rectify", PageOp::Rectify),
+        ("bookmarks", PageOp::Bookmarks),
     ];
 
     pub fn title(self) -> &'static str {
@@ -85,6 +87,7 @@ impl PageOp {
             PageOp::Level => "Ratakan halaman",
             PageOp::Slice => "Potong jadi halaman",
             PageOp::Rectify => "Koreksi perspektif",
+            PageOp::Bookmarks => "Bookmark dari lembar",
         }
     }
 
@@ -107,6 +110,7 @@ impl PageOp {
             PageOp::Level => "diratakan",
             PageOp::Slice => "dipotong",
             PageOp::Rectify => "dikoreksi",
+            PageOp::Bookmarks => "berbookmark",
         }
     }
 
@@ -129,6 +133,8 @@ pub struct PageForm {
     pub footer: String,
     /// Empat sudut koreksi perspektif (titik halaman); ukuran nyata "lebar, tinggi" meter di `text`.
     pub rect: Option<[[f64; 2]; 4]>,
+    /// Bookmark yang ditulis: (halaman mulai 0, judul).
+    pub bookmarks: Vec<(usize, String)>,
     open_result: bool,
     error: String,
 }
@@ -147,6 +153,7 @@ impl PageForm {
             },
             footer: String::new(),
             rect: None,
+            bookmarks: Vec::new(),
             open_result: false,
             error: String::new(),
         }
@@ -627,6 +634,14 @@ pub fn apply(pdf: &[u8], form: &PageForm) -> Result<(Vec<u8>, Vec<Source>), Stri
                 };
             }
         }
+        PageOp::Bookmarks => {
+            if form.bookmarks.is_empty() {
+                return Err(
+                    "Belum ada nomor atau judul lembar. Buka tab Lembar lalu Baca otomatis.".into(),
+                );
+            }
+            crate::outline::write(&mut doc, &form.bookmarks)?;
+        }
         PageOp::Rectify => {
             let [number] = selected()?[..] else {
                 return Err("Isi satu nomor halaman".into());
@@ -766,6 +781,28 @@ impl Viewer {
         self.dialogs.pages = Some(form);
     }
 
+    /// Dialog Bookmark dari lembar: judul dari nomor dan judul di tab Lembar.
+    pub(crate) fn open_bookmarks(&mut self) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        let list: Vec<(usize, String)> = (0..self.sizes.len())
+            .filter(|&p| project.sheets.get(p).is_some())
+            .map(|p| (p, project.sheets.label(p)))
+            .collect();
+        if list.is_empty() {
+            self.toast(
+                "Belum ada nomor atau judul lembar; isi di tab Lembar".into(),
+                false,
+            );
+            return;
+        }
+        self.open_page_tool_with(PageOp::Bookmarks, "1".into());
+        if let Some(form) = &mut self.dialogs.pages {
+            form.bookmarks = list;
+        }
+    }
+
     fn has_page_data(&self) -> bool {
         self.project.as_ref().is_some_and(|p| {
             !p.takeoff.data.measures.is_empty()
@@ -791,9 +828,19 @@ impl Viewer {
             let progress = remap::apply(&current.progress.data, &map, &self.sizes)?;
             let notes = remap::apply(&current.markup.data, &map, &self.sizes)?;
             let spots = remap::apply(&current.mapping.data, &map, &self.sizes)?;
+            let sheets = remap::apply(&current.sheets, &map, &self.sizes)?;
             let name = target.with_extension("pdf");
             let name = name.file_name().unwrap_or_default().to_string_lossy();
-            bytes = current.variant(bytes, takeoff, progress, notes, spots, &name, map.len())?;
+            bytes = current.variant(
+                bytes,
+                takeoff,
+                progress,
+                notes,
+                spots,
+                sheets,
+                &name,
+                map.len(),
+            )?;
         }
         std::fs::write(target, bytes)
             .map_err(|e| format!("Tidak bisa menulis (mungkin sedang terbuka di pembaca PDF): {e}"))
@@ -851,6 +898,17 @@ impl Viewer {
                         .pick_files()
                 {
                     form.others.extend(files);
+                }
+            } else if form.op == PageOp::Bookmarks {
+                dialog::text(
+                    ui,
+                    &format!(
+                        "{} bookmark dari tab Lembar akan ditulis; bookmark lama diganti.",
+                        form.bookmarks.len()
+                    ),
+                );
+                for (page, title) in form.bookmarks.iter().take(8) {
+                    dialog::text(ui, &format!("Hal. {}: {title}", page + 1));
                 }
             } else {
                 ui.label(match form.op {
@@ -1017,6 +1075,42 @@ mod tests {
         let mut form = PageForm::new(op);
         form.pages = pages.into();
         form.degrees = degrees;
+        apply(pdf, &form).map(|(bytes, _)| bytes)
+    }
+
+    #[test]
+    fn bookmarks_and_level_and_slice_work() {
+        let source = sample(3);
+        let mut form = PageForm::new(PageOp::Bookmarks);
+        form.bookmarks = vec![(0, "A-101 Denah".into()), (2, "A-103 Tampak é".into())];
+        let (out, _) = apply(&source, &form).unwrap();
+        let entries = crate::outline::load(&out).unwrap();
+        let titles: Vec<_> = entries.iter().map(|e| (e.title.clone(), e.page)).collect();
+        assert_eq!(
+            titles,
+            [
+                ("A-101 Denah".into(), Some(0)),
+                ("A-103 Tampak é".into(), Some(2))
+            ]
+        );
+        assert!(apply(&source, &PageForm::new(PageOp::Bookmarks)).is_err());
+
+        let out = run_text(&source, PageOp::Level, "2", "1,5").unwrap();
+        assert_eq!(widths(&out), [101, 102, 103]);
+        assert!(run_text(&source, PageOp::Level, "2", "abc").is_err());
+
+        let mut form = PageForm::new(PageOp::Slice);
+        form.pages = "1".into();
+        form.margins = "10, 10, 10, 10".into();
+        let (out, map) = apply(&source, &form).unwrap();
+        assert_eq!(widths(&out).len(), 4);
+        assert!(map[1].copy);
+    }
+
+    fn run_text(pdf: &[u8], op: PageOp, pages: &str, text: &str) -> Result<Vec<u8>, String> {
+        let mut form = PageForm::new(op);
+        form.pages = pages.into();
+        form.text = text.into();
         apply(pdf, &form).map(|(bytes, _)| bytes)
     }
 

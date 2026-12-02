@@ -146,6 +146,8 @@ pub struct Viewer {
     pub(crate) view_turn: u8,
     /// Bukaan ulang untuk ganti layer: jangan pas-kan ulang tampilan.
     pub(crate) keep_view: bool,
+    pub(crate) sheet_slot: crate::sheets_view::Slot,
+    pub(crate) sheet_form: Option<crate::sheets_view::SheetForm>,
     pub(crate) tag_slot: crate::tag_view::Slot,
     pub(crate) find_slot: crate::symbols::Slot,
     pub(crate) find_request: Option<(usize, [f64; 2], [f64; 2])>,
@@ -251,6 +253,8 @@ impl Viewer {
             layer_hidden: None,
             view_turn: 0,
             keep_view: false,
+            sheet_slot: Default::default(),
+            sheet_form: None,
             tag_slot: Default::default(),
             find_slot: Default::default(),
             find_request: None,
@@ -1223,6 +1227,8 @@ impl Viewer {
         self.receive(&ctx);
         self.take_ocr_result();
         self.take_tag_result();
+        self.take_sheet_scan();
+        self.lembar_dialog(&ctx);
         self.run_find(&ctx);
         self.take_find_result();
         self.tag_dialog(&ctx);

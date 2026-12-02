@@ -332,7 +332,11 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
             group(
                 "Navigasi",
                 Icon::Bookmark,
-                vec![soon(Icon::Bookmark, "Bookmark lembar")],
+                vec![item(
+                    Icon::Bookmark,
+                    "Bookmark lembar",
+                    Action::PageBookmarks,
+                )],
                 Vec::new(),
             ),
         ],

@@ -33,6 +33,7 @@ const KEEP: usize = 60;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tab {
     Pages,
+    Sheets,
     Contents,
 }
 
@@ -56,6 +57,7 @@ pub struct Sidebar {
     requested: Vec<usize>,
     pub contents: Contents,
     pub filter: String,
+    pub sheet_filter: String,
     /// Halaman saat panel terakhir digulir otomatis.
     followed: Option<usize>,
     /// Halaman terpilih (Ctrl atau Shift + klik), nol berbasis.
@@ -73,6 +75,7 @@ impl Default for Sidebar {
             requested: Vec::new(),
             contents: Contents::Unread,
             filter: String::new(),
+            sheet_filter: String::new(),
             followed: None,
             selected: BTreeSet::new(),
             anchor: None,
@@ -193,6 +196,7 @@ impl Viewer {
                         ui.add_space(tokens::SPACE_2);
                         match self.sidebar.tab {
                             Tab::Pages => self.thumbnails(ui),
+                            Tab::Sheets => self.sheets_tab(ui),
                             Tab::Contents => self.contents(ui),
                         }
                     });
@@ -217,8 +221,9 @@ impl Viewer {
                     if tab_button(ui, "Halaman", 76.0, tab == Tab::Pages, true).clicked() {
                         self.sidebar.tab = Tab::Pages;
                     }
-                    tab_button(ui, "Lembar", 76.0, false, false)
-                        .on_hover_text("Belum tersedia di versi Rust");
+                    if tab_button(ui, "Lembar", 76.0, tab == Tab::Sheets, true).clicked() {
+                        self.sidebar.tab = Tab::Sheets;
+                    }
                     if tab_button(ui, "Isi", 76.0, tab == Tab::Contents, true).clicked() {
                         self.sidebar.tab = Tab::Contents;
                     }

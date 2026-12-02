@@ -25,6 +25,10 @@ pub struct Opened {
     pub progress: Progress,
     pub markup: Markup,
     pub mapping: Mapping,
+    /// Nomor dan judul lembar; bagian `lembar` hanya dikenal versi Rust.
+    pub sheets: crate::sheets::Data,
+    /// Naik tiap lembar diubah (tanpa riwayat urungkan).
+    pub sheets_rev: u64,
     pub pdf: Bytes,
     /// Berkas `.pkp` yang ditimpa saat menyimpan.
     pub path: Option<PathBuf>,
@@ -50,6 +54,8 @@ impl Opened {
                 progress: Progress::default(),
                 markup: Markup::default(),
                 mapping: Mapping::default(),
+                sheets: Default::default(),
+                sheets_rev: 0,
                 pdf: Arc::new(bytes),
                 path: None,
                 source_path: path.to_owned(),
@@ -76,8 +82,15 @@ impl Opened {
                 .map_err(|e| format!("Isi mapping uji tidak terbaca: {e}"))?,
             None => mapping::Data::default(),
         };
+        let sheets_in = match project.data.get("lembar") {
+            Some(value) => serde_json::from_value(json!({ "sheets": value }))
+                .map_err(|e| format!("Isi lembar tidak terbaca: {e}"))?,
+            None => crate::sheets::Data::default(),
+        };
         Ok(Self {
             mapping: Mapping::new(spots),
+            sheets: sheets_in,
+            sheets_rev: 0,
             source: project.data,
             takeoff: Takeoff::new(data),
             progress: Progress::new(marks),
@@ -97,6 +110,8 @@ impl Opened {
             progress: Progress::default(),
             markup: Markup::default(),
             mapping: Mapping::default(),
+            sheets: Default::default(),
+            sheets_rev: 0,
             pdf: Arc::new(pdf),
             path: None,
             source_path: path.to_owned(),
@@ -137,6 +152,7 @@ impl Opened {
             .wrapping_add(self.progress.revision)
             .wrapping_add(self.markup.revision)
             .wrapping_add(self.mapping.revision)
+            .wrapping_add(self.sheets_rev)
     }
 
     pub fn dirty(&self) -> bool {
@@ -226,6 +242,10 @@ impl Opened {
             data["testing"] =
                 serde_json::to_value(&self.mapping.data).map_err(|e| e.to_string())?;
         }
+        if !self.sheets.sheets.is_empty() || data.get("lembar").is_some() {
+            data["lembar"] =
+                serde_json::to_value(&self.sheets.sheets).map_err(|e| e.to_string())?;
+        }
         // Tahap progres baru dikenal mulai versi 6.
         if !self.progress.data.sheets.is_empty() {
             data["version"] = json!(6);
@@ -246,6 +266,7 @@ impl Opened {
         marks: progress::Data,
         notes: markup::Data,
         spots: mapping::Data,
+        sheets: crate::sheets::Data,
         pdf_name: &str,
         page_count: usize,
     ) -> Result<Vec<u8>, String> {
@@ -258,6 +279,8 @@ impl Opened {
             progress: Progress::new(marks),
             markup,
             mapping: Mapping::new(spots),
+            sheets,
+            sheets_rev: 0,
             pdf: Arc::new(pdf),
             path: None,
             source_path: self.source_path.clone(),
