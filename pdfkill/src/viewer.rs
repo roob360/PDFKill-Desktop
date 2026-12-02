@@ -148,6 +148,8 @@ pub struct Viewer {
     pub(crate) keep_view: bool,
     pub(crate) sheet_slot: crate::sheets_view::Slot,
     pub(crate) sheet_form: Option<crate::sheets_view::SheetForm>,
+    pub(crate) xref_on: bool,
+    pub(crate) xref: HashMap<usize, Vec<crate::xref_view::Ref>>,
     pub(crate) tag_slot: crate::tag_view::Slot,
     pub(crate) find_slot: crate::symbols::Slot,
     pub(crate) find_request: Option<(usize, [f64; 2], [f64; 2])>,
@@ -255,6 +257,8 @@ impl Viewer {
             keep_view: false,
             sheet_slot: Default::default(),
             sheet_form: None,
+            xref_on: false,
+            xref: HashMap::new(),
             tag_slot: Default::default(),
             find_slot: Default::default(),
             find_request: None,
@@ -373,6 +377,7 @@ impl Viewer {
         self.opened_at = None;
         self.document += 1;
         self.snaps.clear();
+        self.xref.clear();
         self.analyzing = None;
         self.find = Find {
             id: self.find.id + 1,
@@ -1145,6 +1150,7 @@ impl Viewer {
         self.draw_ocr(&painter, &projection, &(first..=last));
         self.draw_grid(&painter, &projection, &(first..=last));
         self.draw_tags(&painter, &projection, &(first..=last));
+        self.draw_xref(ui, &painter, &projection, &(first..=last));
         self.draw_text_marks(&painter, &projection, &(first..=last));
         self.draw_drag_box(ui, &painter);
 

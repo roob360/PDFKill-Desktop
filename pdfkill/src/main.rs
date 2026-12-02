@@ -78,6 +78,7 @@ mod ui_tests;
 mod viewer;
 mod worker;
 mod xlsx;
+mod xref_view;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
