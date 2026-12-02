@@ -2262,7 +2262,7 @@ fn foto_grid() {
     std::fs::create_dir_all(&folder).unwrap();
     let axis = |pos: f64, label: &str| Axis {
         pos,
-        from: 0.0,
+        from: 100.0,
         to: 500.0,
         label: Some(label.into()),
         label_at: None,
@@ -2271,22 +2271,19 @@ fn foto_grid() {
         let mut app = engineering();
         app.ctx.set_theme(theme);
         app.run_steps(3);
-        viewer_mut(&mut app).doc_form = Some(crate::doc_tools::DocForm::Grid {
-            page: 0,
-            grid: Grid {
-                axes: Axes {
-                    vertical: vec![axis(50.0, "1"), axis(150.0, "2"), axis(250.0, "3")],
-                    horizontal: vec![axis(60.0, "A"), axis(160.0, "B")],
-                },
-                scale: Some(Scale {
-                    mm_per_pt: 35.0,
-                    votes: 5,
-                    total: 6,
-                    spread: 0.8,
-                }),
+        let grid = Grid {
+            axes: Axes {
+                vertical: vec![axis(120.0, "A"), axis(260.0, "B"), axis(400.0, "C")],
+                horizontal: vec![axis(200.0, "1"), axis(420.0, "2")],
             },
-            refs: true,
-        });
+            scale: Some(Scale {
+                mm_per_pt: 35.0,
+                votes: 5,
+                total: 6,
+                spread: 0.8,
+            }),
+        };
+        viewer_mut(&mut app).grid_review = Some(crate::grid_view::GridReview::new(0, grid));
         for _ in 0..30 {
             std::thread::sleep(Duration::from_millis(30));
             app.step();

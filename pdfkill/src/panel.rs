@@ -113,11 +113,12 @@ impl Viewer {
             && self.right_panel
             && self.project.is_some()
             && self.ocr_review.is_none()
+            && self.grid_review.is_none()
     }
 
     /// Ruang di kanan kanvas yang tertutup panel.
     pub(crate) fn right_inset(&self) -> f32 {
-        if self.takeoff_shown() || self.ocr_review.is_some() {
+        if self.takeoff_shown() || self.ocr_review.is_some() || self.grid_review.is_some() {
             WIDTH + 2.0 * tokens::SPACE_4
         } else {
             0.0

@@ -16,6 +16,7 @@ mod dock;
 mod edit;
 mod extract;
 mod grid;
+mod grid_view;
 mod history;
 mod icons;
 mod labels;
