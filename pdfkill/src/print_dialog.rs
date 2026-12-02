@@ -26,7 +26,10 @@ pub struct PrintForm {
     takeoff: bool,
     progress: bool,
     test: bool,
+    legend: bool,
     error: String,
+    preview: Option<egui::TextureHandle>,
+    preview_rx: Option<std::sync::mpsc::Receiver<Option<egui::ColorImage>>>,
     /// Menunggu jawaban "Cetak banyak halaman?".
     asking: Option<usize>,
 }
@@ -53,16 +56,24 @@ impl Viewer {
             takeoff: has(project.takeoff.data.measures.len()),
             progress: false,
             test: has(project.mapping.data.items.len()),
+            legend: true,
             error: String::new(),
+            preview: None,
+            preview_rx: None,
             asking: None,
         })));
     }
 
     /// Satu dokumen PDF berisi apa yang dipilih ikut tercetak.
     fn print_document(&mut self, form: &PrintForm) -> Result<Vec<u8>, String> {
+        self.print_document_with(form, true)
+    }
+
+    /// `progress` = false melewati ekspor progres (untuk pratinjau cepat).
+    fn print_document_with(&mut self, form: &PrintForm, progress: bool) -> Result<Vec<u8>, String> {
         let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
         let mut base = project.pdf.to_vec();
-        if form.progress {
+        if form.progress && progress {
             let path = std::env::temp_dir().join("PDFKill-Rust-progres-cetak.pdf");
             self.export_progress_pdf(&path)?;
             base = std::fs::read(&path).map_err(|e| e.to_string())?;
@@ -70,7 +81,7 @@ impl Viewer {
         let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
         let mut drawings = Vec::new();
         if form.takeoff {
-            drawings.extend(markup_export::drawings(&project.takeoff));
+            drawings.extend(markup_export::drawings_with(&project.takeoff, form.legend));
         }
         if form.markup {
             drawings.extend(markup_view::drawings(&project.markup.data));
@@ -125,71 +136,113 @@ impl Viewer {
         }
         let any_printer = !form.printers.is_empty();
         let (mut apply, mut cancel) = (false, false);
-        let response = dialog::show(ctx, "cetak", Size::Medium, "Cetak", |ui| {
-            row(ui, "Printer", |ui| {
-                let current = form.printers.get(form.printer).cloned().unwrap_or_default();
-                egui::ComboBox::from_id_salt("printer")
-                    .selected_text(if any_printer {
-                        current
-                    } else {
-                        "Tidak ada".into()
-                    })
-                    .width(ui.available_width())
-                    .show_ui(ui, |ui| {
-                        for (i, name) in form.printers.iter().enumerate() {
-                            ui.selectable_value(&mut form.printer, i, name);
-                        }
-                    });
-            });
-            dialog::form_row(ui, "Halaman", &mut form.pages);
-            row(ui, "Kertas", |ui| {
-                dialog::choices(
-                    ui,
-                    &mut form.paper,
-                    &[
-                        (Paper::Default, "Bawaan"),
-                        (Paper::A4, "A4"),
-                        (Paper::A3, "A3"),
-                    ],
-                );
-            });
-            row(ui, "Skala", |ui| {
-                dialog::choices(
-                    ui,
-                    &mut form.fit,
-                    &[(true, "Pas ke kertas"), (false, "Ukuran asli")],
-                );
-            });
-            row(ui, "Warna", |ui| {
-                dialog::choices(
-                    ui,
-                    &mut form.color,
-                    &[(true, "Berwarna"), (false, "Hitam putih")],
-                );
-            });
-            dialog::form_row(ui, "Salinan", &mut form.copies);
-            dialog::caption(ui, "Yang ikut dicetak");
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = tokens::SPACE_4;
-                dialog::check(ui, &mut form.markup, "Markup");
-                dialog::check(ui, &mut form.takeoff, "Pengukuran");
-                dialog::check(ui, &mut form.progress, "Progres");
-                dialog::check(ui, &mut form.test, "Titik uji");
-            });
-            if !any_printer {
-                dialog::caption(
-                    ui,
-                    "Tidak ada printer terpasang; salinan dibuka di penampil PDF.",
-                );
-            } else {
-                dialog::caption(ui, "Lebih dari 40 halaman: dikonfirmasi dulu.");
+        if let Some(rx) = &form.preview_rx
+            && let Ok(image) = rx.try_recv()
+        {
+            form.preview_rx = None;
+            form.preview =
+                image.map(|i| ctx.load_texture("pratinjau-cetak", i, egui::TextureOptions::LINEAR));
+            if form.preview.is_none() {
+                form.error = "Pratinjau gagal dibuat".into();
             }
-            dialog::error(ui, &form.error);
-            ui.add_space(tokens::SPACE_2);
-            let (no, yes) = dialog::actions(ui, "Batal", ("Cetak", true));
-            apply |= yes;
-            cancel = no;
+        }
+        let mut want_preview = false;
+        let waiting = form.preview_rx.is_some();
+        let response = dialog::show(ctx, "cetak", Size::Table, "Cetak", |ui| {
+            ui.columns(2, |cols| {
+                let ui = &mut cols[1];
+                dialog::caption(ui, "Pratinjau halaman pertama");
+                match &form.preview {
+                    Some(t) => {
+                        let w = ui.available_width();
+                        let size = t.size_vec2();
+                        ui.add(egui::Image::new((
+                            t.id(),
+                            egui::vec2(w, w * size.y / size.x),
+                        )));
+                    }
+                    None => {
+                        dialog::caption(
+                            ui,
+                            if waiting {
+                                "Membuat pratinjau…"
+                            } else {
+                                "Belum ada pratinjau"
+                            },
+                        );
+                    }
+                }
+                want_preview = dialog::button(ui, dialog::Kind::Plain, "Pratinjau").clicked();
+                let ui = &mut cols[0];
+                row(ui, "Printer", |ui| {
+                    let current = form.printers.get(form.printer).cloned().unwrap_or_default();
+                    egui::ComboBox::from_id_salt("printer")
+                        .selected_text(if any_printer {
+                            current
+                        } else {
+                            "Tidak ada".into()
+                        })
+                        .width(ui.available_width())
+                        .show_ui(ui, |ui| {
+                            for (i, name) in form.printers.iter().enumerate() {
+                                ui.selectable_value(&mut form.printer, i, name);
+                            }
+                        });
+                });
+                dialog::form_row(ui, "Halaman", &mut form.pages);
+                row(ui, "Kertas", |ui| {
+                    dialog::choices(
+                        ui,
+                        &mut form.paper,
+                        &[
+                            (Paper::Default, "Bawaan"),
+                            (Paper::A4, "A4"),
+                            (Paper::A3, "A3"),
+                        ],
+                    );
+                });
+                row(ui, "Skala", |ui| {
+                    dialog::choices(
+                        ui,
+                        &mut form.fit,
+                        &[(true, "Pas ke kertas"), (false, "Ukuran asli")],
+                    );
+                });
+                row(ui, "Warna", |ui| {
+                    dialog::choices(
+                        ui,
+                        &mut form.color,
+                        &[(true, "Berwarna"), (false, "Hitam putih")],
+                    );
+                });
+                dialog::form_row(ui, "Salinan", &mut form.copies);
+                dialog::caption(ui, "Yang ikut dicetak");
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = tokens::SPACE_4;
+                    dialog::check(ui, &mut form.markup, "Markup");
+                    dialog::check(ui, &mut form.takeoff, "Pengukuran");
+                    dialog::check(ui, &mut form.progress, "Progres");
+                    dialog::check(ui, &mut form.test, "Titik uji");
+                    dialog::check(ui, &mut form.legend, "Legenda");
+                });
+                if !any_printer {
+                    dialog::caption(
+                        ui,
+                        "Tidak ada printer terpasang; salinan dibuka di penampil PDF.",
+                    );
+                } else {
+                    dialog::caption(ui, "Lebih dari 40 halaman: dikonfirmasi dulu.");
+                }
+                dialog::error(ui, &form.error);
+                ui.add_space(tokens::SPACE_2);
+                let (no, yes) = dialog::actions(ui, "Batal", ("Cetak", true));
+                apply |= yes;
+                cancel = no;
+            });
         });
+        if want_preview {
+            self.start_preview(ctx, form);
+        }
         if cancel || response.should_close() {
             return false;
         }
@@ -219,6 +272,32 @@ impl Viewer {
                 true
             }
         }
+    }
+
+    /// Render halaman pertama yang akan tercetak (dengan isi pilihan) di utas lain.
+    fn start_preview(&mut self, ctx: &egui::Context, form: &mut PrintForm) {
+        form.error.clear();
+        let page = match print::parse_pages(&form.pages, self.sizes.len()) {
+            Ok(pages) => pages.first().copied().unwrap_or(0),
+            Err(e) => {
+                form.error = e;
+                return;
+            }
+        };
+        let bytes = match self.print_document_with(form, false) {
+            Ok(b) => std::sync::Arc::new(b),
+            Err(e) => {
+                form.error = e;
+                return;
+            }
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(render_preview(&bytes, page, 640.0));
+            ctx.request_repaint();
+        });
+        form.preview_rx = Some(rx);
     }
 
     fn finish_print(&mut self, ctx: &egui::Context, form: &mut PrintForm) -> bool {
@@ -268,4 +347,31 @@ fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
         });
         add(ui);
     });
+}
+
+/// Halaman `page` (indeks dari 0) sebagai gambar selebar `width` piksel.
+fn render_preview(
+    bytes: &std::sync::Arc<Vec<u8>>,
+    page: usize,
+    width: f32,
+) -> Option<egui::ColorImage> {
+    use hayro::hayro_interpret::InterpreterSettings;
+    let pdf = hayro::hayro_syntax::Pdf::new(bytes.clone()).ok()?;
+    let page = pdf.pages().get(page)?;
+    let (w, h) = page.render_dimensions();
+    let scale = (width / w).min(2.0);
+    let region = crate::render::Region {
+        x: 0,
+        y: 0,
+        w: (w * scale).floor().max(1.0) as u16,
+        h: (h * scale).floor().max(1.0) as u16,
+    };
+    let cache = hayro::RenderCache::new();
+    let image =
+        crate::render::render_region(page, &cache, &InterpreterSettings::default(), scale, region)
+            .ok()?;
+    Some(egui::ColorImage::from_rgba_premultiplied(
+        [region.w as usize, region.h as usize],
+        image.data_as_u8_slice(),
+    ))
 }

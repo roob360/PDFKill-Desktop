@@ -42,6 +42,11 @@ fn circle_points([x, y]: Point, edge: Point) -> Vec<Point> {
 
 /// Isi gambar tiap halaman: ukuran yang tampil, angkanya, dan legenda bila dipasang.
 pub fn drawings(takeoff: &Takeoff) -> Vec<(usize, Vec<Item>)> {
+    drawings_with(takeoff, true)
+}
+
+/// Seperti `drawings`; `legend` = false menghilangkan legenda.
+pub fn drawings_with(takeoff: &Takeoff, legend: bool) -> Vec<(usize, Vec<Item>)> {
     let mut pages = std::collections::BTreeMap::<usize, Vec<Item>>::new();
     for m in &takeoff.data.measures {
         let Some(item) = takeoff.item(m.item_id).filter(|i| !i.hidden) else {
@@ -96,6 +101,9 @@ pub fn drawings(takeoff: &Takeoff) -> Vec<(usize, Vec<Item>)> {
     }
     // Legenda per halaman, di tempat yang sama dengan di layar.
     for (&page, list) in &mut pages {
+        if !legend {
+            break;
+        }
         let Some([x, y]) = takeoff.legend_at(page) else {
             continue;
         };
