@@ -422,7 +422,8 @@ impl Viewer {
                             }
                         }
                         note(ui, format!("{filled} elemen diisi"));
-                        stop = ui.button("Selesai").clicked();
+                        stop = crate::dialog::button(ui, crate::dialog::Kind::Plain, "Selesai")
+                            .clicked();
                     });
                 });
             });
@@ -666,7 +667,8 @@ impl Viewer {
                             }
                         }
                         if !all {
-                            let button = ui.button("Hari ini");
+                            let button =
+                                crate::dialog::button(ui, crate::dialog::Kind::Plain, "Hari ini");
                             if button.clicked() {
                                 fill = Some(i);
                             }
@@ -732,8 +734,9 @@ impl Viewer {
                     .hint_text("hh-bb-tttt")
                     .desired_width(84.0),
             );
-            give = ui.button("Beri tanggal").clicked();
-            clear = ui.button("Hapus tanggal").clicked();
+            give = crate::dialog::button(ui, crate::dialog::Kind::Plain, "Beri tanggal").clicked();
+            clear =
+                crate::dialog::button(ui, crate::dialog::Kind::Plain, "Hapus tanggal").clicked();
         });
         if !give && !clear {
             return;

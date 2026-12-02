@@ -427,7 +427,13 @@ impl Viewer {
                         });
                     });
                     row.response.context_menu(|ui| {
-                        if ui.button("Hapus dari pustaka").clicked() {
+                        if crate::dialog::button(
+                            ui,
+                            crate::dialog::Kind::Plain,
+                            "Hapus dari pustaka",
+                        )
+                        .clicked()
+                        {
                             removed = Some(i);
                             ui.close();
                         }

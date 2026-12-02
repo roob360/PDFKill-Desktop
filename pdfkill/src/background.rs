@@ -109,7 +109,8 @@ impl Viewer {
                                     .desired_width(120.0)
                                     .text(format!("{done}/{}", task.total)),
                             );
-                            cancel = ui.button("Batal").clicked();
+                            cancel = crate::dialog::button(ui, crate::dialog::Kind::Plain, "Batal")
+                                .clicked();
                         }
                     });
                 });

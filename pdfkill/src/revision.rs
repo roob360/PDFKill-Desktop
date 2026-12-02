@@ -604,10 +604,10 @@ impl Viewer {
                             stack.other_page + 1,
                             stack.other_pages
                         ));
-                        if ui.button("‹").clicked() {
+                        if crate::dialog::button(ui, crate::dialog::Kind::Plain, "‹").clicked() {
                             turn = -1;
                         }
-                        if ui.button("›").clicked() {
+                        if crate::dialog::button(ui, crate::dialog::Kind::Plain, "›").clicked() {
                             turn = 1;
                         }
                         ui.separator();
@@ -618,9 +618,9 @@ impl Viewer {
                             .on_hover_text("Klik satu titik di gambar lama, lalu titik yang sama di gambar baru")
                             .clicked();
                         if stack.takeoff.is_some() {
-                            take = ui.button("Bawa pengukuran").clicked();
+                            take = crate::dialog::button(ui, crate::dialog::Kind::Plain, "Bawa pengukuran").clicked();
                         }
-                        close = ui.button("Tutup").clicked();
+                        close = crate::dialog::button(ui, crate::dialog::Kind::Plain, "Tutup").clicked();
                     });
                 });
             });

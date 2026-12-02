@@ -750,11 +750,12 @@ impl Viewer {
         let mut target = None;
         let (mut parts, mut keep) = (false, false);
         response.context_menu(|ui| {
-            if ui.button("Komponen…").clicked() {
+            if crate::dialog::button(ui, crate::dialog::Kind::Plain, "Komponen…").clicked() {
                 parts = true;
                 ui.close();
             }
-            if ui.button("Simpan ke pustaka").clicked() {
+            if crate::dialog::button(ui, crate::dialog::Kind::Plain, "Simpan ke pustaka").clicked()
+            {
                 keep = true;
                 ui.close();
             }
@@ -813,8 +814,10 @@ impl Viewer {
                 } else {
                     "Sembunyikan item"
                 };
-                toggle_hidden = ui.button(label).clicked();
-                remove = ui.button("Hapus item").clicked();
+                toggle_hidden =
+                    crate::dialog::button(ui, crate::dialog::Kind::Plain, label).clicked();
+                remove =
+                    crate::dialog::button(ui, crate::dialog::Kind::Plain, "Hapus item").clicked();
             });
         });
         if toggle_hidden && let Some(project) = &mut self.project {
@@ -885,8 +888,9 @@ impl Viewer {
         let id = self.drawing.selected;
         let (mut detail, mut remove) = (false, false);
         ui.horizontal(|ui| {
-            remove = ui.button("Hapus ukuran").clicked();
-            detail = ui.button("Rincian…").clicked();
+            remove =
+                crate::dialog::button(ui, crate::dialog::Kind::Plain, "Hapus ukuran").clicked();
+            detail = crate::dialog::button(ui, crate::dialog::Kind::Plain, "Rincian…").clicked();
         });
         if detail && let Some(id) = id {
             self.open_measure_form(id);
@@ -974,8 +978,15 @@ impl Viewer {
                             ui.label(
                                 egui::RichText::new("Skala belum diatur").color(color(t.warning)),
                             );
-                            ratio = ui.button("Isi 1:n").clicked();
-                            calibrate = ui.button("Kalibrasi sekarang").clicked();
+                            ratio =
+                                crate::dialog::button(ui, crate::dialog::Kind::Plain, "Isi 1:n")
+                                    .clicked();
+                            calibrate = crate::dialog::button(
+                                ui,
+                                crate::dialog::Kind::Plain,
+                                "Kalibrasi sekarang",
+                            )
+                            .clicked();
                         }
                     });
                 });
@@ -1011,7 +1022,9 @@ impl Viewer {
                     ui.horizontal(|ui| {
                         ui.label(text);
                         if undo {
-                            clicked = ui.button("Urungkan").clicked();
+                            clicked =
+                                crate::dialog::button(ui, crate::dialog::Kind::Plain, "Urungkan")
+                                    .clicked();
                         }
                     });
                 });
