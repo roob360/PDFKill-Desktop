@@ -180,7 +180,7 @@ pub fn count(assigned: &[Assignment]) -> Vec<(String, usize)> {
     list
 }
 
-fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+pub fn natural(a: &str, b: &str) -> std::cmp::Ordering {
     let chunks = |s: &str| {
         let mut out: Vec<(bool, String)> = Vec::new();
         for c in s.chars() {

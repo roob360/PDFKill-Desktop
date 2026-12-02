@@ -56,6 +56,7 @@ pub enum Action {
     PageInsert,
     PageCrop,
     PageLevel,
+    SplitByTag,
     DetectScale,
     Vectorize,
     RasterLayer,
@@ -280,7 +281,7 @@ const ENGINEERING: &[Group] = &[
             Search "Cari simbol" => FindSymbol,
             Grid "Deteksi grid" => Grid,
             Tag "Baca tag" => Tags,
-            SplitTag "Pisah per tag",
+            SplitTag "Pisah per tag" => SplitByTag,
             Pattern "Pola tag" => TagPattern,
             TagDistance "Jarak tag" => TagDistance,
             Vectorize "Vektorkan" => Vectorize,
@@ -461,6 +462,22 @@ impl Viewer {
             Action::Vectorize => self.vectorize_page(ctx),
             Action::RasterLayer => self.toggle_vector_layer(),
             Action::DetectScale => self.detect_scales(ctx),
+            Action::SplitByTag => {
+                let made = self
+                    .project
+                    .as_mut()
+                    .and_then(|p| {
+                        let id = p.takeoff.active()?.id;
+                        Some(p.takeoff.split_by_tag(id))
+                    })
+                    .unwrap_or(0);
+                let note = if made > 0 {
+                    format!("{made} item dibuat dari tag")
+                } else {
+                    "Item aktif belum punya pengukuran bertag; pakai Baca tag dulu".to_owned()
+                };
+                self.toast(note, false);
+            }
             Action::PageLevel => self.open_page_tool(PageOp::Level),
             Action::PageSlice => self.open_page_tool(PageOp::Slice),
             Action::MapSelect => self.mapping_tool(None),

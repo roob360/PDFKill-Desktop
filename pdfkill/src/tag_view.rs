@@ -64,6 +64,7 @@ pub struct TagForm {
 enum Done {
     Close,
     Apply,
+    ApplySplit,
     Open(TagSetting),
 }
 
@@ -284,6 +285,7 @@ impl Viewer {
         match done {
             Some(Done::Close) => self.tag_review = None,
             Some(Done::Apply) => self.apply_tags(),
+            Some(Done::ApplySplit) => self.apply_tags_with(true),
             Some(Done::Open(which)) => self.open_tag_setting(which),
             None => {}
         }
@@ -361,13 +363,22 @@ impl Viewer {
 
         let can_apply = !review.assigned.is_empty();
         let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut split = false;
         let (close, apply) = ui
             .with_layout(Layout::bottom_up(Align::Min), |ui| {
-                dialog::actions(ui, "Tutup", ("Terapkan tag", can_apply))
+                let pair = dialog::actions(ui, "Tutup", ("Terapkan tag", can_apply));
+                ui.add_space(tokens::SPACE_2);
+                ui.add_enabled_ui(can_apply, |ui| {
+                    split = dialog::button(ui, dialog::Kind::Plain, "Terapkan dan pisah per item")
+                        .clicked();
+                });
+                pair
             })
             .inner;
         if close || escape {
             Some(Done::Close)
+        } else if split {
+            Some(Done::ApplySplit)
         } else if apply {
             Some(Done::Apply)
         } else {
@@ -377,6 +388,10 @@ impl Viewer {
 
     /// Tulis tag ke pengukuran (kunci `tag`, dikenal aplikasi lama), lalu tutup panel.
     fn apply_tags(&mut self) {
+        self.apply_tags_with(false);
+    }
+
+    fn apply_tags_with(&mut self, split: bool) {
         let Some(review) = self.tag_review.take() else {
             return;
         };
@@ -390,7 +405,28 @@ impl Viewer {
                 m.extra.insert("tag".into(), tag);
             }));
         }
-        self.toast(format!("{done} pengukuran diberi tag"), true);
+        let mut made = 0;
+        if split {
+            let mut items: Vec<u64> = review
+                .assigned
+                .iter()
+                .filter_map(|a| project.takeoff.data.measures.iter().find(|m| m.id == a.id))
+                .map(|m| m.item_id)
+                .collect();
+            items.sort_unstable();
+            items.dedup();
+            for id in items {
+                made += project.takeoff.split_by_tag(id);
+            }
+        }
+        if split {
+            self.toast(
+                format!("{done} pengukuran diberi tag, {made} item baru dibuat"),
+                true,
+            );
+        } else {
+            self.toast(format!("{done} pengukuran diberi tag"), true);
+        }
     }
 }
 

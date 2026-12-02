@@ -317,6 +317,12 @@ enum Step {
         before: Option<Value>,
         after: Option<Value>,
     },
+    /// Item dipecah per tag: item baru, dan ukuran sebelum dan sesudah pindah item.
+    Split {
+        items: Vec<Item>,
+        before: Vec<Measure>,
+        after: Vec<Measure>,
+    },
     /// Susunan kelompok beserta keanggotaan item.
     Groups {
         before: (Vec<Group>, Vec<Item>),
@@ -337,6 +343,7 @@ impl Step {
             Step::AddDimension(_) => "tambah dimensi",
             Step::RemoveDimension(..) => "hapus dimensi",
             Step::AddMeasures(_) => "salin ukuran",
+            Step::Split { .. } => "pisah per tag",
             Step::Groups { .. } => "ubah kelompok",
             Step::EditDimension { .. } => "ubah dimensi",
             Step::Regions { .. } => "ubah region skala",
@@ -860,6 +867,57 @@ impl Takeoff {
         count
     }
 
+    /// Pecah item menjadi satu item per tag (ukuran tanpa tag dan pengurang tetap di item asal;
+    /// sifat item disalin). Satu langkah urungkan. Hasil: jumlah item baru.
+    pub fn split_by_tag(&mut self, item_id: u64) -> usize {
+        let Some(source) = self.item(item_id).cloned() else {
+            return 0;
+        };
+        let mut groups: std::collections::BTreeMap<String, Vec<Measure>> = Default::default();
+        for m in self
+            .data
+            .measures
+            .iter()
+            .filter(|m| m.item_id == item_id && !m.deduct)
+        {
+            if let Some(tag) = m
+                .extra
+                .get("tag")
+                .and_then(Value::as_str)
+                .filter(|t| !t.is_empty())
+            {
+                groups.entry(tag.to_owned()).or_default().push(m.clone());
+            }
+        }
+        if groups.is_empty() {
+            return 0;
+        }
+        let (mut items, mut before, mut after) = (Vec::new(), Vec::new(), Vec::new());
+        let mut tags: Vec<String> = groups.keys().cloned().collect();
+        tags.sort_by(|a, b| crate::tags::natural(a, b));
+        for (k, tag) in tags.iter().enumerate() {
+            let id = self.id();
+            let mut item = source.clone();
+            item.id = id;
+            item.name = tag.clone();
+            item.color = PALETTE[(self.data.items.len() + k) % PALETTE.len()].into();
+            items.push(item);
+            for m in &groups[tag] {
+                before.push(m.clone());
+                let mut moved = m.clone();
+                moved.item_id = id;
+                after.push(moved);
+            }
+        }
+        let count = items.len();
+        self.push(Step::Split {
+            items,
+            before,
+            after,
+        });
+        count
+    }
+
     /// Skala beberapa halaman sekaligus (satu langkah urungkan).
     pub fn set_scales(&mut self, list: &[(usize, f64)]) {
         let before = self.data.scales.clone();
@@ -1100,6 +1158,26 @@ impl Takeoff {
             (Step::RemoveDimension(d, at), false) => {
                 data.dimensions
                     .insert((*at).min(data.dimensions.len()), d.clone());
+            }
+            (
+                Step::Split {
+                    items,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                if forward {
+                    data.items.extend(items.iter().cloned());
+                } else {
+                    data.items.retain(|i| !items.iter().any(|n| n.id == i.id));
+                }
+                let wanted = if forward { after } else { before };
+                for m in wanted {
+                    if let Some(slot) = data.measures.iter_mut().find(|x| x.id == m.id) {
+                        *slot = m.clone();
+                    }
+                }
             }
             (Step::AddMeasures(list), true) => data.measures.extend(list.iter().cloned()),
             (Step::AddMeasures(list), false) => {
@@ -1429,6 +1507,37 @@ mod tests {
     use serde_json::json;
 
     const S100: f64 = 100.0 * M_PER_PAPER_PT;
+
+    #[test]
+    fn split_by_tag_makes_one_item_per_tag_and_undoes() {
+        let mut t = Takeoff::default();
+        let item = t.add_item(Kind::Count);
+        let ids: Vec<u64> = (0..3)
+            .map(|i| t.add_measure(item, 0, vec![[i as f64, 0.]], false).unwrap())
+            .collect();
+        for (id, tag) in ids.iter().zip(["K2", "K10", "K2"]) {
+            t.edit_measure(*id, |m| {
+                m.extra.insert("tag".into(), json!(tag));
+            });
+        }
+        assert_eq!(t.split_by_tag(item), 2);
+        assert_eq!(t.data.items.len(), 3);
+        let names: Vec<_> = t.data.items.iter().map(|i| i.name.clone()).collect();
+        assert!(names.contains(&"K2".to_owned()) && names.contains(&"K10".to_owned()));
+        let k2 = t.data.items.iter().find(|i| i.name == "K2").unwrap().id;
+        assert_eq!(
+            t.data.measures.iter().filter(|m| m.item_id == k2).count(),
+            2
+        );
+        assert_eq!(
+            t.split_by_tag(item),
+            0,
+            "tak ada ukuran bertag tersisa di item asal"
+        );
+        t.undo();
+        assert_eq!(t.data.items.len(), 1);
+        assert!(t.data.measures.iter().all(|m| m.item_id == item));
+    }
 
     fn near(a: f64, b: f64) {
         assert!((a - b).abs() < 1e-9, "{a} != {b}");
