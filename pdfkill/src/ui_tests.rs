@@ -2646,3 +2646,29 @@ fn auto_tab_stays_when_picking_find_symbol() {
     assert_eq!(viewer(&app).drawing.tool, Tool::Find);
     assert_eq!(viewer(&app).ribbon_tab(), Tab::Auto, "pita tetap Otomatis");
 }
+
+/// Klik kiri tidak menggeser lembar; klik tengah menggeser.
+#[test]
+fn left_drag_does_not_pan_but_middle_does() {
+    let mut app = app();
+    app.run_steps(3);
+    let from = viewer(&app).canvas_rect.center();
+    let drag = |app: &mut App, which: egui::PointerButton| {
+        app.event(egui::Event::PointerMoved(from));
+        app.step();
+        button(app, from, which, true);
+        for i in 1..=6 {
+            app.event(egui::Event::PointerMoved(
+                from + egui::vec2(0.0, 12.0 * i as f32),
+            ));
+            app.step();
+        }
+        button(app, from + egui::vec2(0.0, 72.0), which, false);
+        app.run_steps(3);
+    };
+    let before = viewer(&app).center;
+    drag(&mut app, egui::PointerButton::Primary);
+    assert_eq!(viewer(&app).center, before, "klik kiri tidak menggeser");
+    drag(&mut app, egui::PointerButton::Middle);
+    assert_ne!(viewer(&app).center, before, "klik tengah menggeser");
+}

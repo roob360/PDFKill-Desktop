@@ -943,11 +943,18 @@ impl Viewer {
             if !engineering && self.paged {
                 // Satu halaman pas layar: roda membalik halaman, tidak menggulir.
                 let key = egui::Id::NULL.with("roda-halaman");
+                let last_flip = egui::Id::NULL.with("roda-halaman-waktu");
+                let now = ui.input(|i| i.time);
+                // Jeda sesudah membalik: sisa momentum touchpad tidak membalik lagi.
+                let cooling = ui
+                    .data(|d| d.get_temp::<f64>(last_flip))
+                    .is_some_and(|t| now - t < 0.4);
                 let mut sum = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0) + scroll.y;
-                if scroll.y == 0.0 {
+                if scroll.y == 0.0 || cooling {
                     sum = 0.0;
                 }
                 if sum.abs() >= 40.0 {
+                    ui.data_mut(|d| d.insert_temp(last_flip, now));
                     if sum < 0.0 && active + 1 < self.sizes.len() {
                         active += 1;
                         self.fit(active, view.size());
@@ -971,7 +978,11 @@ impl Viewer {
             self.center.0 -= drag.x as f64 / self.zoom;
             self.center.1 -= drag.y as f64 / self.zoom;
         }
+        // Klik kiri tidak menggeser: hanya alat Geser atau Spasi + seret (klik tengah di atas).
+        let space =
+            !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_down(egui::Key::Space));
         if response.dragged_by(egui::PointerButton::Primary)
+            && (self.drawing.tool == Tool::Hand || space)
             && self.drag_tool.is_none()
             && !self.markup_state.holds_drag()
             && self.drawing.drag.is_none()
@@ -1016,7 +1027,7 @@ impl Viewer {
             self.fit(page, view.size());
         }
 
-        let (top, bottom) = if engineering && target.is_none() {
+        let (top, bottom) = if (engineering || self.paged) && target.is_none() {
             (
                 self.tops[active],
                 self.tops[active] + self.sizes[active].1 as f64,
@@ -1103,7 +1114,13 @@ impl Viewer {
         let last = self.page_at(self.center.1 + half);
         let mut jobs = Vec::new();
 
+        // Satu halaman sekali tampil: halaman lain tidak digambar sama sekali.
+        let only =
+            (self.paged && self.mode != Mode::Engineering).then(|| self.page_at(self.center.1));
         for page in first..=last {
+            if only.is_some_and(|p| p != page) {
+                continue;
+            }
             let (w, h) = self.sizes[page];
             let origin = (-(w as f64) / 2.0, self.tops[page]);
             let rect = Rect::from_min_max(
