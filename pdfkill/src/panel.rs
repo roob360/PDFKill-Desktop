@@ -8,6 +8,7 @@ use eframe::egui::{
     vec2,
 };
 
+use crate::canvas_menu::{Row, pick_row};
 use crate::dialog::{self, Kind as Button, Size};
 use crate::icons::{self, Icon};
 use crate::measure::{Tool, swatch};
@@ -735,7 +736,7 @@ impl Viewer {
         }
     }
 
-    /// Menu klik kanan: pindah kelompok.
+    /// Menu klik kanan item (desain: "Klik kanan item takeoff").
     fn item_menu(&mut self, response: &egui::Response, item: &Item) {
         let Some(project) = &self.project else {
             return;
@@ -747,27 +748,73 @@ impl Viewer {
             .iter()
             .map(|g| (g.id, g.name.clone()))
             .collect();
+        let hidden_label = if item.hidden {
+            "Tampilkan item"
+        } else {
+            "Sembunyikan item"
+        };
+        let lock_label = if item.locked {
+            "Buka kunci item"
+        } else {
+            "Kunci item"
+        };
+        let mut rows = vec![
+            Row::Item(Icon::Assembly, "Komponen…", "", None),
+            Row::Item(Icon::Library, "Simpan ke pustaka", "", None),
+            Row::Sep,
+            Row::Item(Icon::Eye, hidden_label, "", None),
+            Row::Item(Icon::Lock, lock_label, "", None),
+            Row::Item(Icon::Crosshair, "Tampilkan hanya item ini", "", None),
+            Row::Item(Icon::Gear, "Properti item", "", None),
+            Row::Item(Icon::Delete, "Hapus item", "", None),
+            Row::Sep,
+        ];
+        let first_group = rows.len();
+        for (_, name) in &groups {
+            rows.push(Row::Item(Icon::MoveIn, name, "", None));
+        }
+        rows.push(Row::Item(Icon::MoveIn, "Tanpa kelompok", "", None));
+        let mut pick = None;
+        response.context_menu(|ui| {
+            pick = pick_row(ui, &rows);
+        });
         let mut target = None;
         let (mut parts, mut keep) = (false, false);
-        response.context_menu(|ui| {
-            if crate::dialog::button(ui, crate::dialog::Kind::Plain, "Komponen…").clicked() {
-                parts = true;
-                ui.close();
-            }
-            if crate::dialog::button(ui, crate::dialog::Kind::Plain, "Simpan ke pustaka").clicked()
-            {
-                keep = true;
-                ui.close();
-            }
-            note(ui, "Pindahkan ke kelompok");
-            let choices = groups.iter().map(|(id, name)| (Some(*id), name.as_str()));
-            for (id, name) in choices.chain([(None, "Tanpa kelompok")]) {
-                if ui.selectable_label(item.group_id == id, name).clicked() {
-                    target = Some(id);
-                    ui.close();
+        match pick {
+            Some(0) => parts = true,
+            Some(1) => keep = true,
+            Some(3) => {
+                if let Some(project) = &mut self.project {
+                    project
+                        .takeoff
+                        .update_item(item.id, |i| i.hidden = !i.hidden);
                 }
             }
-        });
+            Some(4) => {
+                if let Some(project) = &mut self.project {
+                    project
+                        .takeoff
+                        .update_item(item.id, |i| i.locked = !i.locked);
+                }
+            }
+            Some(5) => {
+                let solo = self.takeoff_state.solo == Some(item.id);
+                self.takeoff_state.solo = (!solo).then_some(item.id);
+            }
+            Some(6) => self.open_item_properties(item),
+            Some(7) => {
+                if let Some(project) = &mut self.project {
+                    project.takeoff.remove_item(item.id);
+                    self.drawing.selected = None;
+                    self.drawing.cancel();
+                    self.toast(format!("Item \"{}\" dihapus", item.name), true);
+                }
+            }
+            Some(n) if n >= first_group => {
+                target = Some(groups.get(n - first_group).map(|(id, _)| *id));
+            }
+            _ => {}
+        }
         if let Some(group) = target
             && let Some(project) = &mut self.project
         {

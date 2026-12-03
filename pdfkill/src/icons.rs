@@ -80,6 +80,7 @@ icons! {
     Look = "look",
     Merge = "merge",
     Minus = "minus",
+    MoveIn = "movein",
     Note = "note",
     Ocr = "ocr",
     OcrAll = "ocrall",

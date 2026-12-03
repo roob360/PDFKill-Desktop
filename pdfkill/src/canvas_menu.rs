@@ -9,12 +9,12 @@ use crate::theme::{color, palette, tokens};
 use crate::viewer::{Mode, Viewer};
 
 /// Satu baris menu klik kanan (desain: "Menu item", "Garis", baris ikon di atas).
-pub(crate) enum Row {
+pub(crate) enum Row<'a> {
     /// Ikon 32x32 berjajar: segarkan, cetak, pilih, geser, zoom area.
     Icons(&'static [(Icon, &'static str, Action)]),
     Sep,
     /// Ikon, nama, pintasan; `None` = aksi khusus yang ditangani pemanggil.
-    Item(Icon, &'static str, &'static str, Option<Action>),
+    Item(Icon, &'a str, &'a str, Option<Action>),
 }
 
 const MENU_WIDTH: f32 = 244.0;
