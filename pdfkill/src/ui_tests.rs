@@ -2579,7 +2579,7 @@ fn foto_klik_kanan() {
     let mut app = app();
     app.ctx.set_theme(egui::Theme::Light);
     app.run_steps(5);
-    let mut shot = |app: &mut App, name: &str| {
+    let shot = |app: &mut App, name: &str| {
         let pos = at(app, 0, [200.0, 300.0]);
         app.event(egui::Event::PointerMoved(pos));
         app.step();

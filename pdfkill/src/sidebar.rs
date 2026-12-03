@@ -313,18 +313,21 @@ impl Viewer {
                         } else {
                             vec![page]
                         };
-                        for op in [
-                            PageOp::Rotate,
-                            PageOp::Duplicate,
-                            PageOp::Extract,
-                            PageOp::Delete,
-                            PageOp::Blank,
-                            PageOp::InsertPdf,
-                        ] {
-                            if ui.button(op.title()).clicked() {
-                                tool = Some((op, chosen.clone()));
-                                ui.close();
-                            }
+                        use crate::canvas_menu::{Row, pick_row};
+                        let ops = [
+                            (PageOp::Rotate, Icon::RotateRight),
+                            (PageOp::Duplicate, Icon::Duplicate),
+                            (PageOp::Extract, Icon::Extract),
+                            (PageOp::Blank, Icon::Blank),
+                            (PageOp::InsertPdf, Icon::InsertPdf),
+                            (PageOp::Delete, Icon::Delete),
+                        ];
+                        let rows: Vec<Row> = ops
+                            .iter()
+                            .map(|(op, icon)| Row::Item(*icon, op.title(), "", None))
+                            .collect();
+                        if let Some(n) = pick_row(ui, &rows) {
+                            tool = Some((ops[n].0, chosen.clone()));
                         }
                     });
                     if self.sidebar.selected.contains(&page) {

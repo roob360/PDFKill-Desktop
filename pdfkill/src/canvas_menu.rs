@@ -92,6 +92,17 @@ pub(crate) fn show_rows(ui: &mut egui::Ui, rows: &[Row]) -> Option<Option<Action
     chosen
 }
 
+/// Menu yang pilihannya dikenali dari urutan barisnya (bukan `Action`).
+pub(crate) fn pick_row(ui: &mut egui::Ui, rows: &[Row]) -> Option<usize> {
+    let mut pick = None;
+    for (n, row) in rows.iter().enumerate() {
+        if show_rows(ui, std::slice::from_ref(row)).is_some() {
+            pick = Some(n);
+        }
+    }
+    pick
+}
+
 const ICONS_PAGE: &[(Icon, &str, Action)] = &[
     (Icon::Print, "Cetak", Action::Print),
     (Icon::Select, "Pilih teks", Action::PickText),
@@ -267,12 +278,7 @@ impl Viewer {
             Row::Item(Icon::Delete, "Hapus", "Del", None),
         ];
         response.context_menu(|ui| {
-            // baris tanpa Action: pilihan dikenali dari urutan
-            for (n, row) in rows.iter().enumerate() {
-                if show_rows(ui, std::slice::from_ref(row)).is_some() {
-                    pick = Some(n);
-                }
-            }
+            pick = pick_row(ui, &rows);
         });
         let Some(project) = &mut self.project else {
             return;
