@@ -367,10 +367,11 @@ impl crate::viewer::Viewer {
                     templates.extend(usable(&c.templates));
                 }
                 let mut shown = 0;
-                let (ox, oy, cropped) = match area {
-                    Some(r) => {
-                        let (x0, y0) = ((r[0] * s).floor().max(0.0) as usize, (r[1] * s).floor().max(0.0) as usize);
-                        (x0 as f64, y0 as f64, Some(img.crop(x0, y0, (r[2] * s).ceil() as usize, (r[3] * s).ceil() as usize)))
+                let (ox, oy, cropped) = match &area {
+                    Some(poly) => {
+                        let lo = |f: fn(f64, f64) -> f64, k: usize| poly.iter().map(|p| p[k]).fold(poly[0][k], f);
+                        let (x0, y0) = ((lo(f64::min, 0) * s).floor().max(0.0) as usize, (lo(f64::min, 1) * s).floor().max(0.0) as usize);
+                        (x0 as f64, y0 as f64, Some(img.crop(x0, y0, (lo(f64::max, 0) * s).ceil() as usize, (lo(f64::max, 1) * s).ceil() as usize)))
                     }
                     None => (0.0, 0.0, None),
                 };
@@ -398,6 +399,10 @@ impl crate::viewer::Viewer {
                     h.x += ox;
                     h.y += oy;
                 }
+                // Area bebas: hanya yang pusatnya di dalam bentuk.
+                if let Some(poly) = &area {
+                    hits.retain(|h| inside(poly, [(h.x + h.w / 2.0) / s, (h.y + h.h / 2.0) / s]));
+                }
                 let found = hits
                     .iter()
                     .map(|h| crate::detect_log::Found {
@@ -419,9 +424,39 @@ impl crate::viewer::Viewer {
     }
 }
 
+/// Titik di dalam poligon (pembagian sinar).
+pub(crate) fn inside(poly: &[[f64; 2]], p: [f64; 2]) -> bool {
+    let mut in_ = false;
+    let mut j = poly.len().wrapping_sub(1);
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[j]);
+        if (a[1] > p[1]) != (b[1] > p[1])
+            && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
+        {
+            in_ = !in_;
+        }
+        j = i;
+    }
+    in_
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn point_in_polygon() {
+        let l = [
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 10.0],
+            [5.0, 10.0],
+            [5.0, 5.0],
+            [0.0, 5.0],
+        ];
+        assert!(inside(&l, [2.0, 2.0]) && inside(&l, [8.0, 8.0]));
+        assert!(!inside(&l, [2.0, 8.0]));
+    }
 
     /// Halaman putih dengan tiga persegi hitam beringsut; contoh = satu persegi.
     #[test]

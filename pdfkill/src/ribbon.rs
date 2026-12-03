@@ -657,6 +657,9 @@ pub struct Settings {
     pub window: Option<[f32; 2]>,
     /// Huruf alat Engineering yang diubah pemilik: kunci alat -> nama tombol.
     pub tool_keys: std::collections::BTreeMap<String, String>,
+    /// Panel samping (thumbnail) terbuka, dan tab yang dipilih (0 Halaman, 1 Lembar, 2 Isi).
+    pub sidebar: bool,
+    pub sidebar_tab: u8,
 }
 
 fn settings_file() -> Option<PathBuf> {
@@ -808,6 +811,15 @@ impl Ribbon {
         self.settings.rounding = format.rounding;
         takeoff::set_number_format(format);
         self.save();
+    }
+
+    /// Ingat keadaan panel samping untuk dokumen dan sesi berikutnya.
+    pub fn remember_sidebar(&mut self, shown: bool, tab: u8) {
+        if self.settings.sidebar != shown || self.settings.sidebar_tab != tab {
+            self.settings.sidebar = shown;
+            self.settings.sidebar_tab = tab;
+            self.save();
+        }
     }
 
     fn save(&self) {

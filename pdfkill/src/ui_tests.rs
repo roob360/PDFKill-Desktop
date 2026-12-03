@@ -2672,3 +2672,89 @@ fn left_drag_does_not_pan_but_middle_does() {
     drag(&mut app, egui::PointerButton::Middle);
     assert_ne!(viewer(&app).center, before, "klik tengah menggeser");
 }
+
+/// Foto alur Cari simbol: langkah area, contoh, dan hasil sementara.
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_cari_simbol() {
+    use crate::detect_log::Found;
+    use crate::find_flow::Stage;
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut app = engineering();
+    app.ctx.set_theme(egui::Theme::Light);
+    app.get_all_by_label("Otomatis")
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("tab pita")
+        .click();
+    app.run_steps(3);
+    click(&mut app, "Cari simbol");
+    let shot = |app: &mut App, name: &str| {
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        app.render()
+            .expect("render")
+            .save(folder.join(name))
+            .unwrap();
+    };
+    shot(&mut app, "cari-1-area.png");
+    {
+        let v = viewer_mut(&mut app);
+        let (w, h) = v.sizes[0];
+        v.find_areas.insert(
+            0,
+            vec![
+                [w as f64 * 0.2, h as f64 * 0.2],
+                [w as f64 * 0.8, h as f64 * 0.2],
+                [w as f64 * 0.8, h as f64 * 0.8],
+                [w as f64 * 0.2, h as f64 * 0.8],
+            ],
+        );
+        v.find_flow.as_mut().unwrap().stage = Stage::Sample;
+    }
+    shot(&mut app, "cari-2-contoh.png");
+    {
+        let v = viewer_mut(&mut app);
+        let (w, h) = v.sizes[0];
+        let flow = v.find_flow.as_mut().unwrap();
+        let found: Vec<Found> = (0..5)
+            .map(|i| Found {
+                page: 0,
+                x: w as f64 * (0.3 + 0.1 * i as f64),
+                y: h as f64 * 0.5,
+                w: 30.0,
+                h: 30.0,
+                score: 0.9,
+            })
+            .collect();
+        flow.add_hits(&found);
+        flow.picked.insert(2);
+        flow.stage = Stage::Review;
+    }
+    shot(&mut app, "cari-3-hasil.png");
+}
+
+/// Area Cari simbol bentuk bebas: klik sudut, Enter menutup.
+#[test]
+fn find_area_accepts_free_polygon() {
+    use crate::find_flow::Stage;
+    let mut app = engineering();
+    app.get_all_by_label("Otomatis")
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("tab pita")
+        .click();
+    app.run_steps(3);
+    click(&mut app, "Cari simbol");
+    assert_eq!(viewer(&app).find_flow.as_ref().unwrap().stage, Stage::Area);
+    let pts = [[100.0, 100.0], [300.0, 120.0], [200.0, 350.0]];
+    for p in pts {
+        click_at(&mut app, 0, p, egui::PointerButton::Primary);
+    }
+    assert_eq!(viewer(&app).find_flow.as_ref().unwrap().poly.len(), 3);
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    let v = viewer(&app);
+    assert_eq!(v.find_flow.as_ref().unwrap().stage, Stage::Sample);
+    assert_eq!(v.find_areas.get(&0).map(Vec::len), Some(3));
+}

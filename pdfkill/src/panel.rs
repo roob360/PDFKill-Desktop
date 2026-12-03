@@ -972,7 +972,7 @@ impl Viewer {
 
     /// Pil di atas kanvas: alat aktif, item tujuan, petunjuk, dan peringatan skala.
     pub(crate) fn tool_pill(&mut self, ui: &mut Ui, canvas: Rect) {
-        if !self.measuring() || self.project.is_none() {
+        if !self.measuring() || self.project.is_none() || self.find_flow.is_some() {
             return;
         }
         // "Tahap aktif" sudah menempati tempat itu.

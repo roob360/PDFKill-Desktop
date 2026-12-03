@@ -84,6 +84,20 @@ impl Default for Sidebar {
     }
 }
 
+impl Tab {
+    pub fn index(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_index(n: u8) -> Self {
+        match n {
+            1 => Tab::Sheets,
+            2 => Tab::Contents,
+            _ => Tab::Pages,
+        }
+    }
+}
+
 impl Sidebar {
     pub fn new(shown: bool) -> Self {
         Self {

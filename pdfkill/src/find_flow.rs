@@ -45,6 +45,8 @@ pub struct FindFlow {
     /// Contoh pertama, dicatat di riwayat.
     pub template: Option<Packed>,
     drag: Option<(Point, Point)>,
+    /// Titik sudut area bebas yang sedang digambar.
+    pub poly: Vec<Point>,
 }
 
 impl FindFlow {
@@ -57,6 +59,7 @@ impl FindFlow {
             picked: BTreeSet::new(),
             template: None,
             drag: None,
+            poly: Vec::new(),
         }
     }
 
@@ -150,7 +153,11 @@ impl Viewer {
             flow.gone.extend(picked);
             flow.picked.clear();
         }
-        let wants_box = matches!(stage, Stage::Area | Stage::Sample | Stage::AddSample);
+        if stage == Stage::Area {
+            self.area_input(ui, response, view, page);
+            return true;
+        }
+        let wants_box = matches!(stage, Stage::Sample | Stage::AddSample);
         if wants_box {
             if response.drag_started()
                 && let Some(origin) = ui.input(|i| i.pointer.press_origin())
@@ -192,20 +199,85 @@ impl Viewer {
         false
     }
 
+    /// Area bebas: klik tiap sudut, tutup dengan klik ganda, Enter, atau klik sudut pertama.
+    /// Seretan membuat kotak. Backspace membatalkan sudut terakhir.
+    fn area_input(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        view: &Projection,
+        page: usize,
+    ) {
+        let key = |k| !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(k));
+        let (enter, back) = (key(egui::Key::Enter), key(egui::Key::Backspace));
+        let at = response
+            .interact_pointer_pos()
+            .and_then(|p| self.locate(view, p))
+            .filter(|(on, _)| *on == page)
+            .map(|(_, p)| p);
+        let origin = ui
+            .input(|i| i.pointer.press_origin())
+            .and_then(|o| self.locate(view, o))
+            .filter(|(on, _)| *on == page)
+            .map(|(_, p)| p);
+        let (w, tops) = (self.sizes[page].0 as f64, self.tops[page]);
+        let to_screen =
+            |v: &Projection, _page: usize, p: Point| v.screen(p[0] - w / 2.0, p[1] + tops);
+        let Some(flow) = &mut self.find_flow else {
+            return;
+        };
+        if response.drag_started() {
+            flow.drag = origin.map(|p| (p, p));
+        }
+        if let (Some(p), Some((a, _))) = (at, flow.drag) {
+            flow.drag = Some((a, p));
+        }
+        let mut done = enter && flow.poly.len() >= 3;
+        if response.drag_stopped()
+            && let Some((a, b)) = flow.drag.take()
+        {
+            let r = normalized(a, b);
+            if r[2] - r[0] >= 2.0 && r[3] - r[1] >= 2.0 {
+                flow.poly = vec![[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]];
+                done = true;
+            }
+        }
+        if back {
+            flow.poly.pop();
+        }
+        if response.clicked()
+            && let Some(p) = at
+        {
+            // Klik dekat sudut pertama menutup bentuk.
+            let first = flow.poly.first().copied();
+            let near = first.is_some_and(|f| {
+                let (a, b) = (to_screen(view, page, f), to_screen(view, page, p));
+                a.distance(b) < 10.0
+            });
+            if flow.poly.len() >= 3 && near {
+                done = true;
+            } else {
+                flow.poly.push(p);
+            }
+        }
+        if response.double_clicked() && flow.poly.len() >= 3 {
+            done = true;
+        }
+        if done {
+            let poly = std::mem::take(&mut flow.poly);
+            flow.stage = Stage::Sample;
+            self.find_areas.insert(page, poly);
+        }
+    }
+
     /// Kotak selesai ditarik pada tahap yang menunggu kotak.
     fn finish_find_box(&mut self, page: usize, a: Point, b: Point) {
         let Some(stage) = self.find_flow.as_ref().map(|f| f.stage) else {
             return;
         };
         match stage {
-            Stage::Area => {
-                self.find_areas.insert(page, normalized(a, b));
-                if let Some(flow) = &mut self.find_flow {
-                    flow.stage = Stage::Sample;
-                }
-            }
             Stage::Sample | Stage::AddSample => {
-                let area = self.find_areas.get(&page).copied();
+                let area = self.find_areas.get(&page).cloned();
                 self.find_request = Some((page, a, b, area));
                 if let Some(flow) = &mut self.find_flow {
                     flow.stage = Stage::Searching;
@@ -275,10 +347,21 @@ impl Viewer {
                 self.to_screen(view, flow.page, b),
             )
         };
+        let path = |poly: &[Point]| -> Vec<Pos2> {
+            poly.iter()
+                .map(|&p| self.to_screen(view, flow.page, p))
+                .collect()
+        };
         if let Some(a) = self.find_areas.get(&flow.page) {
-            let r = rect_of([a[0], a[1]], [a[2], a[3]]);
-            painter.rect_filled(r, 2.0, accent.gamma_multiply(0.08));
-            painter.rect_stroke(r, 2.0, Stroke::new(1.5, accent), StrokeKind::Inside);
+            let pts = path(a);
+            painter.add(egui::Shape::closed_line(pts, Stroke::new(1.5, accent)));
+        }
+        if !flow.poly.is_empty() {
+            let pts = path(&flow.poly);
+            painter.add(egui::Shape::line(pts.clone(), Stroke::new(1.5, accent)));
+            for p in pts {
+                painter.circle_filled(p, 3.5, accent);
+            }
         }
         let orange = Color32::from_rgb(0xF5, 0x9E, 0x0B);
         for (i, h) in flow.hits.iter().enumerate() {
@@ -335,7 +418,7 @@ impl Viewer {
             (f.kept(), self.find_areas.contains_key(&f.page))
         });
         let text = match stage {
-            Stage::Area => "Langkah 1 dari 3 · Tarik kotak area yang dipindai".to_owned(),
+            Stage::Area => "Langkah 1 dari 3 · Klik sudut area bebas (klik ganda menutup) atau seret kotak".to_owned(),
             Stage::Sample if has_area => {
                 "Langkah 2 dari 3 · Tarik kotak di sekitar SATU simbol contoh".to_owned()
             }
@@ -400,6 +483,10 @@ impl Viewer {
             }
             if whole {
                 flow.stage = Stage::Sample;
+                flow.poly.clear();
+            }
+            if area {
+                flow.poly.clear();
             }
             if more {
                 flow.stage = Stage::AddSample;

@@ -119,7 +119,7 @@ struct Tile {
 }
 
 /// Halaman, dua sudut kotak contoh, area pindai.
-pub(crate) type FindRequest = (usize, [f64; 2], [f64; 2], Option<[f64; 4]>);
+pub(crate) type FindRequest = (usize, [f64; 2], [f64; 2], Option<Vec<[f64; 2]>>);
 
 pub struct Viewer {
     requests: Sender<Request>,
@@ -172,7 +172,7 @@ pub struct Viewer {
     pub(crate) find_request: Option<FindRequest>,
     pub(crate) find_flow: Option<crate::find_flow::FindFlow>,
     /// Area pindai per halaman untuk alat Otomatis (sesi ini).
-    pub(crate) find_areas: std::collections::HashMap<usize, [f64; 4]>,
+    pub(crate) find_areas: std::collections::HashMap<usize, Vec<[f64; 2]>>,
     pub(crate) tag_review: Option<crate::tag_view::TagReview>,
     pub(crate) tag_settings: crate::tag_view::TagSettings,
     pub(crate) tag_form: Option<crate::tag_view::TagForm>,
@@ -254,6 +254,9 @@ pub struct Viewer {
 impl Viewer {
     pub fn new(ctx: egui::Context, file: Option<PathBuf>) -> Self {
         let ribbon = Ribbon::load();
+        let mut sidebar =
+            Sidebar::new(std::env::var_os("PDFKILL_PANEL").is_some() || ribbon.settings.sidebar);
+        sidebar.tab = crate::sidebar::Tab::from_index(ribbon.settings.sidebar_tab);
         theme::set_preference(&ctx, ribbon.settings.theme);
         motion::apply(&ctx, ribbon.settings.reduce_motion);
         let (requests, replies) = worker::spawn(ctx);
@@ -325,7 +328,7 @@ impl Viewer {
             recovery_folder: recovery::default_folder(),
             recoverable: None,
             recorded: None,
-            sidebar: Sidebar::new(std::env::var_os("PDFKILL_PANEL").is_some()),
+            sidebar,
             view: Vec2::ZERO,
             canvas_rect: Rect::NOTHING,
             fitted: false,
@@ -1347,6 +1350,8 @@ impl Viewer {
         self.zone_dialog(&ctx);
         self.take_sheet_scan();
         self.lembar_dialog(&ctx);
+        let (shown, tab) = (self.sidebar.shown, self.sidebar.tab.index());
+        self.ribbon.remember_sidebar(shown, tab);
         self.run_find(&ctx);
         self.take_find_result();
         self.tick_find();
