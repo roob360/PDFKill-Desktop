@@ -896,6 +896,15 @@ impl Viewer {
             )
         });
         let engineering = self.mode == Mode::Engineering;
+        let fitted_key = egui::Id::NULL.with("paged-pas");
+        let was_paged = ui.data(|d| d.get_temp::<bool>(fitted_key)).unwrap_or(false);
+        if self.paged != was_paged {
+            ui.data_mut(|d| d.insert_temp(fitted_key, self.paged));
+            if self.paged && !engineering {
+                let page = self.page_at(self.center.1);
+                self.fit(page, view.size());
+            }
+        }
         // Lembar aktif sebelum bergeser; Engineering tidak boleh keluar darinya.
         let mut active = self.page_at(self.center.1);
         if response.hovered() {
@@ -910,30 +919,27 @@ impl Viewer {
                 let anchor = pointer.unwrap_or(focus) - focus;
                 self.zoom_around(anchor, wheel as f64);
             }
-            if !engineering {
-                self.center.0 -= scroll.x as f64 / self.zoom;
-                self.center.1 -= scroll.y as f64 / self.zoom;
-                // Per halaman: gulir melewati tepi membalik halaman.
-                if self.paged && scroll.y != 0.0 {
-                    let (top, bottom) = (
-                        self.tops[active],
-                        self.tops[active] + self.sizes[active].1 as f64,
-                    );
-                    let half = view.height() as f64 / self.zoom / 2.0;
-                    if scroll.y < 0.0
-                        && self.center.1 + half > bottom + half * 0.5
-                        && active + 1 < self.sizes.len()
-                    {
+            if !engineering && self.paged {
+                // Satu halaman pas layar: roda membalik halaman, tidak menggulir.
+                let key = egui::Id::NULL.with("roda-halaman");
+                let mut sum = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0) + scroll.y;
+                if scroll.y == 0.0 {
+                    sum = 0.0;
+                }
+                if sum.abs() >= 40.0 {
+                    if sum < 0.0 && active + 1 < self.sizes.len() {
                         active += 1;
                         self.fit(active, view.size());
-                    } else if scroll.y > 0.0
-                        && self.center.1 - half < top - half * 0.5
-                        && active > 0
-                    {
+                    } else if sum > 0.0 && active > 0 {
                         active -= 1;
                         self.fit(active, view.size());
                     }
+                    sum = 0.0;
                 }
+                ui.data_mut(|d| d.insert_temp(key, sum));
+            } else if !engineering {
+                self.center.0 -= scroll.x as f64 / self.zoom;
+                self.center.1 -= scroll.y as f64 / self.zoom;
             }
         }
         if engineering && response.double_clicked_by(egui::PointerButton::Middle) {

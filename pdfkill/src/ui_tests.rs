@@ -2514,3 +2514,29 @@ fn foto_cetak() {
         }
     }
 }
+
+/// Satu halaman sekali tampil: roda membalik halaman, tidak menggulir di dalamnya.
+#[test]
+fn paged_view_wheel_flips_page_without_scrolling() {
+    let mut app = app();
+    viewer_mut(&mut app).paged = true;
+    app.run_steps(3);
+    let v = viewer(&app);
+    assert_eq!(v.page_at(v.center.1), 0);
+    let center = v.canvas_rect.center();
+    app.event(egui::Event::PointerMoved(center));
+    app.step();
+    app.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        delta: egui::vec2(0.0, -200.0),
+        modifiers: Modifiers::NONE,
+    });
+    app.run_steps(10);
+    let v = viewer(&app);
+    assert_eq!(v.page_at(v.center.1), 1, "roda turun pindah ke halaman 2");
+    // halaman pas layar: tengah ada di tengah halaman 2
+    let mid = v.tops[1] + v.sizes[1].1 as f64 / 2.0;
+    assert!((v.center.1 - mid).abs() < 1.0, "pas, tanpa gulir");
+}
