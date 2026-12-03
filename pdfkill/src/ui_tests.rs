@@ -2758,3 +2758,15 @@ fn find_area_accepts_free_polygon() {
     assert_eq!(v.find_flow.as_ref().unwrap().stage, Stage::Sample);
     assert_eq!(v.find_areas.get(&0).map(Vec::len), Some(3));
 }
+
+/// Engineering menggambar satu lembar saja, juga saat zoom jauh; Baca tidak dibatasi.
+#[test]
+fn engineering_draws_only_the_active_sheet_when_zoomed_out() {
+    let mut app = engineering();
+    viewer_mut(&mut app).zoom = 0.02;
+    app.run_steps(5);
+    let v = viewer(&app);
+    assert_eq!(v.only_page(), Some(v.page_at(v.center.1)));
+    press(&mut app, Modifiers::COMMAND, Key::Num1);
+    assert_eq!(viewer(&app).only_page(), None);
+}

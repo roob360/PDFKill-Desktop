@@ -145,8 +145,8 @@ pub fn gray(rgb: &[u8]) -> Vec<u8> {
 }
 
 impl crate::viewer::Viewer {
-    /// Luruskan otomatis: deteksi sudut halaman yang dilihat, lalu buka dialog Ratakan terisi
-    /// (hasilnya berkas baru; sumber tidak berubah).
+    /// Luruskan otomatis: deteksi sudut halaman yang dilihat; bila yakin, langsung tulis berkas
+    /// baru di samping sumber dan buka (sumber tidak berubah). Bila tidak yakin, dialog Ratakan.
     pub(crate) fn auto_deskew(&mut self) {
         let Some(project) = &self.project else {
             return;
@@ -159,23 +159,74 @@ impl crate::viewer::Viewer {
         match found {
             Err(error) => self.toast(error, false),
             Ok(Some(skew)) if skew.confidence >= 0.5 && skew.angle.abs() >= 0.1 => {
-                self.open_page_tool(crate::pages::PageOp::Level);
-                if let Some(form) = &mut self.dialogs.pages {
-                    form.pages = (page + 1).to_string();
-                    form.text = format!("{:.2}", -skew.angle).replace('.', ",");
-                }
-                let note = format!(
-                    "Miring {:.2}°; periksa sudutnya lalu simpan",
-                    skew.angle.abs()
-                );
-                self.toast(note.replace('.', ","), false);
+                self.write_deskewed(page, skew.angle);
             }
             Ok(Some(skew)) if skew.confidence >= 0.5 => {
                 self.toast("Halaman sudah lurus".into(), false);
             }
-            Ok(_) => self.toast("Sudut tidak pasti; isi sendiri lewat Ratakan".into(), false),
+            Ok(_) => {
+                // Isi sendiri: dialog Ratakan untuk halaman ini.
+                self.open_page_tool(crate::pages::PageOp::Level);
+                self.toast(
+                    "Sudut tidak pasti; isi sendiri di dialog Ratakan".into(),
+                    false,
+                );
+            }
         }
     }
+
+    /// Tulis halaman yang sudah diratakan ke berkas baru di samping sumber, lalu buka.
+    fn write_deskewed(&mut self, page: usize, angle: f64) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        let source = project.source_path.clone();
+        // `.pkp` bila ada data yang terikat halaman, agar takeoff dan progres ikut.
+        let ext = if crate::project::is_project(&source) || self.has_page_data() {
+            "pkp"
+        } else {
+            "pdf"
+        };
+        let name = crate::report::export_name(&self.name, "diratakan", ext);
+        let target = free_name(source.with_file_name(name));
+        let mut form = crate::pages::PageForm::new(crate::pages::PageOp::Level);
+        form.pages = (page + 1).to_string();
+        form.text = format!("{:.2}", -angle).replace('.', ",");
+        match self.write_pages(&form, &target) {
+            Ok(()) => {
+                let file = target.file_name().unwrap_or_default().to_string_lossy();
+                let note = format!(
+                    "Halaman {} diluruskan {:.2}°; dibuka: {file}",
+                    page + 1,
+                    angle.abs()
+                );
+                self.toast(note.replace('.', ","), false);
+                self.request_open(target);
+            }
+            Err(error) => self.toast(error, false),
+        }
+    }
+}
+
+/// Bila nama sudah dipakai, tambahkan -2, -3, dst; berkas lama tidak pernah tertimpa.
+fn free_name(path: std::path::PathBuf) -> std::path::PathBuf {
+    if !path.exists() {
+        return path;
+    }
+    let stem = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let ext = path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    (2..)
+        .map(|n| path.with_file_name(format!("{stem}-{n}.{ext}")))
+        .find(|p| !p.exists())
+        .expect("rentang tak terbatas")
 }
 
 #[cfg(test)]
@@ -199,5 +250,19 @@ mod tests {
         }
         let skew = estimate(&img, w, h).expect("ada struktur");
         assert!((skew.angle - 2.0).abs() < 0.6, "{}", skew.angle);
+    }
+
+    #[test]
+    fn free_name_never_reuses_an_existing_file() {
+        let folder = std::env::temp_dir().join(format!("pdfkill-free-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let first = folder.join("a-diratakan.pdf");
+        assert_eq!(free_name(first.clone()), first);
+        std::fs::write(&first, b"x").unwrap();
+        let second = free_name(first.clone());
+        assert_eq!(second, folder.join("a-diratakan-2.pdf"));
+        std::fs::write(&second, b"x").unwrap();
+        assert_eq!(free_name(first), folder.join("a-diratakan-3.pdf"));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

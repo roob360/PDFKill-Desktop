@@ -591,11 +591,14 @@ impl Viewer {
         true
     }
 
-    /// Shift + seret: pilih semua penanda yang seluruh titiknya di dalam kotak.
+    /// Seret dari ruang kosong (bukan dari penanda terpilih): pilih semua penanda yang seluruh
+    /// titiknya di dalam kotak. Shift menambah ke pilihan; tanpa Shift pilihan diganti.
     fn box_select(&mut self, ui: &Ui, response: &egui::Response, view: &Projection) -> bool {
-        if response.drag_started_by(egui::PointerButton::Primary) && ui.input(|i| i.modifiers.shift)
+        if response.drag_started_by(egui::PointerButton::Primary)
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+            && (ui.input(|i| i.modifiers.shift) || self.drag_from(view, origin).is_none())
         {
-            self.marks.box_from = ui.input(|i| i.pointer.press_origin());
+            self.marks.box_from = Some(origin);
         }
         let Some(from) = self.marks.box_from else {
             return false;
@@ -622,6 +625,9 @@ impl Viewer {
                 })
                 .map(|m| m.id)
                 .collect();
+            if !ui.input(|i| i.modifiers.shift) {
+                self.marks.selected.clear();
+            }
             self.marks.selected.extend(inside);
         }
         true

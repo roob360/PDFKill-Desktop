@@ -1049,6 +1049,12 @@ impl Viewer {
         self.center.1 = self.center.1.clamp(top, bottom);
     }
 
+    /// Satu-satunya halaman yang digambar: Engineering dan "satu halaman sekali tampil".
+    /// Tanpa ini zoom jauh memperlihatkan halaman tetangga.
+    pub(crate) fn only_page(&self) -> Option<usize> {
+        (self.paged || self.mode == Mode::Engineering).then(|| self.page_at(self.center.1))
+    }
+
     fn canvas(&mut self, ui: &mut egui::Ui) {
         let (view, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         if self.fit_pending {
@@ -1127,8 +1133,7 @@ impl Viewer {
         let mut jobs = Vec::new();
 
         // Satu halaman sekali tampil: halaman lain tidak digambar sama sekali.
-        let only =
-            (self.paged && self.mode != Mode::Engineering).then(|| self.page_at(self.center.1));
+        let only = self.only_page();
         for page in first..=last {
             if only.is_some_and(|p| p != page) {
                 continue;

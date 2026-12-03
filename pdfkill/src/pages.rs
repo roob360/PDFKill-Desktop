@@ -803,7 +803,7 @@ impl Viewer {
         }
     }
 
-    fn has_page_data(&self) -> bool {
+    pub(crate) fn has_page_data(&self) -> bool {
         self.project.as_ref().is_some_and(|p| {
             !p.takeoff.data.measures.is_empty()
                 || !p.takeoff.data.scales.is_empty()
