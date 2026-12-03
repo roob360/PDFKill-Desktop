@@ -2540,3 +2540,32 @@ fn paged_view_wheel_flips_page_without_scrolling() {
     let mid = v.tops[1] + v.sizes[1].1 as f64 / 2.0;
     assert!((v.center.1 - mid).abs() < 1.0, "pas, tanpa gulir");
 }
+
+/// Engineering: roda mouse (langkah utuh) zoom; dua jari di touchpad (delta pecahan) menggeser.
+#[test]
+fn engineering_wheel_zooms_but_touchpad_pans() {
+    let mut app = engineering();
+    let center = viewer(&app).canvas_rect.center();
+    app.event(egui::Event::PointerMoved(center));
+    app.step();
+    let wheel = |app: &mut App, delta: egui::Vec2| {
+        app.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        });
+        app.run_steps(6);
+    };
+    let (zoom0, c0) = (viewer(&app).zoom, viewer(&app).center);
+    wheel(&mut app, egui::vec2(0.0, 1.0));
+    assert!(viewer(&app).zoom > zoom0, "roda utuh = zoom");
+    app.run_steps(30); // biarkan gulir halus habis
+    let (zoom1, c1) = (viewer(&app).zoom, viewer(&app).center);
+    assert_ne!(c0, c1);
+    wheel(&mut app, egui::vec2(0.0, 0.3));
+    let v = viewer(&app);
+    assert!((v.zoom - zoom1).abs() < 1e-9, "touchpad tidak zoom");
+    assert!(v.center.1 != c1.1, "touchpad menggeser");
+}

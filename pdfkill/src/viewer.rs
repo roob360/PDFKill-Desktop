@@ -909,7 +909,28 @@ impl Viewer {
         let mut active = self.page_at(self.center.1);
         if response.hovered() {
             // Engineering: roda = zoom di kursor (Ctrl+roda tetap zoom di mode lain).
-            let wheel = if engineering && zoom_delta == 1.0 && scroll.y != 0.0 {
+            // Touchpad (dua jari): menggeser; cubit tetap zoom lewat zoom_delta.
+            // Gulir halus menyebar ke beberapa bingkai: ingat jenis perangkat terakhir.
+            let kind = egui::Id::NULL.with("perangkat-roda");
+            let seen = ui.input(|i| {
+                i.events.iter().rev().find_map(|e| match e {
+                    egui::Event::MouseWheel { unit, delta, .. } => Some(
+                        *unit == egui::MouseWheelUnit::Point
+                            || delta.x != 0.0
+                            || delta.y.fract() != 0.0,
+                    ),
+                    _ => None,
+                })
+            });
+            if let Some(seen) = seen {
+                ui.data_mut(|d| d.insert_temp(kind, seen));
+            }
+            let touchpad = ui.data(|d| d.get_temp::<bool>(kind)).unwrap_or(false);
+            if engineering && touchpad && zoom_delta == 1.0 {
+                self.center.0 -= scroll.x as f64 / self.zoom;
+                self.center.1 -= scroll.y as f64 / self.zoom;
+            }
+            let wheel = if engineering && !touchpad && zoom_delta == 1.0 && scroll.y != 0.0 {
                 (scroll.y / 400.0).exp()
             } else {
                 zoom_delta
