@@ -2569,3 +2569,38 @@ fn engineering_wheel_zooms_but_touchpad_pans() {
     assert!((v.zoom - zoom1).abs() < 1e-9, "touchpad tidak zoom");
     assert!(v.center.1 != c1.1, "touchpad menggeser");
 }
+
+/// Foto menu klik kanan: Baca, Edit, Engineering kosong, Progres kosong.
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_klik_kanan() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut app = app();
+    app.ctx.set_theme(egui::Theme::Light);
+    app.run_steps(5);
+    let mut shot = |app: &mut App, name: &str| {
+        let pos = at(app, 0, [200.0, 300.0]);
+        app.event(egui::Event::PointerMoved(pos));
+        app.step();
+        button(app, pos, egui::PointerButton::Secondary, true);
+        button(app, pos, egui::PointerButton::Secondary, false);
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        app.render()
+            .expect("render")
+            .save(folder.join(format!("{name}.png")))
+            .unwrap();
+        press(app, Modifiers::NONE, Key::Escape);
+        app.run_steps(4);
+    };
+    shot(&mut app, "menu-baca");
+    press(&mut app, Modifiers::COMMAND, Key::Num2);
+    app.run_steps(4);
+    shot(&mut app, "menu-edit");
+    press(&mut app, Modifiers::COMMAND, Key::Num3);
+    app.run_steps(4);
+    shot(&mut app, "menu-engineering");
+}

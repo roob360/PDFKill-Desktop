@@ -1,47 +1,171 @@
 //! Menu klik kanan di kanvas mode Baca dan Edit (desain: "Klik kanan halaman" dan
 //! "Klik kanan objek"). Saat alat gambar aktif klik kanan berarti selesai, tanpa menu.
 
-use eframe::egui::{self, Button};
+use eframe::egui::{self, Align2, FontId, Sense, vec2};
 
 use crate::dock::Action;
+use crate::icons::{self, Icon};
+use crate::theme::{color, palette, tokens};
 use crate::viewer::{Mode, Viewer};
 
-type Entry = (&'static str, &'static str, Option<Action>);
+/// Satu baris menu klik kanan (desain: "Menu item", "Garis", baris ikon di atas).
+pub(crate) enum Row {
+    /// Ikon 32x32 berjajar: segarkan, cetak, pilih, geser, zoom area.
+    Icons(&'static [(Icon, &'static str, Action)]),
+    Sep,
+    /// Ikon, nama, pintasan; `None` = aksi khusus yang ditangani pemanggil.
+    Item(Icon, &'static str, &'static str, Option<Action>),
+}
 
-const READ: &[Entry] = &[
-    ("Pilih teks", "", Some(Action::PickText)),
-    ("Cari", "Ctrl F", Some(Action::Find)),
-    ("Baca nyaring", "", Some(Action::ReadAloud)),
-    ("Ambil cuplikan", "", Some(Action::CopyArea)),
-    ("Tambah bookmark", "", Some(Action::PageBookmarks)),
-    ("Putar tampilan", "", Some(Action::TurnView)),
-    ("Edit PDF ini", "", None),
+const MENU_WIDTH: f32 = 244.0;
+
+/// Gambar menu; hasilnya baris yang diklik (`Some(None)` = aksi khusus).
+pub(crate) fn show_rows(ui: &mut egui::Ui, rows: &[Row]) -> Option<Option<Action>> {
+    let t = palette(ui.ctx());
+    ui.set_width(MENU_WIDTH);
+    let mut chosen = None;
+    for row in rows {
+        match row {
+            Row::Icons(icons_row) => {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = tokens::SPACE_2;
+                    for (icon, hint, action) in *icons_row {
+                        if icons::button(ui, *icon, hint, false, true).clicked() {
+                            chosen = Some(Some(*action));
+                            ui.close();
+                        }
+                    }
+                });
+            }
+            Row::Sep => {
+                ui.add_space(tokens::SPACE_1);
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                ui.painter().rect_filled(rect, 0.0, color(t.line));
+                ui.add_space(tokens::SPACE_1);
+            }
+            Row::Item(icon, label, shortcut, action) => {
+                let (rect, response) = ui.allocate_exact_size(
+                    vec2(ui.available_width(), tokens::CONTROL_MD),
+                    Sense::click(),
+                );
+                if response.hovered() {
+                    ui.painter()
+                        .rect_filled(rect, tokens::RADIUS_CONTROL, color(t.hover));
+                }
+                let middle = rect.center().y;
+                icons::paint(
+                    ui,
+                    *icon,
+                    egui::Rect::from_center_size(
+                        egui::pos2(rect.left() + 20.0, middle),
+                        vec2(16.0, 16.0),
+                    ),
+                    16.0,
+                    color(t.text),
+                );
+                ui.painter().text(
+                    egui::pos2(rect.left() + 38.0, middle),
+                    Align2::LEFT_CENTER,
+                    label,
+                    FontId::proportional(tokens::FONT_BODY),
+                    color(t.text),
+                );
+                if !shortcut.is_empty() {
+                    ui.painter().text(
+                        egui::pos2(rect.right() - 12.0, middle),
+                        Align2::RIGHT_CENTER,
+                        shortcut,
+                        FontId::proportional(tokens::FONT_LABEL),
+                        color(t.text_2),
+                    );
+                }
+                response
+                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, *label));
+                if response.clicked() {
+                    chosen = Some(*action);
+                    ui.close();
+                }
+            }
+        }
+    }
+    chosen
+}
+
+const ICONS_PAGE: &[(Icon, &str, Action)] = &[
+    (Icon::Print, "Cetak", Action::Print),
+    (Icon::Select, "Pilih teks", Action::PickText),
+    (Icon::Hand, "Geser", Action::Hand),
+    (Icon::ZoomArea, "Zoom area", Action::ZoomArea),
+];
+
+const READ: &[Row] = &[
+    Row::Icons(ICONS_PAGE),
+    Row::Sep,
+    Row::Item(Icon::Search, "Cari teks", "Ctrl F", Some(Action::Find)),
+    Row::Item(Icon::Speaker, "Baca nyaring", "", Some(Action::ReadAloud)),
+    Row::Sep,
+    Row::Item(
+        Icon::Bookmark,
+        "Tambah bookmark",
+        "",
+        Some(Action::PageBookmarks),
+    ),
+    Row::Item(
+        Icon::ImageCopy,
+        "Ambil cuplikan",
+        "",
+        Some(Action::CopyArea),
+    ),
+    Row::Item(
+        Icon::RotateRight,
+        "Putar tampilan",
+        "",
+        Some(Action::TurnView),
+    ),
+    Row::Item(Icon::Pen, "Edit PDF ini", "", None),
 ];
 
 /// Klik kanan kanvas Engineering tanpa ukuran terpilih.
-const TAKEOFF_EMPTY: &[Entry] = &[
-    ("Pilih", "V", Some(Action::Select)),
-    ("Geser", "H", Some(Action::Hand)),
-    ("Kalibrasi skala", "S", Some(Action::Calibrate)),
-    ("Deteksi skala", "", Some(Action::DetectScale)),
-    ("Cari simbol", "", Some(Action::FindSymbol)),
+const TAKEOFF_EMPTY: &[Row] = &[
+    Row::Icons(&[
+        (Icon::Select, "Pilih (V)", Action::Select),
+        (Icon::Hand, "Geser (H)", Action::Hand),
+        (Icon::ZoomArea, "Zoom area", Action::ZoomArea),
+    ]),
+    Row::Sep,
+    Row::Item(Icon::Scale, "Kalibrasi skala", "S", Some(Action::Calibrate)),
+    Row::Item(Icon::Ratio, "Deteksi skala", "", Some(Action::DetectScale)),
+    Row::Item(Icon::Search, "Cari simbol", "", Some(Action::FindSymbol)),
 ];
 
-const PROGRESS_EMPTY: &[Entry] = &[
-    ("Pilih", "V", Some(Action::Select)),
-    ("Geser", "H", Some(Action::Hand)),
-    ("Pilih semua", "", Some(Action::SelectMarks)),
-    ("Atur lembar dan tahap", "", Some(Action::SheetSetup)),
-    ("Tabel tahap", "", Some(Action::ProgressTable)),
+const PROGRESS_EMPTY: &[Row] = &[
+    Row::Icons(&[
+        (Icon::Select, "Pilih (V)", Action::Select),
+        (Icon::Hand, "Geser (H)", Action::Hand),
+        (Icon::ZoomArea, "Zoom area", Action::ZoomArea),
+    ]),
+    Row::Sep,
+    Row::Item(Icon::Select, "Pilih semua", "", Some(Action::SelectMarks)),
+    Row::Item(
+        Icon::StageTable,
+        "Atur lembar dan tahap",
+        "",
+        Some(Action::SheetSetup),
+    ),
+    Row::Item(Icon::Report, "Tabel tahap", "", Some(Action::ProgressTable)),
 ];
 
-const EDIT: &[Entry] = &[
-    ("Sorot", "", Some(Action::Highlight)),
-    ("Garis bawah", "", Some(Action::Underline)),
-    ("Coret", "", Some(Action::Strike)),
-    ("Catatan", "", Some(Action::MarkNote)),
-    ("Tambah teks", "", Some(Action::InsertText)),
-    ("Tambahkan tautan", "", Some(Action::InsertLink)),
+const EDIT: &[Row] = &[
+    Row::Icons(ICONS_PAGE),
+    Row::Sep,
+    Row::Item(Icon::Highlight, "Sorot", "", Some(Action::Highlight)),
+    Row::Item(Icon::Underline, "Garis bawah", "", Some(Action::Underline)),
+    Row::Item(Icon::Strike, "Coret", "", Some(Action::Strike)),
+    Row::Sep,
+    Row::Item(Icon::Note, "Catatan", "", Some(Action::MarkNote)),
+    Row::Item(Icon::Text, "Tambah teks", "", Some(Action::InsertText)),
+    Row::Item(Icon::Pin, "Tambahkan tautan", "", Some(Action::InsertLink)),
 ];
 
 impl Viewer {
@@ -69,15 +193,7 @@ impl Viewer {
         }
         let mut chosen: Option<Option<Action>> = None;
         response.context_menu(|ui| {
-            for (label, shortcut, action) in entries {
-                if ui
-                    .add(Button::new(*label).shortcut_text(*shortcut))
-                    .clicked()
-                {
-                    chosen = Some(*action);
-                    ui.close();
-                }
-            }
+            chosen = show_rows(ui, entries);
         });
         match chosen {
             Some(Some(action)) => self.run(ctx, action),
@@ -92,19 +208,11 @@ impl Viewer {
         &mut self,
         ctx: &egui::Context,
         response: &egui::Response,
-        entries: &[Entry],
+        entries: &[Row],
     ) {
         let mut chosen = None;
         response.context_menu(|ui| {
-            for (label, shortcut, action) in entries {
-                if ui
-                    .add(Button::new(*label).shortcut_text(*shortcut))
-                    .clicked()
-                {
-                    chosen = *action;
-                    ui.close();
-                }
-            }
+            chosen = show_rows(ui, entries).flatten();
         });
         if let Some(action) = chosen {
             self.run(ctx, action);
@@ -136,26 +244,33 @@ impl Viewer {
             return;
         };
         let mut pick = None;
+        let rows = [
+            Row::Item(Icon::Duplicate, "Duplikat", "Ctrl D", None),
+            Row::Item(Icon::Extract, "Salin ke halaman", "", None),
+            Row::Item(
+                Icon::Deduct,
+                if m.deduct {
+                    "Jadikan tambahan"
+                } else {
+                    "Jadikan deduct"
+                },
+                "D",
+                None,
+            ),
+            Row::Item(
+                Icon::Lock,
+                if item.locked { "Buka kunci" } else { "Kunci" },
+                "",
+                None,
+            ),
+            Row::Item(Icon::Gear, "Properti", "", None),
+            Row::Item(Icon::Delete, "Hapus", "Del", None),
+        ];
         response.context_menu(|ui| {
-            for (n, label, shortcut) in [
-                (0, "Duplikat", "Ctrl D"),
-                (1, "Salin ke halaman", ""),
-                (
-                    2,
-                    if m.deduct {
-                        "Jadikan tambahan"
-                    } else {
-                        "Jadikan deduct"
-                    },
-                    "D",
-                ),
-                (3, if item.locked { "Buka kunci" } else { "Kunci" }, ""),
-                (4, "Properti", ""),
-                (5, "Hapus", "Del"),
-            ] {
-                if ui.add(Button::new(label).shortcut_text(shortcut)).clicked() {
+            // baris tanpa Action: pilihan dikenali dari urutan
+            for (n, row) in rows.iter().enumerate() {
+                if show_rows(ui, std::slice::from_ref(row)).is_some() {
                     pick = Some(n);
-                    ui.close();
                 }
             }
         });
@@ -198,7 +313,8 @@ mod tests {
 
     #[test]
     fn menus_follow_design_lists() {
-        assert_eq!(READ.len(), 7);
-        assert_eq!(EDIT.len(), 6);
+        let items = |rows: &[Row]| rows.iter().filter(|r| matches!(r, Row::Item(..))).count();
+        assert_eq!(items(READ), 6); // Pilih teks pindah ke baris ikon
+        assert_eq!(items(EDIT), 6);
     }
 }
