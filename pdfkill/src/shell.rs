@@ -834,7 +834,7 @@ impl Viewer {
                             self.zoom_around(Vec2::ZERO, ZOOM_STEP);
                         }
                         if self.mode == Mode::Engineering {
-                            ui.separator();
+                            // desain "Pil zoom": hanya satu pemisah, sesudah nomor halaman
                             if icons::button(ui, Icon::Extents, "Pas lembar (Ctrl+0)", false, true)
                                 .clicked()
                             {
