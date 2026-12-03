@@ -1374,7 +1374,8 @@ impl Viewer {
 
     pub(crate) fn set_tool(&mut self, tool: Tool) {
         // Alat ukur milik Takeoff, alat tandai milik Progres.
-        if tool.places_points() {
+        // Alat tab Otomatis tetap di tab itu; hasilnya saja yang masuk panel Takeoff.
+        if tool.places_points() && !matches!(tool, Tool::Find | Tool::Rectify) {
             self.ribbon.other = None;
         }
         match tool {

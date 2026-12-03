@@ -2630,3 +2630,19 @@ fn foto_pita() {
             .unwrap();
     }
 }
+
+/// Memilih Cari simbol dari tab Otomatis tidak melempar pita kembali ke tab Takeoff.
+#[test]
+fn auto_tab_stays_when_picking_find_symbol() {
+    use crate::ribbon::Tab;
+    let mut app = engineering();
+    app.get_all_by_label("Otomatis")
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("tab pita")
+        .click();
+    app.run_steps(3);
+    assert_eq!(viewer(&app).ribbon_tab(), Tab::Auto);
+    click(&mut app, "Cari simbol");
+    assert_eq!(viewer(&app).drawing.tool, Tool::Find);
+    assert_eq!(viewer(&app).ribbon_tab(), Tab::Auto, "pita tetap Otomatis");
+}
