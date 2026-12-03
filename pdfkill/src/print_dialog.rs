@@ -92,6 +92,15 @@ impl Viewer {
         }
     }
 
+    /// Pilih tab opsi dialog Cetak (untuk foto uji).
+    #[cfg(test)]
+    pub(crate) fn print_tab(&mut self, tab: usize) {
+        if let Some(crate::app_extra::AppForm::Print(form)) = &mut self.app_form {
+            form.tab = tab;
+            form.per_sheet = 2;
+        }
+    }
+
     /// Isian cetak awal; `None` bila belum ada dokumen.
     fn default_print_form(&self) -> Option<PrintForm> {
         let project = self.project.as_ref()?;

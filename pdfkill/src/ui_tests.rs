@@ -2480,3 +2480,37 @@ fn foto_awal() {
             .unwrap();
     }
 }
+
+/// Foto dialog Cetak: empat tab, terang dan gelap, 1440 x 900 dan 1366 x 768.
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_cetak() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    for (size, tag) in [
+        (egui::vec2(1440.0, 900.0), "besar"),
+        (egui::vec2(1366.0, 768.0), "kecil"),
+    ] {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            for tab in 0..4 {
+                if tag == "kecil" && tab > 0 && theme == egui::Theme::Dark {
+                    continue;
+                }
+                let mut app = engineering();
+                app.set_size(size);
+                app.ctx.set_theme(theme);
+                viewer_mut(&mut app).open_print();
+                viewer_mut(&mut app).print_tab(tab);
+                for _ in 0..40 {
+                    std::thread::sleep(Duration::from_millis(30));
+                    app.step();
+                }
+                let tone = format!("{theme:?}").to_lowercase();
+                app.render()
+                    .expect("render")
+                    .save(folder.join(format!("cetak-{tag}-{tone}-{tab}.png")))
+                    .unwrap();
+            }
+        }
+    }
+}
