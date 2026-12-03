@@ -477,6 +477,52 @@ pub const COMMANDS: &[Command] = &[
         params: &[PAGE],
     },
     Command {
+        id: "print.list",
+        help: "Daftar printer terpasang dan printer bawaan",
+        params: &[],
+    },
+    Command {
+        id: "print.send",
+        help: "Cetak dokumen ke printer (atau ke berkas bila output diisi, untuk printer Print to PDF). Menunggu sampai selesai",
+        params: &[
+            ("printer", "string", false, "Nama printer; kosong = bawaan"),
+            ("pages", "string", false, "Mis. 1-3, 5; kosong = semua"),
+            (
+                "paper",
+                "string",
+                false,
+                "default, a4, a3, a2, letter, legal",
+            ),
+            ("orient", "string", false, "auto, portrait, landscape"),
+            ("color", "string", false, "color, gray, bw"),
+            ("dpi", "integer", false, "150, 300, atau 600"),
+            ("duplex", "string", false, "off, long, short"),
+            ("scale", "string", false, "fit, actual, atau persen 10-400"),
+            ("margin_mm", "number", false, "Margin tambahan 0-50 mm"),
+            (
+                "center",
+                "boolean",
+                false,
+                "Tengahkan halaman (bawaan true)",
+            ),
+            ("per_sheet", "integer", false, "Halaman per lembar: 1, 2, 4"),
+            ("copies", "integer", false, "Salinan 1-99"),
+            ("collate", "boolean", false, "Susun per set (bawaan true)"),
+            (
+                "content",
+                "array",
+                false,
+                "Ikut tercetak: markup, takeoff, progress, test, legend, stamp",
+            ),
+            (
+                "output",
+                "string",
+                false,
+                "Path berkas keluaran (printer Print to PDF)",
+            ),
+        ],
+    },
+    Command {
         id: "scale.detect",
         help: "Baca skala cetak (SKALA 1:100) dari teks PDF semua halaman. apply=true menyetel skala halaman yang pasti (bisa diurungkan); tanpa itu hanya usulan",
         params: &[("apply", "boolean", false, "Terapkan hasil yang pasti")],
@@ -559,6 +605,8 @@ fn changes(id: &str) -> bool {
     !matches!(
         id,
         "app.state"
+            | "print.list"
+            | "print.send"
             | "takeoff.summary"
             | "takeoff.measures"
             | "markup.list"
@@ -749,6 +797,11 @@ impl Viewer {
                     "unused_tags": unused,
                 }))
             }
+            "print.list" => {
+                let (printers, default) = crate::print::printers();
+                Ok(json!({ "printers": printers, "default": default }))
+            }
+            "print.send" => self.command_print(params.0),
             "scale.detect" => {
                 let pdf = self
                     .project

@@ -22,6 +22,8 @@ pub enum Size {
     Medium,
     /// Dialog berisi tabel.
     Table,
+    /// Pratinjau besar di kiri dan opsi di kanan (Cetak).
+    Wide,
 }
 
 impl Size {
@@ -30,6 +32,7 @@ impl Size {
             Size::Small => 380.0,
             Size::Medium => 440.0,
             Size::Table => 624.0,
+            Size::Wide => 960.0,
         }
     }
 }
@@ -66,7 +69,11 @@ pub fn show<T>(
         .backdrop_color(color(t.scrim))
         .show(ctx, |ui| {
             // Lebar desain sudah termasuk jarak dalam dan garis tepi.
-            ui.set_width(size.width() - 2.0 * (pad + 1.0));
+            // Jendela sempit (minimum 900): dialog lebar menyesuaikan.
+            let width = size
+                .width()
+                .min(ctx.content_rect().width() - 2.0 * tokens::SPACE_4);
+            ui.set_width(width - 2.0 * (pad + 1.0));
             ui.spacing_mut().item_spacing = vec2(tokens::SPACE_2, tokens::SPACE_2);
             ui.spacing_mut().interact_size.y = tokens::CONTROL_MD;
             ui.label(RichText::new(title).font(theme::strong(tokens::FONT_HEADING)));

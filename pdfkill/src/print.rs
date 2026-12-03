@@ -32,6 +32,65 @@ pub enum Paper {
     Default,
     A4,
     A3,
+    A2,
+    Letter,
+    Legal,
+}
+
+impl Paper {
+    pub const ALL: [(Paper, &'static str); 6] = [
+        (Paper::Default, "Bawaan printer"),
+        (Paper::A4, "A4"),
+        (Paper::A3, "A3"),
+        (Paper::A2, "A2"),
+        (Paper::Letter, "Letter"),
+        (Paper::Legal, "Legal"),
+    ];
+}
+
+/// Cara warna dikirim ke printer.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ColorMode {
+    Color,
+    /// Skala abu-abu (luminans).
+    Gray,
+    /// Hitam putih murni: yang lebih gelap dari ambang jadi hitam (gambar teknik).
+    BlackWhite,
+}
+
+impl ColorMode {
+    /// Ubah satu piksel RGB sesuai mode.
+    pub fn apply(self, [r, g, b]: [u8; 3]) -> [u8; 3] {
+        let luma = ((u16::from(r) * 30 + u16::from(g) * 59 + u16::from(b) * 11) / 100) as u8;
+        match self {
+            ColorMode::Color => [r, g, b],
+            ColorMode::Gray => [luma; 3],
+            ColorMode::BlackWhite => [if luma < 220 { 0 } else { 255 }; 3],
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Orient {
+    /// Mengikuti bentuk halaman.
+    Auto,
+    Portrait,
+    Landscape,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Duplex {
+    Off,
+    LongEdge,
+    ShortEdge,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Scale {
+    Fit,
+    Actual,
+    /// Persen dari ukuran asli (10 sampai 400).
+    Percent(u16),
 }
 
 pub struct Job {
@@ -40,12 +99,35 @@ pub struct Job {
     /// Indeks halaman mulai 0.
     pub pages: Vec<usize>,
     pub paper: Paper,
-    /// Pas ke kertas; bila tidak, ukuran asli (100%).
-    pub fit: bool,
-    pub color: bool,
+    pub orient: Orient,
+    pub scale: Scale,
+    pub color: ColorMode,
+    /// Resolusi tertinggi pada render halaman (dpi).
+    pub dpi: u16,
+    pub duplex: Duplex,
     pub copies: u16,
+    /// Salinan disusun per set (1,2,3, 1,2,3) bukan per halaman.
+    pub collate: bool,
+    /// Margin tambahan di dalam area cetak printer (mm).
+    pub margin_mm: f32,
+    /// Tengahkan halaman di kertas; bila tidak, rapat ke kiri atas.
+    pub center: bool,
+    /// Halaman per lembar kertas: 1, 2, atau 4.
+    pub per_sheet: u8,
     /// Tulis ke berkas, bukan ke printer (printer "Print to PDF"); untuk pengujian.
     pub output: Option<PathBuf>,
+}
+
+impl Job {
+    /// Susunan kotak (kolom, baris) untuk `per_sheet` pada lembar berarah tertentu.
+    pub fn grid(per_sheet: u8, landscape: bool) -> (usize, usize) {
+        match per_sheet {
+            2 if landscape => (2, 1),
+            2 => (1, 2),
+            4 => (2, 2),
+            _ => (1, 1),
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -57,7 +139,7 @@ mod gdi {
     use windows_sys::Win32::Graphics::Printing::*;
     use windows_sys::Win32::Storage::Xps::*;
 
-    use super::{Job, Paper};
+    use super::{ColorMode, Duplex, Job, Orient, Paper, Scale};
     use crate::background::Progress;
 
     fn wide(text: &str) -> Vec<u16> {
@@ -184,16 +266,26 @@ mod gdi {
         Ok(context)
     }
 
-    /// Isi kertas, salinan, warna, dan arah kertas pada DEVMODE.
+    /// Isi kertas, salinan, warna, arah, dan dua sisi pada DEVMODE.
     fn apply(context: &mut Context, job: &Job, landscape: bool) {
         // SAFETY: devmode berisi DEVMODEW lengkap dari DocumentPropertiesW.
         let mode = unsafe { &mut *context.mode() };
-        mode.dmFields |= DM_COPIES | DM_COLOR | DM_ORIENTATION;
+        mode.dmFields |= DM_COPIES | DM_COLOR | DM_ORIENTATION | DM_DUPLEX | DM_COLLATE;
         mode.Anonymous1.Anonymous1.dmCopies = i16::try_from(job.copies.max(1)).unwrap_or(1);
-        mode.dmColor = if job.color {
+        mode.dmCollate = if job.collate {
+            DMCOLLATE_TRUE
+        } else {
+            DMCOLLATE_FALSE
+        };
+        mode.dmColor = if job.color == ColorMode::Color {
             DMCOLOR_COLOR
         } else {
             DMCOLOR_MONOCHROME
+        };
+        mode.dmDuplex = match job.duplex {
+            Duplex::Off => DMDUP_SIMPLEX,
+            Duplex::LongEdge => DMDUP_VERTICAL,
+            Duplex::ShortEdge => DMDUP_HORIZONTAL,
         };
         mode.Anonymous1.Anonymous1.dmOrientation = if landscape {
             DMORIENT_LANDSCAPE
@@ -203,6 +295,9 @@ mod gdi {
         let paper = match job.paper {
             Paper::A4 => Some(DMPAPER_A4),
             Paper::A3 => Some(DMPAPER_A3),
+            Paper::A2 => Some(DMPAPER_A2),
+            Paper::Letter => Some(DMPAPER_LETTER),
+            Paper::Legal => Some(DMPAPER_LEGAL),
             Paper::Default => None,
         };
         if let Some(paper) = paper {
@@ -226,62 +321,110 @@ mod gdi {
         if unsafe { StartDocW(context.hdc, &doc) } <= 0 {
             return Err("Printer menolak pekerjaan cetak".into());
         }
-        for &page in &job.pages {
+        for group in job.pages.chunks(usize::from(job.per_sheet.clamp(1, 4))) {
             if progress.cancelled() {
                 unsafe { AbortDoc(context.hdc) };
                 return Err("Dibatalkan".into());
             }
-            if let Err(error) = print_page(&mut context, job, page) {
+            if let Err(error) = print_sheet(&mut context, job, group, progress) {
                 unsafe { AbortDoc(context.hdc) };
                 return Err(error);
             }
-            progress.step();
         }
         unsafe { EndDoc(context.hdc) };
         Ok(())
     }
 
-    fn print_page(context: &mut Context, job: &Job, page: usize) -> Result<(), String> {
-        const MAX_DPI: f32 = 300.0;
-        // Ukuran halaman menentukan arah kertas; ResetDC wajib di luar StartPage.
-        let (pic, scale_px_per_pt, dest) = {
+    /// Satu lembar kertas berisi 1, 2, atau 4 halaman.
+    fn print_sheet(
+        context: &mut Context,
+        job: &Job,
+        group: &[usize],
+        progress: &Progress,
+    ) -> Result<(), String> {
+        let first = page_size(&job.pdf, group[0])?;
+        let landscape = match job.orient {
+            Orient::Auto => first.0 > first.1,
+            Orient::Portrait => false,
+            Orient::Landscape => true,
+        };
+        // ResetDC wajib di luar StartPage.
+        apply(context, job, landscape);
+        unsafe { ResetDCW(context.hdc, context.mode()) };
+        let caps = |i| unsafe { GetDeviceCaps(context.hdc, i) } as f32;
+        let (area_w, area_h) = (caps(HORZRES as i32), caps(VERTRES as i32));
+        let dpi = caps(LOGPIXELSX as i32).max(1.0);
+        let margin = (job.margin_mm / 25.4 * dpi).max(0.0);
+        let (inner_w, inner_h) = (
+            (area_w - 2.0 * margin).max(1.0),
+            (area_h - 2.0 * margin).max(1.0),
+        );
+        let (cols, rows) = Job::grid(job.per_sheet, landscape);
+        let (cell_w, cell_h) = (inner_w / cols as f32, inner_h / rows as f32);
+        // Semua halaman dirender dulu; StartPage baru dipanggil setelah semuanya siap.
+        let mut placed = Vec::new();
+        for (n, &page) in group.iter().enumerate() {
             let size = page_size(&job.pdf, page)?;
-            apply(context, job, size.0 > size.1);
-            unsafe { ResetDCW(context.hdc, context.mode()) };
-            let caps = |i| unsafe { GetDeviceCaps(context.hdc, i) } as f32;
-            let (area_w, area_h) = (caps(HORZRES as i32), caps(VERTRES as i32));
-            let dpi = caps(LOGPIXELSX as i32).max(1.0);
-            let fit = (area_w / size.0).min(area_h / size.1);
-            let scale = if job.fit { fit } else { dpi / 72.0 };
-            let render_scale = scale.min(MAX_DPI / 72.0);
+            let fit = (cell_w / size.0).min(cell_h / size.1);
+            let scale = match job.scale {
+                Scale::Fit => fit,
+                Scale::Actual => dpi / 72.0,
+                Scale::Percent(p) => dpi / 72.0 * f32::from(p) / 100.0,
+            };
+            // Sisi terpanjang dibatasi 9000 px agar memori tidak jebol pada kertas besar.
+            let render_scale = scale
+                .min(f32::from(job.dpi) / 72.0)
+                .min(9000.0 / size.0.max(size.1));
             let (pic, _) =
                 crate::render::page_to_pic_with(job.pdf.clone(), page, |_, _| render_scale)?;
-            let (dw, dh) = ((size.0 * scale) as i32, (size.1 * scale) as i32);
-            let (x, y) = (
-                ((area_w as i32 - dw) / 2).max(0),
-                ((area_h as i32 - dh) / 2).max(0),
+            let (dw, dh) = (size.0 * scale, size.1 * scale);
+            let (col, row) = (n % cols, n / cols);
+            let (cx, cy) = (margin + col as f32 * cell_w, margin + row as f32 * cell_h);
+            let (x, y) = if job.center {
+                (
+                    cx + (cell_w - dw).max(0.0) / 2.0,
+                    cy + (cell_h - dh).max(0.0) / 2.0,
+                )
+            } else {
+                (cx, cy)
+            };
+            let cell = (
+                cx as i32,
+                cy as i32,
+                (cx + cell_w) as i32,
+                (cy + cell_h) as i32,
             );
-            (
-                pic,
-                render_scale,
-                (x, y, dw.min(area_w as i32), dh.min(area_h as i32)),
-            )
-        };
-        let _ = scale_px_per_pt;
+            placed.push((pic, (x as i32, y as i32, dw as i32, dh as i32), cell));
+        }
+        unsafe {
+            if StartPage(context.hdc) <= 0 {
+                return Err("Printer menolak halaman".into());
+            }
+            SetStretchBltMode(context.hdc, HALFTONE);
+        }
+        for (pic, dest, cell) in &placed {
+            draw_pic(context, job.color, pic, *dest, *cell);
+            progress.step();
+        }
+        unsafe { EndPage(context.hdc) };
+        Ok(())
+    }
+
+    /// Gambar `pic` ke `dest` (x, y, lebar, tinggi), dipotong pada `cell`.
+    fn draw_pic(
+        context: &mut Context,
+        color: ColorMode,
+        pic: &crate::ocr::Pic,
+        dest: (i32, i32, i32, i32),
+        cell: (i32, i32, i32, i32),
+    ) {
         let (w, h) = (pic.w as i32, pic.h as i32);
         // DIB 24 bit: BGR, baris dibulatkan ke 4 byte, dari atas ke bawah (tinggi negatif).
         let stride = (pic.w * 3).div_ceil(4) * 4;
         let mut bits = vec![0u8; stride * pic.h];
         for (row, src) in pic.data.chunks_exact(pic.w * 3).enumerate() {
             for (x, p) in src.as_chunks::<3>().0.iter().enumerate() {
-                let (r, g, b) = (p[0], p[1], p[2]);
-                let (r, g, b) = if job.color {
-                    (r, g, b)
-                } else {
-                    let l =
-                        ((u16::from(r) * 30 + u16::from(g) * 59 + u16::from(b) * 11) / 100) as u8;
-                    (l, l, l)
-                };
+                let [r, g, b] = color.apply([p[0], p[1], p[2]]);
                 let at = row * stride + x * 3;
                 bits[at..at + 3].copy_from_slice(&[b, g, r]);
             }
@@ -309,10 +452,8 @@ mod gdi {
         };
         // SAFETY: `bits` dan `info` hidup selama panggilan; ukuran sesuai header.
         unsafe {
-            if StartPage(context.hdc) <= 0 {
-                return Err("Printer menolak halaman".into());
-            }
-            SetStretchBltMode(context.hdc, HALFTONE);
+            SaveDC(context.hdc);
+            IntersectClipRect(context.hdc, cell.0, cell.1, cell.2, cell.3);
             StretchDIBits(
                 context.hdc,
                 dest.0,
@@ -328,9 +469,8 @@ mod gdi {
                 DIB_RGB_COLORS,
                 SRCCOPY,
             );
-            EndPage(context.hdc);
+            RestoreDC(context.hdc, -1);
         }
-        Ok(())
     }
 
     fn page_size(pdf: &std::sync::Arc<Vec<u8>>, index: usize) -> Result<(f32, f32), String> {
@@ -373,6 +513,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn color_modes_and_grid() {
+        assert_eq!(ColorMode::Gray.apply([255, 0, 0]), [76; 3]);
+        assert_eq!(ColorMode::BlackWhite.apply([200, 200, 200]), [0; 3]);
+        assert_eq!(ColorMode::BlackWhite.apply([250, 250, 250]), [255; 3]);
+        assert_eq!(ColorMode::Color.apply([1, 2, 3]), [1, 2, 3]);
+        assert_eq!(Job::grid(2, true), (2, 1));
+        assert_eq!(Job::grid(2, false), (1, 2));
+        assert_eq!(Job::grid(4, false), (2, 2));
+        assert_eq!(Job::grid(1, true), (1, 1));
+    }
+
+    #[test]
     fn page_ranges() {
         assert_eq!(parse_pages("", 4).unwrap(), [0, 1, 2, 3]);
         assert_eq!(parse_pages("1-2, 4", 4).unwrap(), [0, 1, 3]);
@@ -394,9 +546,16 @@ mod tests {
             pdf: Arc::new(std::fs::read(path).unwrap()),
             pages: vec![0],
             paper: Paper::A4,
-            fit: true,
-            color: true,
+            orient: Orient::Auto,
+            scale: Scale::Fit,
+            color: ColorMode::Color,
+            dpi: 300,
+            duplex: Duplex::Off,
             copies: 1,
+            collate: false,
+            margin_mm: 0.0,
+            center: true,
+            per_sheet: 1,
             output: Some(out.clone()),
         };
         print(&job, &crate::background::Progress::default()).unwrap();
@@ -408,5 +567,34 @@ mod tests {
         let ink = pic.data.iter().filter(|v| **v < 200).count();
         eprintln!("hasil: {}x{} px, tinta {ink}, skala {scale}", pic.w, pic.h);
         assert!(ink > 1000, "halaman hasil cetak kosong");
+    }
+
+    /// Dua halaman per lembar, hitam putih, dua sisi, margin: `PDFKILL_PRINT_PDF` (minimal 2 halaman).
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn prints_two_up_black_white() {
+        let path = std::env::var("PDFKILL_PRINT_PDF").expect("set PDFKILL_PRINT_PDF");
+        let out = std::env::temp_dir().join("pdfkill-cetak-2up.pdf");
+        let _ = std::fs::remove_file(&out);
+        let job = Job {
+            printer: "Microsoft Print to PDF".into(),
+            pdf: Arc::new(std::fs::read(path).unwrap()),
+            pages: vec![0, 1],
+            paper: Paper::A3,
+            orient: Orient::Landscape,
+            scale: Scale::Percent(80),
+            color: ColorMode::BlackWhite,
+            dpi: 150,
+            duplex: Duplex::LongEdge,
+            copies: 1,
+            collate: true,
+            margin_mm: 10.0,
+            center: true,
+            per_sheet: 2,
+            output: Some(out.clone()),
+        };
+        print(&job, &crate::background::Progress::default()).unwrap();
+        assert!(std::fs::metadata(&out).unwrap().len() > 1000);
     }
 }
