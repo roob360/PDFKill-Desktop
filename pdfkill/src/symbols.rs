@@ -312,6 +312,12 @@ pub fn find_matches(
         .collect())
 }
 
+/// Sisi terpanjang render awal (piksel) dan batas render ulang untuk simbol kecil.
+const BASE_SIDE: f32 = 3000.0;
+const MAX_SIDE: f32 = 6000.0;
+/// Contoh yang lebih kecil dari ini (piksel) memicu render ulang lebih tajam.
+const MIN_TEMPLATE: usize = 28;
+
 impl crate::viewer::Viewer {
     /// Cari semua simbol serupa kotak contoh (titik halaman) di halaman itu, di utas lain.
     pub(crate) fn run_find(&mut self, ctx: &eframe::egui::Context) {
@@ -326,12 +332,25 @@ impl crate::viewer::Viewer {
         let (slot, ctx) = (self.find_slot.clone(), ctx.clone());
         self.start_task(move || {
             crate::background::Task::spawn("Mencari simbol serupa", 100, ctx, move |progress| {
-                let (pic, scale) = crate::render::page_to_pic_with(pdf, page, |w, h| 2400.0 / w.max(h))?;
-                let img = Img { gray: crate::deskew::gray(&pic.data), w: pic.w, h: pic.h };
-                let s = f64::from(scale);
-                let (x0, x1) = (a[0].min(b[0]) * s, a[0].max(b[0]) * s);
-                let (y0, y1) = (a[1].min(b[1]) * s, a[1].max(b[1]) * s);
-                let template = img.crop(x0.floor() as usize, y0.floor() as usize, x1.ceil() as usize, y1.ceil() as usize);
+                // Simbol kecil: render ulang lebih tajam supaya contoh cukup besar untuk dicocokkan.
+                let mut side = BASE_SIDE;
+                let (mut pic, mut scale) = crate::render::page_to_pic_with(pdf.clone(), page, |w, h| side / w.max(h))?;
+                let mut s = f64::from(scale);
+                let grab = |pic: &crate::ocr::Pic, s: f64| {
+                    let img = Img { gray: crate::deskew::gray(&pic.data), w: pic.w, h: pic.h };
+                    let (x0, x1) = (a[0].min(b[0]) * s, a[0].max(b[0]) * s);
+                    let (y0, y1) = (a[1].min(b[1]) * s, a[1].max(b[1]) * s);
+                    let t = img.crop(x0.floor() as usize, y0.floor() as usize, x1.ceil() as usize, y1.ceil() as usize);
+                    (img, t)
+                };
+                let (mut img, mut template) = grab(&pic, s);
+                let small = template.w.min(template.h);
+                if small >= 2 && small < MIN_TEMPLATE {
+                    side = (side * MIN_TEMPLATE as f32 / small as f32).min(MAX_SIDE);
+                    (pic, scale) = crate::render::page_to_pic_with(pdf, page, |w, h| side / w.max(h))?;
+                    s = f64::from(scale);
+                    (img, template) = grab(&pic, s);
+                }
                 if template.w < 6 || template.h < 6 {
                     return Err("Kotak contoh terlalu kecil. Perbesar tampilan lalu tarik kotak di sekitar satu elemen.".into());
                 }
