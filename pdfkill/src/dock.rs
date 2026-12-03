@@ -533,7 +533,10 @@ impl Viewer {
             Action::TurnView => self.turn_view(),
             Action::Print => self.open_print(),
             Action::Layers => self.open_layers(),
-            Action::FindSymbol => self.set_tool(Active::Find),
+            Action::FindSymbol => {
+                self.set_tool(Active::Find);
+                self.begin_find();
+            }
             Action::Slope => self.set_tool(Active::Slope),
             Action::Rectify => self.set_tool(Active::Rectify),
             Action::Room => self.set_tool(Active::Room),

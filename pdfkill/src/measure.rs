@@ -144,7 +144,7 @@ impl Tool {
                 "Klik satu titik di gambar LAMA, lalu titik yang sama di gambar BARU; pasangan kedua (opsional) menghitung skala dan putaran"
             }
             Tool::Slope => "Klik dua titik, lalu isi elevasinya",
-            Tool::Find => "Klik dua sudut kotak yang pas di sekitar SATU simbol contoh",
+            Tool::Find => "Tarik kotak: area yang dipindai, lalu satu simbol contoh",
             Tool::Rectify => {
                 "Klik empat sudut persegi panjang: kiri atas, kanan atas, kanan bawah, kiri bawah"
             }
@@ -698,7 +698,7 @@ impl Viewer {
         } else if tool == Tool::Find {
             let (a, b) = (self.drawing.points[0], self.drawing.points[1]);
             self.drawing.points.clear();
-            self.find_request = Some((page, a, b));
+            self.find_request = Some((page, a, b, None));
         } else if tool == Tool::Rectify {
             let pts = [
                 self.drawing.points[0],

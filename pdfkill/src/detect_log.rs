@@ -92,7 +92,6 @@ pub struct Log {
 
 /// Hasil satu pencarian dari utas latar.
 pub struct Outcome {
-    pub centers: Vec<[f64; 2]>,
     pub run: Run,
 }
 
@@ -325,7 +324,7 @@ impl Viewer {
             .collect()
     }
 
-    fn start_learning(&mut self, ctx: &egui::Context) {
+    pub(crate) fn start_learning(&mut self, ctx: &egui::Context) {
         let evaluated = self.evaluated();
         let Some(project) = &self.project else {
             return;

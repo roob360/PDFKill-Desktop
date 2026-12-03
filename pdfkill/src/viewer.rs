@@ -118,6 +118,9 @@ struct Tile {
     error: Option<String>,
 }
 
+/// Halaman, dua sudut kotak contoh, area pindai.
+pub(crate) type FindRequest = (usize, [f64; 2], [f64; 2], Option<[f64; 4]>);
+
 pub struct Viewer {
     requests: Sender<Request>,
     replies: Receiver<Reply>,
@@ -166,7 +169,10 @@ pub struct Viewer {
     pub(crate) key_capture: Option<usize>,
     /// Ukuran revisi yang terbawa ke area berubah: (halaman, titik pertama). Hanya sesi ini.
     pub(crate) revision_flags: Vec<(usize, [f64; 2])>,
-    pub(crate) find_request: Option<(usize, [f64; 2], [f64; 2])>,
+    pub(crate) find_request: Option<FindRequest>,
+    pub(crate) find_flow: Option<crate::find_flow::FindFlow>,
+    /// Area pindai per halaman untuk alat Otomatis (sesi ini).
+    pub(crate) find_areas: std::collections::HashMap<usize, [f64; 4]>,
     pub(crate) tag_review: Option<crate::tag_view::TagReview>,
     pub(crate) tag_settings: crate::tag_view::TagSettings,
     pub(crate) tag_form: Option<crate::tag_view::TagForm>,
@@ -293,6 +299,8 @@ impl Viewer {
             key_capture: None,
             revision_flags: Vec::new(),
             find_request: None,
+            find_flow: None,
+            find_areas: Default::default(),
             tag_review: None,
             tag_settings: Default::default(),
             tag_form: None,
@@ -1080,6 +1088,7 @@ impl Viewer {
         };
         if !self.dialogs.any_open()
             && self.app_form.is_none()
+            && !self.find_input(ui, &response, &before)
             && !self.drag_input(ui, &response, &before)
             && !self.markup_input(ui, &response, &before)
             && !self.mapping_input(ui, &response, &before)
@@ -1240,6 +1249,7 @@ impl Viewer {
             self.draw_overlay(ui.ctx(), &painter, page, area);
         }
         self.draw_measures(ui, &painter, &response, &projection, first..=last);
+        self.draw_find(&painter, ui.ctx(), &projection);
         self.draw_markup(&painter, &projection, &(first..=last));
         self.draw_mapping(&painter, &projection, &(first..=last));
         self.draw_ocr(&painter, &projection, &(first..=last));
@@ -1339,6 +1349,8 @@ impl Viewer {
         self.lembar_dialog(&ctx);
         self.run_find(&ctx);
         self.take_find_result();
+        self.tick_find();
+        self.find_pill(&ctx);
         self.take_learn_result();
         self.tag_dialog(&ctx);
         self.answer_control(&ctx);

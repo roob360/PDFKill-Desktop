@@ -19,6 +19,7 @@ mod dock;
 mod earthwork;
 mod edit;
 mod extract;
+mod find_flow;
 mod grid;
 mod grid_view;
 mod history;

@@ -1,0 +1,536 @@
+//! Alur Cari simbol (desain: halaman "27 Alur Cari simbol"): tandai area, tarik kotak contoh,
+//! hasil sementara (hapus kelebihan dengan Del, tambah contoh), lalu terima. Koreksi tercatat
+//! lewat `detect_log` dan dipelajari otomatis.
+
+use std::collections::{BTreeSet, HashMap};
+
+use eframe::egui::{self, Align2, Color32, CursorIcon, Pos2, Rect, Stroke, StrokeKind, vec2};
+
+use crate::detect_log::{Found, Packed, Run};
+use crate::dialog::{self, Kind};
+use crate::measure::{Projection, Tool};
+use crate::takeoff::Point;
+use crate::theme::{color, palette, tokens};
+use crate::viewer::Viewer;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Stage {
+    /// Langkah 1: tarik kotak area yang dipindai.
+    Area,
+    /// Langkah 2: tarik kotak di sekitar satu simbol contoh.
+    Sample,
+    Searching,
+    /// Hasil sementara; belum menjadi titik hitung.
+    Review,
+    /// Tarik kotak di sekitar simbol yang terlewat; hasil lama tetap.
+    AddSample,
+}
+
+#[derive(Clone, Debug)]
+pub struct Hit {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub score: f64,
+}
+
+pub struct FindFlow {
+    pub page: usize,
+    pub stage: Stage,
+    pub hits: Vec<Hit>,
+    /// Indeks `hits` yang dihapus pengguna (dicatat sebagai salah).
+    pub gone: BTreeSet<usize>,
+    pub picked: BTreeSet<usize>,
+    /// Contoh pertama, dicatat di riwayat.
+    pub template: Option<Packed>,
+    drag: Option<(Point, Point)>,
+}
+
+impl FindFlow {
+    fn new(page: usize, has_area: bool) -> Self {
+        FindFlow {
+            page,
+            stage: if has_area { Stage::Sample } else { Stage::Area },
+            hits: Vec::new(),
+            gone: BTreeSet::new(),
+            picked: BTreeSet::new(),
+            template: None,
+            drag: None,
+        }
+    }
+
+    /// Gabungkan hasil baru; yang berimpit dengan hasil lama dibuang.
+    pub fn add_hits(&mut self, found: &[Found]) {
+        for f in found {
+            let near = |h: &Hit| (h.x - f.x).hypot(h.y - f.y) < (h.w.min(h.h) * 0.6).max(1.0);
+            if !self.hits.iter().any(near) {
+                self.hits.push(Hit {
+                    x: f.x,
+                    y: f.y,
+                    w: f.w,
+                    h: f.h,
+                    score: f.score,
+                });
+            }
+        }
+    }
+
+    pub fn kept(&self) -> usize {
+        self.hits.len() - self.gone.len()
+    }
+}
+
+fn normalized(a: Point, b: Point) -> [f64; 4] {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+    ]
+}
+
+impl Viewer {
+    /// Mulai alur (dari tombol Cari simbol).
+    pub(crate) fn begin_find(&mut self) {
+        let page = self.page_at(self.center.1);
+        let has_area = self.find_areas.contains_key(&page);
+        self.find_flow = Some(FindFlow::new(page, has_area));
+    }
+
+    pub(crate) fn cancel_find(&mut self) {
+        self.find_flow = None;
+        if self.drawing.tool == Tool::Find {
+            self.drawing.tool = Tool::Select;
+        }
+    }
+
+    /// Dipanggil tiap bingkai: menutup alur bila alat lain dipilih, dan memulihkan tahap
+    /// bila pencarian berhenti karena galat.
+    pub(crate) fn tick_find(&mut self) {
+        if self.find_flow.is_some() && self.drawing.tool != Tool::Find {
+            self.find_flow = None;
+        }
+        let idle = self.task.is_none() && self.find_request.is_none();
+        let empty = self.find_slot.lock().is_ok_and(|s| s.is_none());
+        if let Some(flow) = &mut self.find_flow
+            && flow.stage == Stage::Searching
+            && idle
+            && empty
+        {
+            flow.stage = if flow.hits.is_empty() {
+                Stage::Sample
+            } else {
+                Stage::Review
+            };
+        }
+    }
+
+    /// Tetikus dan papan ketik untuk alur. `true` bila seretan dipakai.
+    pub(crate) fn find_input(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        view: &Projection,
+    ) -> bool {
+        let Some(stage) = self.find_flow.as_ref().map(|f| f.stage) else {
+            return false;
+        };
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        }
+        let page = self.find_flow.as_ref().map_or(0, |f| f.page);
+        // Hapus hasil terpilih.
+        if stage == Stage::Review
+            && !ui.ctx().egui_wants_keyboard_input()
+            && ui.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace))
+            && let Some(flow) = &mut self.find_flow
+        {
+            let picked: Vec<usize> = flow.picked.iter().copied().collect();
+            flow.gone.extend(picked);
+            flow.picked.clear();
+        }
+        let wants_box = matches!(stage, Stage::Area | Stage::Sample | Stage::AddSample);
+        if wants_box {
+            if response.drag_started()
+                && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+                && let Some((on, p)) = self.locate(view, origin)
+                && on == page
+                && let Some(flow) = &mut self.find_flow
+            {
+                flow.drag = Some((p, p));
+            }
+            if let Some(pointer) = response.interact_pointer_pos()
+                && let Some((on, p)) = self.locate(view, pointer)
+                && on == page
+                && let Some(flow) = &mut self.find_flow
+                && let Some((a, _)) = flow.drag
+            {
+                flow.drag = Some((a, p));
+            }
+            if response.drag_stopped()
+                && let Some(flow) = &mut self.find_flow
+                && let Some((a, b)) = flow.drag.take()
+            {
+                let area = normalized(a, b);
+                if area[2] - area[0] >= 2.0 && area[3] - area[1] >= 2.0 {
+                    self.finish_find_box(page, a, b);
+                }
+            }
+            return true;
+        }
+        if stage == Stage::Review
+            && response.clicked()
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            self.click_hit(
+                view,
+                pointer,
+                ui.input(|i| i.modifiers.shift || i.modifiers.command),
+            );
+        }
+        false
+    }
+
+    /// Kotak selesai ditarik pada tahap yang menunggu kotak.
+    fn finish_find_box(&mut self, page: usize, a: Point, b: Point) {
+        let Some(stage) = self.find_flow.as_ref().map(|f| f.stage) else {
+            return;
+        };
+        match stage {
+            Stage::Area => {
+                self.find_areas.insert(page, normalized(a, b));
+                if let Some(flow) = &mut self.find_flow {
+                    flow.stage = Stage::Sample;
+                }
+            }
+            Stage::Sample | Stage::AddSample => {
+                let area = self.find_areas.get(&page).copied();
+                self.find_request = Some((page, a, b, area));
+                if let Some(flow) = &mut self.find_flow {
+                    flow.stage = Stage::Searching;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn click_hit(&mut self, view: &Projection, pointer: Pos2, add: bool) {
+        let Some(flow) = &self.find_flow else {
+            return;
+        };
+        let page = flow.page;
+        let box_of = |h: &Hit| {
+            Rect::from_two_pos(
+                self.to_screen(view, page, [h.x - h.w / 2.0, h.y - h.h / 2.0]),
+                self.to_screen(view, page, [h.x + h.w / 2.0, h.y + h.h / 2.0]),
+            )
+            .expand(4.0)
+        };
+        let hit = flow
+            .hits
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !flow.gone.contains(i))
+            .find(|(_, h)| box_of(h).contains(pointer))
+            .map(|(i, _)| i);
+        // Tanda × pada hasil terpilih menghapusnya.
+        let cross = flow.picked.iter().copied().find(|&i| {
+            let r = box_of(&flow.hits[i]);
+            Rect::from_center_size(r.right_top(), vec2(18.0, 18.0)).contains(pointer)
+        });
+        let Some(flow) = &mut self.find_flow else {
+            return;
+        };
+        if let Some(i) = cross {
+            flow.gone.insert(i);
+            flow.picked.remove(&i);
+        } else if let Some(i) = hit {
+            if !add {
+                flow.picked.clear();
+            }
+            if !flow.picked.remove(&i) {
+                flow.picked.insert(i);
+            }
+        } else if !add {
+            flow.picked.clear();
+        }
+    }
+
+    /// Area, kotak yang sedang ditarik, dan hasil sementara.
+    pub(crate) fn draw_find(
+        &self,
+        painter: &egui::Painter,
+        ctx: &egui::Context,
+        view: &Projection,
+    ) {
+        let Some(flow) = &self.find_flow else {
+            return;
+        };
+        let t = palette(ctx);
+        let accent = color(t.accent);
+        let rect_of = |a: Point, b: Point| {
+            Rect::from_two_pos(
+                self.to_screen(view, flow.page, a),
+                self.to_screen(view, flow.page, b),
+            )
+        };
+        if let Some(a) = self.find_areas.get(&flow.page) {
+            let r = rect_of([a[0], a[1]], [a[2], a[3]]);
+            painter.rect_filled(r, 2.0, accent.gamma_multiply(0.08));
+            painter.rect_stroke(r, 2.0, Stroke::new(1.5, accent), StrokeKind::Inside);
+        }
+        let orange = Color32::from_rgb(0xF5, 0x9E, 0x0B);
+        for (i, h) in flow.hits.iter().enumerate() {
+            if flow.gone.contains(&i) {
+                continue;
+            }
+            let r = rect_of(
+                [h.x - h.w / 2.0, h.y - h.h / 2.0],
+                [h.x + h.w / 2.0, h.y + h.h / 2.0],
+            )
+            .expand(3.0);
+            let picked = flow.picked.contains(&i);
+            painter.rect_filled(
+                r,
+                3.0,
+                orange.gamma_multiply(if picked { 0.35 } else { 0.15 }),
+            );
+            painter.rect_stroke(
+                r,
+                3.0,
+                Stroke::new(if picked { 2.5 } else { 1.5 }, orange),
+                StrokeKind::Outside,
+            );
+            if picked {
+                let c = r.right_top();
+                painter.circle_filled(c, 8.0, color(t.danger));
+                painter.text(
+                    c,
+                    Align2::CENTER_CENTER,
+                    "×",
+                    egui::FontId::proportional(13.0),
+                    Color32::WHITE,
+                );
+            }
+        }
+        if let Some((a, b)) = flow.drag {
+            let r = rect_of(a, b);
+            let tint = if flow.stage == Stage::Area {
+                accent
+            } else {
+                orange
+            };
+            painter.rect_filled(r, 2.0, tint.gamma_multiply(0.12));
+            painter.rect_stroke(r, 2.0, Stroke::new(1.5, tint), StrokeKind::Inside);
+        }
+    }
+
+    /// Bilah petunjuk dan tombol di bawah kanvas.
+    pub(crate) fn find_pill(&mut self, ctx: &egui::Context) {
+        let Some(stage) = self.find_flow.as_ref().map(|f| f.stage) else {
+            return;
+        };
+        let (kept, has_area) = self.find_flow.as_ref().map_or((0, false), |f| {
+            (f.kept(), self.find_areas.contains_key(&f.page))
+        });
+        let text = match stage {
+            Stage::Area => "Langkah 1 dari 3 · Tarik kotak area yang dipindai".to_owned(),
+            Stage::Sample if has_area => {
+                "Langkah 2 dari 3 · Tarik kotak di sekitar SATU simbol contoh".to_owned()
+            }
+            Stage::Sample => "Langkah 2 dari 3 · Seluruh halaman dipindai. Tarik kotak di sekitar SATU simbol contoh".to_owned(),
+            Stage::Searching => "Mencari simbol…".to_owned(),
+            Stage::Review if kept == 0 => "Tidak ada simbol ditemukan".to_owned(),
+            Stage::Review => format!("{kept} simbol ditemukan · klik kotak lalu Del untuk menghapus yang kelebihan"),
+            Stage::AddSample => "Tarik kotak di sekitar simbol yang terlewat".to_owned(),
+        };
+        let t = palette(ctx);
+        let at = egui::pos2(
+            self.focus_point(self.canvas_rect).x,
+            self.canvas_rect.bottom() - 64.0,
+        );
+        let (mut area, mut whole, mut accept, mut more, mut cancel, mut done) =
+            (false, false, false, false, false, false);
+        egui::Area::new(egui::Id::unique("pil-cari-simbol"))
+            .order(egui::Order::Middle)
+            .pivot(Align2::CENTER_BOTTOM)
+            .fixed_pos(at)
+            .show(ctx, |ui| {
+                crate::shell::floating(ui).show(ui, |ui| {
+                    ui.spacing_mut().interact_size.y = tokens::CONTROL_MD;
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(text).color(color(t.text)));
+                        match stage {
+                            Stage::Area => {
+                                whole = dialog::button(ui, Kind::Plain, "Seluruh halaman").clicked()
+                            }
+                            Stage::Sample => {
+                                area = dialog::button(ui, Kind::Plain, "Ubah area").clicked();
+                            }
+                            Stage::Review => {
+                                if kept > 0 {
+                                    accept = dialog::button(
+                                        ui,
+                                        Kind::Primary,
+                                        &format!("Terima {kept}"),
+                                    )
+                                    .clicked();
+                                }
+                                more = dialog::button(ui, Kind::Plain, "Tambah contoh").clicked();
+                                cancel = dialog::button(ui, Kind::Plain, "Batal").clicked();
+                            }
+                            Stage::AddSample => {
+                                done = dialog::button(ui, Kind::Plain, "Selesai").clicked()
+                            }
+                            Stage::Searching => {}
+                        }
+                    });
+                });
+            });
+        let Some(page) = self.find_flow.as_ref().map(|f| f.page) else {
+            return;
+        };
+        if whole {
+            self.find_areas.remove(&page);
+        }
+        if let Some(flow) = &mut self.find_flow {
+            if area {
+                flow.stage = Stage::Area;
+            }
+            if whole {
+                flow.stage = Stage::Sample;
+            }
+            if more {
+                flow.stage = Stage::AddSample;
+            }
+            if done {
+                flow.stage = Stage::Review;
+            }
+        }
+        if cancel {
+            self.cancel_find();
+        }
+        if accept {
+            self.accept_find(ctx);
+        }
+    }
+
+    /// Hasil sementara masuk dari utas pencarian.
+    pub(crate) fn take_find_result(&mut self) {
+        let Some((page, outcome)) = self.find_slot.lock().ok().and_then(|mut s| s.take()) else {
+            return;
+        };
+        let Some(flow) = &mut self.find_flow else {
+            return;
+        };
+        flow.page = page;
+        flow.add_hits(&outcome.run.found);
+        if flow.template.is_none() {
+            flow.template = outcome.run.template;
+        }
+        flow.stage = Stage::Review;
+        let n = flow.kept();
+        self.toast(format!("{n} simbol ditemukan; periksa lalu Terima"), false);
+    }
+
+    /// Terima: hasil yang tersisa jadi titik hitung; yang dihapus tercatat salah dan dipelajari.
+    fn accept_find(&mut self, ctx: &egui::Context) {
+        let Some(flow) = self.find_flow.take() else {
+            return;
+        };
+        let kept: Vec<&Hit> = flow
+            .hits
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !flow.gone.contains(i))
+            .map(|(_, h)| h)
+            .collect();
+        let removed = flow.gone.len();
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        let item = project.takeoff.add_item(crate::takeoff::Kind::Count);
+        let centers: Vec<Point> = kept.iter().map(|h| [h.x, h.y]).collect();
+        let added = project.takeoff.add_points(item, flow.page, centers);
+        // Ukuran tiap simbol dipakai Progres untuk kotak elemennya.
+        let boxes: HashMap<u64, [f64; 2]> = project
+            .takeoff
+            .data
+            .measures
+            .iter()
+            .rev()
+            .take(added)
+            .zip(kept.iter().rev())
+            .map(|(m, h)| {
+                (
+                    m.id,
+                    [(h.w * 10.0).round() / 10.0, (h.h * 10.0).round() / 10.0],
+                )
+            })
+            .collect();
+        for (id, size) in boxes {
+            project.takeoff.edit_measure(id, |m| {
+                m.extra.insert("box".into(), serde_json::json!(size));
+            });
+        }
+        let threshold = project
+            .takeoff
+            .detect_log()
+            .calib
+            .map_or(0.8, |c| c.threshold);
+        let run = Run {
+            date: String::new(),
+            item,
+            threshold,
+            template: flow.template.clone(),
+            // semua hasil, termasuk yang dihapus: pembanding dengan titik akhir = koreksi
+            found: flow
+                .hits
+                .iter()
+                .map(|h| Found {
+                    page: flow.page,
+                    x: h.x,
+                    y: h.y,
+                    w: h.w,
+                    h: h.h,
+                    score: (h.score * 1000.0).round() / 1000.0,
+                })
+                .collect(),
+        };
+        self.record_find(run);
+        self.cancel_find();
+        if removed > 0 {
+            self.start_learning(ctx);
+        }
+        self.toast(
+            format!("{added} simbol dihitung di \"Simbol\"; koreksi dicatat untuk belajar"),
+            true,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merges_overlapping_hits_and_counts_deleted() {
+        let f = |x: f64| Found {
+            page: 0,
+            x,
+            y: 10.0,
+            w: 8.0,
+            h: 8.0,
+            score: 0.9,
+        };
+        let mut flow = FindFlow::new(0, false);
+        assert_eq!(flow.stage, Stage::Area);
+        flow.add_hits(&[f(10.0), f(50.0)]);
+        flow.add_hits(&[f(11.0), f(90.0)]);
+        assert_eq!(flow.hits.len(), 3);
+        flow.gone.insert(1);
+        assert_eq!(flow.kept(), 2);
+        assert_eq!(FindFlow::new(0, true).stage, Stage::Sample);
+    }
+}
