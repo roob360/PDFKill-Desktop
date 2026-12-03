@@ -397,7 +397,7 @@ impl Viewer {
                     |ui| preview_panel(ui, ctx, form, shown),
                 );
                 ui.vertical(|ui| {
-                    ui.set_min_height(480.0);
+                    ui.set_min_height(530.0);
                     let tabs = [(0, "Umum"), (1, "Halaman"), (2, "Skala"), (3, "Isi")];
                     dialog::choices(ui, &mut form.tab, &tabs);
                     ui.add_space(tokens::SPACE_1);
