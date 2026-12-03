@@ -2604,3 +2604,29 @@ fn foto_klik_kanan() {
     app.run_steps(4);
     shot(&mut app, "menu-engineering");
 }
+
+/// Foto pita Engineering per tab, untuk dibandingkan dengan desain.
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_pita() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut app = engineering();
+    app.ctx.set_theme(egui::Theme::Light);
+    for tab in ["Takeoff", "Progres", "Uji", "Otomatis", "Markup", "Laporan"] {
+        // tab pita = yang paling atas; panel kanan juga punya "Takeoff" dan "Progres"
+        app.get_all_by_label(tab)
+            .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+            .expect("tab pita")
+            .click();
+        app.run_steps(3);
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        app.render()
+            .expect("render")
+            .save(folder.join(format!("pita-{tab}.png")))
+            .unwrap();
+    }
+}

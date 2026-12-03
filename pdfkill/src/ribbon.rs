@@ -509,30 +509,86 @@ fn groups(tab: Tab) -> Vec<Group> {
                 Vec::new(),
             ),
         ],
-        Tab::Auto => from_dock(Mode::Engineering, "Otomatis"),
-        Tab::Markup => {
-            let mut list = from_dock(Mode::Engineering, "Markup");
-            list.push(group(
-                "Atur",
-                Icon::Select,
+        // desain "Otomatis": Cari simbol besar; sisanya kecil, dua kolom
+        Tab::Auto => vec![
+            pointer_group(),
+            group(
+                "Simbol dan tag",
+                Icon::Pattern,
+                vec![item(Icon::Search, "Cari simbol", Action::FindSymbol)],
                 vec![
-                    item(Icon::Select, "Pilih markup", Action::MarkSelect),
-                    item(Icon::Swatch, "Warna", Action::MarkColor),
+                    item(Icon::Grid, "Deteksi grid", Action::Grid),
+                    item(Icon::Tag, "Baca tag", Action::Tags),
+                    item(Icon::SplitTag, "Pisah per tag", Action::SplitByTag),
+                    item(Icon::Pattern, "Pola tag", Action::TagPattern),
+                    item(Icon::TagDistance, "Jarak tag", Action::TagDistance),
+                ],
+            ),
+            group(
+                "Pindaian",
+                Icon::Deskew,
+                vec![item(Icon::Deskew, "Luruskan", Action::Deskew)],
+                vec![
+                    item(Icon::Perspective, "Koreksi perspektif", Action::Rectify),
+                    item(Icon::Vectorize, "Vektorkan", Action::Vectorize),
+                    item(Icon::RasterLayer, "Lapisan vektor", Action::RasterLayer),
+                ],
+            ),
+        ],
+        // desain "Markup": Pilih | Gambar | Atur
+        Tab::Markup => vec![
+            pointer_group(),
+            group(
+                "Gambar",
+                Icon::Pen,
+                vec![
+                    item(Icon::Pen, "Pena", Action::MarkPen),
+                    item(Icon::Cloud, "Awan revisi", Action::MarkCloud),
+                    item(Icon::Stamp, "Stempel", Action::MarkStamp),
+                    item(Icon::Note, "Catatan", Action::MarkNote),
+                    soon(Icon::Sign, "Tanda tangan"),
                 ],
                 Vec::new(),
-            ));
-            list
-        }
-        Tab::Report => {
-            let mut list = from_dock(Mode::Engineering, "Laporan");
-            list.push(group(
+            ),
+            group(
                 "Atur",
+                Icon::Select,
+                vec![item(Icon::Select, "Pilih markup", Action::MarkSelect)],
+                vec![
+                    item(Icon::Swatch, "Warna", Action::MarkColor),
+                    item(Icon::EyeOff, "Sembunyikan", Action::MarkShown),
+                ],
+            ),
+        ],
+        // desain "Laporan": Pilih | Biaya | Ekspor takeoff | Berkas
+        Tab::Report => vec![
+            pointer_group(),
+            group(
+                "Biaya",
+                Icon::Estimate,
+                vec![item(Icon::Estimate, "Estimating", Action::Rab)],
+                Vec::new(),
+            ),
+            group(
+                "Ekspor takeoff",
+                Icon::Excel,
+                vec![
+                    item(Icon::Excel, "Excel", Action::Export),
+                    item(Icon::Report, "Laporan PDF", Action::ReportPdf),
+                ],
+                vec![
+                    item(Icon::Csv, "CSV", Action::ExportCsv),
+                    item(Icon::PdfMarkup, "PDF bermarkup", Action::MarkupPdf),
+                    item(Icon::Note, "Jadi anotasi", Action::Annotations),
+                ],
+            ),
+            group(
+                "Berkas",
                 Icon::Gear,
                 vec![item(Icon::Gear, "Nama berkas", Action::Naming)],
-                Vec::new(),
-            ));
-            list
-        }
+                vec![item(Icon::CopyTable, "Salin tabel", Action::CopyTable)],
+            ),
+        ],
         Tab::Pages | Tab::Insert | Tab::Annotate | Tab::Document => Vec::new(),
     }
 }
