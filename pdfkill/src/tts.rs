@@ -9,7 +9,7 @@ use std::process::{Child, Command, Stdio};
 use crate::viewer::Viewer;
 
 const NO_WINDOW: u32 = 0x0800_0000;
-const SCRIPT: &str = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak([Console]::In.ReadToEnd())";
+const SCRIPT: &str = "[Console]::InputEncoding = New-Object System.Text.UTF8Encoding $false; Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak([Console]::In.ReadToEnd())";
 
 pub struct Reading {
     child: Child,

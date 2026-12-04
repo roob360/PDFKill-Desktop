@@ -429,6 +429,9 @@ impl Viewer {
             id: self.find.id + 1,
             ..Find::default()
         };
+        // Area dan alur Cari simbol terikat nomor halaman dokumen lama.
+        self.find_areas.clear();
+        self.find_flow = None;
     }
 
     pub(crate) fn open(&mut self, path: PathBuf) {

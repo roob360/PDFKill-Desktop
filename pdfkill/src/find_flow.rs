@@ -196,7 +196,8 @@ impl Viewer {
                 ui.input(|i| i.modifiers.shift || i.modifiers.command),
             );
         }
-        false
+        // Alur memegang semua klik; kalau tidak, klik lolos ke `place()` dan memulai pencarian kedua.
+        true
     }
 
     /// Area bebas: klik tiap sudut, tutup dengan klik ganda, Enter, atau klik sudut pertama.

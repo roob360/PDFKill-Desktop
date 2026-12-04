@@ -305,6 +305,17 @@ impl Viewer {
         let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
         let folder = std::env::temp_dir().join("PDFKill-Rust");
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        // Salinan cetak memuat takeoff dan markup pengguna: buang yang lebih tua dari sehari.
+        let day = std::time::Duration::from_secs(86_400);
+        for old in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let stale = old
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > day));
+            if stale && old.file_name().to_string_lossy().contains("-cetak-") {
+                let _ = std::fs::remove_file(old.path());
+            }
+        }
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());

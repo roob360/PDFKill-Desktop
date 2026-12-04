@@ -114,12 +114,35 @@ impl eframe::App for Workspace {
             })
             .collect();
         let active = self.active;
+        // Ctrl+W tutup tab, Ctrl+Tab dan Ctrl+Shift+Tab ganti tab.
+        let (close, next, prev) = ctx.input_mut(|i| {
+            use egui::{Key, Modifiers};
+            (
+                i.consume_key(Modifiers::COMMAND, Key::W),
+                i.consume_key(Modifiers::CTRL, Key::Tab),
+                i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab),
+            )
+        });
         let viewer = &mut self.tabs[active];
         viewer.tab_strip = strip;
         viewer.tab_active = active;
         viewer.show(ui);
-        let action = viewer.tab_action.take();
+        let blocked = viewer.dialogs.any_open();
+        let mut action = viewer.tab_action.take();
+        if close && !blocked {
+            viewer.request_close();
+        }
         let emptied = std::mem::take(&mut viewer.just_closed);
+        let count = self.tabs.len();
+        if action.is_none() && !blocked && count > 1 {
+            action = if next {
+                Some(TabAction::Switch((active + 1) % count))
+            } else if prev {
+                Some(TabAction::Switch((active + count - 1) % count))
+            } else {
+                None
+            };
+        }
         match action {
             Some(TabAction::Switch(i)) => self.switch(i),
             Some(TabAction::Close(i)) => {

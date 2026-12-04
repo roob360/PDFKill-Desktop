@@ -4,10 +4,10 @@
 //! Protokol: satu baris JSON per permintaan `{token, id, params}` dan satu baris balasan
 //! `{ok, result}` atau `{ok, error}`. Token acak ditulis ke berkas di folder pengguna.
 
-use std::hash::{BuildHasher, RandomState};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -40,10 +40,14 @@ pub fn info_path() -> Result<PathBuf, String> {
 
 /// 256 bit dari benih acak sistem operasi.
 fn new_token() -> String {
-    (0..4u64)
-        .map(|i| format!("{:016x}", RandomState::new().hash_one((i, Instant::now()))))
-        .collect()
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).expect("sumber acak sistem operasi tidak tersedia");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
+
+/// Batas koneksi serentak; satu koneksi menahan satu thread sampai habis waktu.
+const MAX_CONNECTIONS: usize = 16;
+static OPEN: AtomicUsize = AtomicUsize::new(0);
 
 fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
@@ -75,8 +79,15 @@ pub fn serve(port: u16, ctx: egui::Context, info: PathBuf) -> Result<Server, Str
     let (sender, calls) = mpsc::channel();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            if OPEN.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
+                OPEN.fetch_sub(1, Ordering::AcqRel);
+                continue;
+            }
             let (sender, ctx, token) = (sender.clone(), ctx.clone(), token.clone());
-            std::thread::spawn(move || connection(stream, &sender, &ctx, &token));
+            std::thread::spawn(move || {
+                connection(stream, &sender, &ctx, &token);
+                OPEN.fetch_sub(1, Ordering::AcqRel);
+            });
         }
     });
     Ok(Server { port, calls, info })

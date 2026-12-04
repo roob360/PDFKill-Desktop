@@ -112,6 +112,19 @@ pub fn spawn(ctx: egui::Context) -> (Sender<Request>, Receiver<Reply>) {
     (req_tx, rep_rx)
 }
 
+/// `page_content` yang tahan panic `hayro` pada PDF rusak: halaman itu dianggap kosong,
+/// thread kerja tetap hidup dan penampil terus menggambar.
+fn safe_content<'a>(
+    page: &'a Page<'a>,
+    cache: &InterpreterCache<'a>,
+    settings: &InterpreterSettings,
+) -> extract::Content {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        extract::page_content(page, cache, settings)
+    }))
+    .unwrap_or_default()
+}
+
 fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) {
     let send = |reply| {
         let _ = replies.send(reply);
@@ -216,7 +229,7 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
             {
                 match what {
                     Grab::Text => {
-                        let content = extract::page_content(page, &interpreter, &settings);
+                        let content = safe_content(page, &interpreter, &settings);
                         let inside: Vec<_> = content
                             .chars
                             .into_iter()
@@ -231,7 +244,7 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                         send(Reply::GrabbedText(text.into_iter().collect()));
                     }
                     Grab::Lines => {
-                        let content = extract::page_content(page, &interpreter, &settings);
+                        let content = safe_content(page, &interpreter, &settings);
                         let inside: Vec<_> = content
                             .chars
                             .into_iter()
@@ -288,7 +301,7 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
             if queue.is_empty() {
                 if let Some(number) = analyze.take() {
                     if let Some(page) = pages.get(number) {
-                        let content = extract::page_content(page, &interpreter, &settings);
+                        let content = safe_content(page, &interpreter, &settings);
                         let snap = Arc::new(SnapIndex::new(&content.verts, content.segs));
                         send(Reply::Analyzed {
                             document,
@@ -311,7 +324,7 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                 } else if let Some(mut s) = search.take() {
                     // Satu halaman per putaran agar permintaan lain tetap dilayani.
                     let rects = pages.get(s.page).map_or_else(Vec::new, |page| {
-                        let content = extract::page_content(page, &interpreter, &settings);
+                        let content = safe_content(page, &interpreter, &settings);
                         extract::find(&content.chars, &s.query)
                     });
                     s.left = s.left.saturating_sub(1);
