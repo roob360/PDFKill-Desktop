@@ -14,7 +14,7 @@ use crate::outline::{self, Entry};
 use crate::pages::PageOp;
 use crate::project::Bytes;
 use crate::theme::{self, color, palette, tokens};
-use crate::viewer::Viewer;
+use crate::viewer::{Mode, Viewer};
 use crate::worker::Request;
 
 static WIDTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(312.0f32.to_bits());
@@ -288,17 +288,27 @@ impl Viewer {
             .corner_radius(CornerRadius::same(tokens::RADIUS_CONTROL as u8))
             .inner_margin(Margin::same(2))
             .show(ui, |ui| {
+                // Lembar hanya berguna di Engineering; Isi hanya bila PDF punya bookmark.
+                let sheets = self.mode == Mode::Engineering;
+                self.poll_contents(ui.ctx());
+                let has_contents = matches!(&self.sidebar.contents, Contents::Ready { entries, .. } if !entries.is_empty());
+                if (self.sidebar.tab == Tab::Sheets && !sheets)
+                    || (self.sidebar.tab == Tab::Contents && !has_contents)
+                {
+                    self.sidebar.tab = Tab::Pages;
+                }
+                let shown = 1 + usize::from(sheets) + usize::from(has_contents);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 1.0;
                     let tab = self.sidebar.tab;
-                    let each = ((ui.available_width() - 2.0) / 3.0).floor();
+                    let each = ((ui.available_width() - 2.0) / shown as f32).floor();
                     if tab_button(ui, "Halaman", each, tab == Tab::Pages, true).clicked() {
                         self.sidebar.tab = Tab::Pages;
                     }
-                    if tab_button(ui, "Lembar", each, tab == Tab::Sheets, true).clicked() {
+                    if sheets && tab_button(ui, "Lembar", each, tab == Tab::Sheets, true).clicked() {
                         self.sidebar.tab = Tab::Sheets;
                     }
-                    if tab_button(ui, "Isi", each, tab == Tab::Contents, true).clicked() {
+                    if has_contents && tab_button(ui, "Isi", each, tab == Tab::Contents, true).clicked() {
                         self.sidebar.tab = Tab::Contents;
                     }
                 });
@@ -569,13 +579,13 @@ impl Viewer {
         self.sidebar.contents = Contents::Reading(receiver);
     }
 
-    fn contents(&mut self, ui: &mut Ui) {
-        let t = palette(ui.ctx());
+    /// Mulai membaca daftar isi bila belum, dan ambil hasilnya bila sudah selesai.
+    fn poll_contents(&mut self, ctx: &egui::Context) {
         if let Contents::Unread = self.sidebar.contents
             && let Some(project) = &self.project
         {
             let pdf = project.pdf.clone();
-            self.read_contents(ui.ctx(), pdf);
+            self.read_contents(ctx, pdf);
         }
         if let Contents::Reading(receiver) = &self.sidebar.contents
             && let Ok(result) = receiver.try_recv()
@@ -588,6 +598,11 @@ impl Viewer {
                 Err(error) => Contents::Failed(error),
             };
         }
+    }
+
+    fn contents(&mut self, ui: &mut Ui) {
+        let t = palette(ui.ctx());
+        self.poll_contents(ui.ctx());
 
         let current = self.page_at(self.center.1);
         let mut jump = None;

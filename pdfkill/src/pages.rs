@@ -938,8 +938,38 @@ impl Viewer {
         };
         let count = self.sizes.len();
         let (mut run, mut cancel) = (false, false);
-        let title = form.op.title();
+        // Operasi inti halaman jadi satu dialog "Kelola halaman" dengan pilihan operasi.
+        const MANAGE: [(PageOp, &str); 7] = [
+            (PageOp::Delete, "Hapus"),
+            (PageOp::Extract, "Ekstrak"),
+            (PageOp::Duplicate, "Duplikat"),
+            (PageOp::Reorder, "Susun ulang"),
+            (PageOp::Rotate, "Putar"),
+            (PageOp::Merge, "Gabung"),
+            (PageOp::Crop, "Pangkas"),
+        ];
+        let managed = MANAGE.iter().any(|(op, _)| *op == form.op);
+        let current = (self.page_at(self.center.1) + 1).to_string();
+        let title = if managed {
+            "Kelola halaman"
+        } else {
+            form.op.title()
+        };
         let response = dialog::show(ctx, "alat-halaman", Size::Medium, title, |ui| {
+            if managed {
+                let before = form.op;
+                for row in MANAGE.chunks(4) {
+                    dialog::choices(ui, &mut form.op, row);
+                }
+                if before != form.op {
+                    form.error.clear();
+                    form.pages = match form.op {
+                        PageOp::Reorder => format!("1-{count}"),
+                        _ if before == PageOp::Reorder => current.clone(),
+                        _ => form.pages.clone(),
+                    };
+                }
+            }
             dialog::text(
                 ui,
                 "Diterapkan di dokumen yang terbuka dan bisa diurungkan. Berkas baru ditulis saat Anda menyimpan.",
