@@ -62,9 +62,121 @@ pub fn delete(doc: &mut Document, numbers: &[u32]) -> Result<()> {
         .collect();
     // Lebih dulu: `delete_pages` hanya membuang rujukannya dan menyisakan tujuan rusak.
     retarget(doc, &gone);
+    let widgets = widgets_on(doc, gone.keys().copied());
+    drop_widgets(doc, &widgets);
     doc.delete_pages(numbers);
     doc.prune_objects();
     Ok(())
+}
+
+/// Rujukan anotasi isian (Widget) di halaman `pages`.
+fn widgets_on(doc: &Document, pages: impl Iterator<Item = ObjectId>) -> HashSet<ObjectId> {
+    let mut out = HashSet::new();
+    for page in pages {
+        let Ok(dict) = doc.get_dictionary(page) else {
+            continue;
+        };
+        let Some(annots) = dict
+            .get(b"Annots")
+            .ok()
+            .and_then(|a| doc.dereference(a).ok())
+            .and_then(|(_, o)| o.as_array().ok())
+        else {
+            continue;
+        };
+        for annot in annots {
+            if let Ok(id) = annot.as_reference()
+                && doc.get_dictionary(id).is_ok_and(|d| {
+                    d.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Widget")
+                })
+            {
+                out.insert(id);
+            }
+        }
+    }
+    out
+}
+
+/// Keluarkan `widgets` dari isian formulir; isian yang kehilangan semua widget-nya ikut pergi.
+/// Tanpa ini isian yatim tetap menahan halaman yang dihapus (dan isinya) di berkas.
+fn drop_widgets(doc: &mut Document, widgets: &HashSet<ObjectId>) {
+    if widgets.is_empty() {
+        return;
+    }
+    fn keep(doc: &mut Document, list: &mut Vec<Object>, widgets: &HashSet<ObjectId>, depth: usize) {
+        list.retain_mut(|item| {
+            let Ok(id) = item.as_reference() else {
+                return true;
+            };
+            if widgets.contains(&id) {
+                return false;
+            }
+            let kids = doc
+                .get_dictionary(id)
+                .ok()
+                .and_then(|d| d.get(b"Kids").ok())
+                .and_then(|k| k.as_array().ok())
+                .cloned();
+            let Some(mut kids) = kids else {
+                return true;
+            };
+            if depth >= 16 {
+                return true;
+            }
+            let before = kids.len();
+            keep(doc, &mut kids, widgets, depth + 1);
+            if kids.len() != before
+                && let Ok(field) = doc.get_object_mut(id).and_then(Object::as_dict_mut)
+            {
+                field.set("Kids", kids.clone());
+            }
+            before == 0 || !kids.is_empty()
+        });
+    }
+    let Some(form) = doc
+        .catalog()
+        .ok()
+        .and_then(|c| c.get(b"AcroForm").ok())
+        .cloned()
+    else {
+        return;
+    };
+    let (form_id, direct) = match form.as_reference() {
+        Ok(id) => (Some(id), None),
+        Err(_) => (None, Some(form)),
+    };
+    let dict = match (form_id, direct) {
+        (Some(id), _) => doc.get_dictionary(id).ok().cloned(),
+        (_, Some(Object::Dictionary(d))) => Some(d),
+        _ => None,
+    };
+    let Some(dict) = dict else {
+        return;
+    };
+    let fields = dict
+        .get(b"Fields")
+        .ok()
+        .and_then(|f| doc.dereference(f).ok())
+        .and_then(|(_, o)| o.as_array().ok())
+        .cloned();
+    let Some(mut fields) = fields else {
+        return;
+    };
+    keep(doc, &mut fields, widgets, 0);
+    match form_id {
+        Some(id) => {
+            if let Ok(d) = doc.get_object_mut(id).and_then(Object::as_dict_mut) {
+                d.set("Fields", fields);
+            }
+        }
+        None => {
+            if let Ok(c) = doc.catalog_mut()
+                && let Ok(Object::Dictionary(d)) = c.get_mut(b"AcroForm")
+            {
+                d.set("Fields", fields);
+            }
+        }
+    }
 }
 
 /// Alihkan tujuan bookmark dan tautan: ke halaman pengganti, atau kosong bila halamannya dibuang.

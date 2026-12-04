@@ -737,6 +737,7 @@ pub fn apply(pdf: &[u8], form: &PageForm) -> Result<(Vec<u8>, Vec<Source>), Stri
             return Ok((bytes, map));
         }
     }
+    crate::page_labels::shift(&mut doc, &map);
     Ok((bytes_of(doc)?, map))
 }
 
