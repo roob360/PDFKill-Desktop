@@ -147,7 +147,7 @@ impl Viewer {
             .and_then(|bytes| self.write_copy(&path, &bytes));
         match result {
             Ok(()) => {
-                self.toast("PDF dengan tanda teks disimpan".into(), false);
+                self.toast_file("PDF dengan tanda teks disimpan".into(), &path);
                 self.text_marks.clear();
             }
             Err(error) => self.toast(error, false),

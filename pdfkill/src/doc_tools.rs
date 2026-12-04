@@ -129,7 +129,7 @@ impl Viewer {
             return Ok(false);
         };
         self.write_copy(&path, bytes)?;
-        self.toast("PDF baru disimpan".into(), false);
+        self.toast_file("PDF baru disimpan".into(), &path);
         Ok(true)
     }
 

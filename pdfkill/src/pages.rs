@@ -1111,7 +1111,7 @@ impl Viewer {
                 if let Some(target) = picked {
                     match self.write_pages(&form, &target) {
                         Ok(()) => {
-                            self.toast("Berkas baru disimpan".into(), false);
+                            self.toast_file("Berkas baru disimpan".into(), &target);
                             if form.open_result {
                                 self.request_open(target);
                             }

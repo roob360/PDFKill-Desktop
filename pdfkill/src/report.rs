@@ -628,7 +628,7 @@ impl Viewer {
             return;
         };
         match self.export_report(report, &path) {
-            Ok(()) => self.toast("Rekap Excel dibuat".into(), false),
+            Ok(()) => self.toast_file("Rekap Excel dibuat".into(), &path),
             Err(error) => self.toast(error, false),
         }
     }

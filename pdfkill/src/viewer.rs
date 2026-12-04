@@ -195,6 +195,8 @@ pub struct Viewer {
     /// Server kendali luar; `None` bila tidak diminta.
     pub(crate) control: Option<control::Server>,
     pub(crate) toast: Option<Toast>,
+    /// Berkas yang diminta dibuka di tab baru; diambil oleh `Workspace`.
+    pub(crate) new_tab_request: Option<PathBuf>,
     pub(crate) right_panel: bool,
     pub(crate) pending: Option<Pending>,
     /// Jendela boleh ditutup tanpa bertanya lagi.
@@ -329,6 +331,7 @@ impl Viewer {
             page_history: Vec::new(),
             control: None,
             toast: None,
+            new_tab_request: None,
             right_panel: true,
             pending: None,
             quitting: false,
@@ -847,7 +850,7 @@ impl Viewer {
                         .save_file();
                     if let Some(path) = target {
                         match std::fs::write(&path, png) {
-                            Ok(()) => self.toast("Gambar disimpan".into(), false),
+                            Ok(()) => self.toast_file("Gambar disimpan".into(), &path),
                             Err(e) => self.toast(format!("Gagal menyimpan: {e}"), false),
                         }
                     }

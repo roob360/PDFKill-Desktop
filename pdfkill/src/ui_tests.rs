@@ -2868,3 +2868,23 @@ fn uji_panel_berkas_nyata() {
         eprintln!("mode {mode:?} ok");
     }
 }
+
+#[test]
+fn result_toast_opens_pdf_in_a_new_tab() {
+    let mut app = app();
+    let target = sample();
+    viewer_mut(&mut app).toast_file("PDF baru disimpan".into(), &target);
+    app.run_steps(3);
+    app.get_by_label("Folder");
+    click(&mut app, "Buka");
+    assert_eq!(viewer_mut(&mut app).new_tab_request, Some(target));
+    assert!(viewer(&app).toast.is_none(), "toast hilang sesudah Buka");
+}
+
+#[test]
+fn ocr_is_in_the_engineering_ribbon() {
+    let mut app = engineering();
+    viewer_mut(&mut app).ribbon.other = Some(crate::ribbon::Tab::Auto);
+    app.run_steps(3);
+    app.get_by_label("OCR halaman");
+}

@@ -150,6 +150,7 @@ impl eframe::App for Workspace {
         viewer.show(ui);
         let blocked = viewer.dialogs.any_open();
         let mut action = viewer.tab_action.take();
+        let new_tab = viewer.new_tab_request.take();
         if close && !blocked {
             viewer.request_close();
         }
@@ -188,6 +189,15 @@ impl eframe::App for Workspace {
                 }
             }
             None => {}
+        }
+        if let Some(path) = new_tab {
+            let mut viewer = Viewer::new(ctx.clone(), None);
+            viewer.open(path);
+            if !viewer.name.is_empty() {
+                self.tabs.push(viewer);
+                let last = self.tabs.len() - 1;
+                self.switch(last);
+            }
         }
         // Tab yang dokumennya baru ditutup hilang, kecuali satu-satunya.
         if emptied && self.tabs.len() > 1 {

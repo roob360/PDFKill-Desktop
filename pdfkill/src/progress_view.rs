@@ -1107,7 +1107,7 @@ impl Viewer {
             return;
         };
         match self.export_progress_pdf(&path) {
-            Ok(pages) => self.toast(format!("Peta progres disimpan ({pages} halaman)"), false),
+            Ok(pages) => self.toast_file(format!("Peta progres disimpan ({pages} halaman)"), &path),
             Err(error) => self.toast(error, false),
         }
     }

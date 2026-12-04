@@ -100,7 +100,32 @@ struct Properties {
 pub struct Toast {
     text: String,
     undo: bool,
+    /// Hasil yang baru ditulis: toast menawarkan Buka dan Folder.
+    file: Option<std::path::PathBuf>,
     until: Instant,
+}
+
+/// Buka `path` dengan aplikasi bawaan Windows.
+fn shell_open(path: &std::path::Path) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+}
+
+/// Tampilkan `path` di File Explorer dengan berkas terpilih.
+fn shell_reveal(path: &std::path::Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("explorer.exe")
+            .raw_arg(format!("/select,\"{}\"", path.display()))
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    let _ = path;
 }
 
 fn number_field(value: Option<f64>) -> String {
@@ -168,7 +193,18 @@ impl Viewer {
         self.toast = Some(Toast {
             text,
             undo,
+            file: None,
             until: Instant::now() + TOAST,
+        });
+    }
+
+    /// Toast untuk berkas hasil (ekspor, salinan baru): ada tombol Buka dan Folder.
+    pub(crate) fn toast_file(&mut self, text: String, path: &std::path::Path) {
+        self.toast = Some(Toast {
+            text,
+            undo: false,
+            file: Some(path.to_path_buf()),
+            until: Instant::now() + TOAST * 2,
         });
     }
 
@@ -1061,9 +1097,10 @@ impl Viewer {
             return;
         }
         ui.ctx().request_repaint_after(left);
-        let (text, undo) = (toast.text.clone(), toast.undo);
+        let (text, undo, file) = (toast.text.clone(), toast.undo, toast.file.clone());
         let middle = self.focus_point(canvas).x;
         let mut clicked = false;
+        let (mut open, mut reveal) = (false, false);
         // Bilah Cari simbol menempati dasar kanvas; toast duduk di atasnya, bukan menimpanya.
         let lift = if self.find_flow.is_some() { 56.0 } else { 0.0 };
         egui::Area::new(egui::Id::unique("toast"))
@@ -1080,12 +1117,35 @@ impl Viewer {
                                 crate::dialog::button(ui, crate::dialog::Kind::Plain, "Urungkan")
                                     .clicked();
                         }
+                        if file.is_some() {
+                            open = crate::dialog::button(ui, crate::dialog::Kind::Primary, "Buka")
+                                .clicked();
+                            reveal =
+                                crate::dialog::button(ui, crate::dialog::Kind::Plain, "Folder")
+                                    .clicked();
+                        }
                     });
                 });
             });
         if clicked {
             self.toast = None;
             self.undo();
+        }
+        if let Some(path) = file {
+            if open {
+                self.toast = None;
+                let is_pdf = path.extension().is_some_and(|e| {
+                    e.eq_ignore_ascii_case("pdf") || e.eq_ignore_ascii_case("pkp")
+                });
+                if is_pdf {
+                    // Tab baru, agar dokumen yang sedang dikerjakan tidak tertimpa.
+                    self.new_tab_request = Some(path);
+                } else {
+                    shell_open(&path);
+                }
+            } else if reveal {
+                shell_reveal(&path);
+            }
         }
     }
 

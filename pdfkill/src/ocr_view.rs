@@ -335,7 +335,7 @@ impl Viewer {
             .and_then(|bytes| self.write_copy(&path, &bytes));
         match result {
             Ok(()) => {
-                self.toast("PDF dengan lapisan teks disimpan".into(), false);
+                self.toast_file("PDF dengan lapisan teks disimpan".into(), &path);
                 self.ocr_review = None;
             }
             Err(error) => self.toast(error, false),

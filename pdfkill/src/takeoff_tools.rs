@@ -317,7 +317,7 @@ impl Viewer {
             return;
         };
         match self.export_csv(&path) {
-            Ok(()) => self.toast("CSV disimpan".into(), false),
+            Ok(()) => self.toast_file("CSV disimpan".into(), &path),
             Err(error) => self.toast(error, false),
         }
     }

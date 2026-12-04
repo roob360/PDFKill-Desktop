@@ -531,6 +531,7 @@ fn groups(tab: Tab) -> Vec<Group> {
                     item(Icon::Perspective, "Koreksi perspektif", Action::Rectify),
                     item(Icon::Vectorize, "Vektorkan", Action::Vectorize),
                     item(Icon::RasterLayer, "Lapisan vektor", Action::RasterLayer),
+                    item(Icon::Ocr, "OCR halaman", Action::Ocr),
                 ],
             ),
         ],
