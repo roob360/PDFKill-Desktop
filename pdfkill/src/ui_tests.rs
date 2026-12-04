@@ -140,6 +140,10 @@ fn read_and_edit_modes_use_the_ribbon() {
     assert!(viewer(&app).ribbon_height() > compact + 40.0);
 
     press(&mut app, Modifiers::COMMAND, Key::Num2);
+    // Ganti mode selalu kembali ke Beranda; tab Halaman dipilih sendiri.
+    assert_eq!(viewer(&app).ribbon_tab(), Tab::Home);
+    viewer_mut(&mut app).ribbon.other = Some(Tab::Pages);
+    app.run_steps(3);
     assert_eq!(viewer(&app).ribbon_tab(), Tab::Pages);
     app.get_by_label("Potong jadi halaman");
     click(&mut app, "Anotasi");
@@ -1032,6 +1036,8 @@ fn mark_point_line_area_delete_and_undo() {
 fn stage_steps_brush_until_and_sheet_setup() {
     use crate::progress::MarkTool;
     let mut app = app_with(progress_project());
+    viewer_mut(&mut app).ribbon.other = Some(crate::ribbon::Tab::Progress);
+    app.run_steps(3);
     let left = egui::PointerButton::Primary;
     let marker = |app: &App, id: u64| {
         let progress = &viewer(app).project.as_ref().unwrap().progress;
@@ -1263,6 +1269,9 @@ fn export_marked_pdf() {
             .is_err()
     );
     app.run_steps(3);
+    // Dokumen dibuka di tab Beranda; tab Progres dipilih lebih dulu agar ribbonnya tampil.
+    viewer_mut(&mut app).ribbon.other = Some(crate::ribbon::Tab::Progress);
+    app.run_steps(3);
     assert_eq!(
         app.get_all_by_label("Ekspor PDF").count(),
         2,
@@ -1276,6 +1285,10 @@ fn ribbon_tabs_collapse_flyout_and_quick_access() {
     use crate::ribbon::Tab;
     use crate::viewer::PanelTab;
     let mut app = app_with(progress_project());
+    // Dokumen selalu dibuka di Beranda; tab Progres dipilih sendiri.
+    assert_eq!(viewer(&app).ribbon_tab(), Tab::Home);
+    viewer_mut(&mut app).ribbon.other = Some(Tab::Progress);
+    app.run_steps(3);
     assert_eq!(viewer(&app).ribbon_tab(), Tab::Progress);
     let full = viewer(&app).ribbon_height();
 
@@ -1558,6 +1571,8 @@ fn page_tools_write_new_files_only() {
     use serde_json::json;
     let mut app = app();
     press(&mut app, Modifiers::COMMAND, Key::Num2);
+    viewer_mut(&mut app).ribbon.other = Some(crate::ribbon::Tab::Pages);
+    app.run_steps(3);
     let before = std::fs::read(sample()).unwrap();
 
     click(&mut app, "Hapus halaman");

@@ -589,7 +589,7 @@ mod tests {
                 .map(|g| (g.label, g.tools.len()))
                 .collect()
         };
-        assert_eq!(count(Mode::Read), [("Tampilan", 8)]);
+        assert_eq!(count(Mode::Read), [("Tampilan", 7)]);
         assert_eq!(
             count(Mode::Edit),
             [
@@ -597,7 +597,7 @@ mod tests {
                 ("Sisipkan", 6),
                 ("Anotasi", 3),
                 ("Dokumen", 6),
-                ("Tampilan", 8)
+                ("Tampilan", 7)
             ]
         );
         assert_eq!(
@@ -609,7 +609,7 @@ mod tests {
                 ("Progres", 14),
                 ("Markup", 6),
                 ("Laporan", 7),
-                ("Tampilan", 8),
+                ("Tampilan", 7),
             ]
         );
     }
