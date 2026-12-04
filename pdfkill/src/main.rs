@@ -8,6 +8,7 @@ mod bench;
 mod brush;
 mod canvas_menu;
 mod commands;
+mod confine;
 mod control;
 mod coords;
 mod deskew;
@@ -113,7 +114,8 @@ fn main() -> ExitCode {
         let args: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
         control::run_command(&args)
     } else if mode == Some("--mcp") {
-        control::run_mcp()
+        let args: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
+        control::run_mcp(&args)
     } else if mode == Some("--kendali") {
         match args.next().and_then(|a| a.to_str()?.parse().ok()) {
             Some(port) => open_window(args.next(), Some(port)),

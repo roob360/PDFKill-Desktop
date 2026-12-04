@@ -286,9 +286,13 @@ fn mcp_reply(
 }
 
 /// `pdfkill --mcp`: server MCP lewat stdio yang meneruskan ke aplikasi yang terbuka.
-pub fn run_mcp() -> Result<(), String> {
+pub fn run_mcp(args: &[String]) -> Result<(), String> {
+    let roots = crate::confine::Roots::parse(args)?;
     let info = info_path()?;
-    let run = |id: &str, params: &Value| call(&info, id, params);
+    let run = |id: &str, params: &Value| {
+        roots.check(id, params)?;
+        call(&info, id, params)
+    };
     let mut output = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let line = line.map_err(|e| e.to_string())?;
