@@ -123,6 +123,8 @@ Section "PDFKill" SecApp
     nsExec::Exec '"$INSTDIR\pdfkill.exe" --daftar-berkas'
     Pop $0
   !endif
+  ; Minta Windows menyegarkan cache ikon (SHCNE_ASSOCCHANGED), agar logo baru langsung tampil.
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   ${If} $Pasif == 1
     SetAutoClose true
   ${EndIf}
