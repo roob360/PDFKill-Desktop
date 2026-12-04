@@ -548,17 +548,26 @@ impl Viewer {
                 .and_then(|p| p.file_name())
                 .unwrap_or_default()
                 .to_string_lossy();
+            let room = rect.width() - 64.0 - 8.0;
+            let font = theme::strong(tokens::FONT_BODY + 1.0);
+            let shown_name = theme::ellipsize(ui.ctx(), name.as_ref(), font.clone(), room);
+            let shown_folder = theme::ellipsize(
+                ui.ctx(),
+                folder.as_ref(),
+                theme::body(tokens::FONT_CAPTION),
+                room,
+            );
             ui.painter().text(
                 rect.min + vec2(64.0, 10.0),
                 Align2::LEFT_TOP,
-                name.as_ref(),
-                theme::strong(tokens::FONT_BODY + 1.0),
+                shown_name,
+                font,
                 color(t.text),
             );
             ui.painter().text(
                 rect.min + vec2(64.0, 36.0),
                 Align2::LEFT_TOP,
-                folder.as_ref(),
+                shown_folder,
                 theme::body(tokens::FONT_CAPTION),
                 color(t.text_2),
             );

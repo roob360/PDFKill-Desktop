@@ -291,13 +291,14 @@ impl Viewer {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 1.0;
                     let tab = self.sidebar.tab;
-                    if tab_button(ui, "Halaman", 76.0, tab == Tab::Pages, true).clicked() {
+                    let each = ((ui.available_width() - 2.0) / 3.0).floor();
+                    if tab_button(ui, "Halaman", each, tab == Tab::Pages, true).clicked() {
                         self.sidebar.tab = Tab::Pages;
                     }
-                    if tab_button(ui, "Lembar", 76.0, tab == Tab::Sheets, true).clicked() {
+                    if tab_button(ui, "Lembar", each, tab == Tab::Sheets, true).clicked() {
                         self.sidebar.tab = Tab::Sheets;
                     }
-                    if tab_button(ui, "Isi", 76.0, tab == Tab::Contents, true).clicked() {
+                    if tab_button(ui, "Isi", each, tab == Tab::Contents, true).clicked() {
                         self.sidebar.tab = Tab::Contents;
                     }
                 });

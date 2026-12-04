@@ -472,6 +472,10 @@ impl Viewer {
                 self.tab = PanelTab::Progress;
             }
         }
+        // Engineering memakai kanvas penuh; panel halaman dibuka sendiri oleh pengguna.
+        if self.mode == Mode::Engineering {
+            self.sidebar.shown = false;
+        }
         self.opened_at = Some(Instant::now());
         self.center = (0.0, 0.0);
         let _ = self
@@ -488,6 +492,10 @@ impl Viewer {
     pub(crate) fn open_bytes(&mut self, opened: Opened, path: &Path) {
         self.reset();
         self.name = file_name(path);
+        // Engineering memakai kanvas penuh; panel halaman dibuka sendiri oleh pengguna.
+        if self.mode == Mode::Engineering {
+            self.sidebar.shown = false;
+        }
         self.opened_at = Some(Instant::now());
         self.center = (0.0, 0.0);
         let _ = self
@@ -1006,6 +1014,10 @@ impl Viewer {
 
     /// Titik layar yang menampilkan `center`: tengah ruang di antara dock dan panel kanan.
     pub(crate) fn focus_point(&self, view: Rect) -> Pos2 {
+        // Mode fokus menyembunyikan semua panel: pil dan halaman di tengah penuh.
+        if self.focus_mode {
+            return view.center();
+        }
         let shift = (self.left_inset() - self.right_inset()) / 2.0;
         view.center() + vec2(shift, 0.0)
     }

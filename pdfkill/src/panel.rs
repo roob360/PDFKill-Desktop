@@ -216,6 +216,8 @@ impl Viewer {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 1.0;
+                    // Tab membagi lebar panel rata, berapa pun lebar yang diseret pengguna.
+                    let each = ((ui.available_width() - 2.0) / 3.0).floor();
                     for (label, tab) in [
                         ("Takeoff", Some(PanelTab::Takeoff)),
                         ("Progres", Some(PanelTab::Progress)),
@@ -223,7 +225,7 @@ impl Viewer {
                     ] {
                         let selected = tab == Some(self.tab);
                         let response =
-                            crate::sidebar::tab_button(ui, label, 88.0, selected, tab.is_some());
+                            crate::sidebar::tab_button(ui, label, each, selected, tab.is_some());
                         match tab {
                             Some(tab) if response.clicked() => self.show_tab(tab),
                             Some(_) => {}

@@ -33,6 +33,32 @@ pub fn body(size: f32) -> FontId {
     FontId::proportional(size)
 }
 
+/// Potong `text` dari belakang dan beri "…" sampai muat dalam `max` titik.
+pub fn ellipsize(ctx: &egui::Context, text: &str, font: FontId, max: f32) -> String {
+    let width = |s: &str| {
+        ctx.fonts_mut(|f| {
+            f.layout_no_wrap(s.to_owned(), font.clone(), egui::Color32::WHITE)
+                .size()
+                .x
+        })
+    };
+    if width(text) <= max {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let (mut lo, mut hi) = (0, chars.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let cut: String = chars[..mid].iter().collect::<String>() + "…";
+        if width(&cut) <= max {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    chars[..lo].iter().collect::<String>() + "…"
+}
+
 /// Bayangan panel mengambang (tanpa blur latar).
 pub fn shadow() -> Shadow {
     Shadow {
