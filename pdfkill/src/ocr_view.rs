@@ -133,7 +133,7 @@ impl Viewer {
         let height = canvas.height() - 2.0 * tokens::SPACE_4;
         let at = canvas.right_top() + vec2(-tokens::SPACE_4, tokens::SPACE_4);
         let mut jump = None;
-        let (mut cancel, mut save) = (false, false);
+        let (mut cancel, mut save, mut write) = (false, false, None);
         egui::Area::new(egui::Id::unique("panel-ocr"))
             .order(egui::Order::Middle)
             .pivot(Align2::RIGHT_TOP)
@@ -148,11 +148,14 @@ impl Viewer {
                     .show(ui, |ui| {
                         ui.set_width(width() - 38.0);
                         ui.set_height(height - 38.0);
-                        (jump, cancel, save) = self.ocr_content(ui);
+                        (jump, cancel, save, write) = self.ocr_content(ui);
                     });
             });
         if let Some(page) = jump {
             self.go_to(page);
+        }
+        if let Some((p, i)) = write {
+            self.write_ocr_line(p, i);
         }
         if cancel {
             self.ocr_review = None;
@@ -161,11 +164,43 @@ impl Viewer {
         }
     }
 
-    /// Isi panel; hasilnya (lompat ke halaman, batal, simpan).
-    fn ocr_content(&mut self, ui: &mut Ui) -> (Option<usize>, bool, bool) {
+    /// Tulis teks hasil koreksi baris (p, i) ke halaman: dokumen diganti, bisa diurungkan.
+    fn write_ocr_line(&mut self, p: usize, i: usize) {
+        let Some((page, entry)) = self
+            .ocr_review
+            .as_ref()
+            .and_then(|r| r.pages.get(p))
+            .and_then(|(page, l)| l.get(i).map(|e| (*page, e)))
+        else {
+            return;
+        };
+        let l = &entry.line;
+        let rect = [l.x0, l.y0, l.x1, l.y1].map(f64::from);
+        let text = entry.text.clone();
+        match self.rewrite_scan_line(page, rect, &text) {
+            Ok(()) => {
+                if let Some(e) = self
+                    .ocr_review
+                    .as_mut()
+                    .and_then(|r| r.pages.get_mut(p))
+                    .and_then(|(_, l)| l.get_mut(i))
+                {
+                    // Baris ini sudah tertulis di halaman; sekarang ia bacaan aslinya.
+                    e.line.text = text;
+                    e.checked = true;
+                }
+                self.toast("Teks ditulis ke halaman".into(), true);
+            }
+            Err(error) => self.toast(error, false),
+        }
+    }
+
+    /// Isi panel; hasilnya (lompat ke halaman, batal, simpan, baris yang ditulis ke halaman).
+    #[allow(clippy::type_complexity)]
+    fn ocr_content(&mut self, ui: &mut Ui) -> (Option<usize>, bool, bool, Option<(usize, usize)>) {
         let t = palette(ui.ctx());
         let Some(review) = &mut self.ocr_review else {
-            return (None, false, false);
+            return (None, false, false, None);
         };
         ui.label(egui::RichText::new("Tinjau OCR").font(theme::strong(tokens::FONT_HEADING)));
         let doubts = review.doubts();
@@ -182,7 +217,8 @@ impl Viewer {
         ui.add_space(tokens::SPACE_2);
 
         let mut jump = None;
-        let editor = if review.selected.is_some() { 44.0 } else { 0.0 };
+        let mut write = None;
+        let editor = if review.selected.is_some() { 80.0 } else { 0.0 };
         let list =
             (ui.available_height() - 2.0 * tokens::CONTROL_MD - 3.0 * tokens::SPACE_2 - editor)
                 .max(60.0);
@@ -256,10 +292,16 @@ impl Viewer {
             ui.add_space(tokens::SPACE_2);
             let width = ui.available_width();
             dialog::field(ui, &mut entry.text, "Teks baris", width);
+            if entry.text != entry.line.text {
+                ui.add_space(tokens::SPACE_1);
+                if dialog::button(ui, dialog::Kind::Plain, "Tulis ke halaman").clicked() {
+                    write = Some((p, i));
+                }
+            }
         }
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             let (cancel, save) = dialog::actions(ui, "Batal", ("Simpan koreksi", review.layer));
-            (jump, cancel, save)
+            (jump, cancel, save, write)
         })
         .inner
     }
