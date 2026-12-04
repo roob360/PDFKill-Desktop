@@ -352,6 +352,9 @@ impl Viewer {
                     show: false,
                 });
             }
+            if menu_row(ui, Icon::Info, "Periksa pembaruan…", "", false, true) {
+                crate::pdfkill_updater::start_check(ui.ctx(), true);
+            }
             if menu_row(ui, Icon::Info, "Tentang", "", false, true) {
                 self.about = true;
             }

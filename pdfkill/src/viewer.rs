@@ -1526,6 +1526,8 @@ impl Viewer {
             }
         });
         self.about_dialog(&ctx);
+        crate::pdfkill_updater::startup_check(&ctx, !self.ribbon.settings.no_update_check);
+        self.updater_dialog(&ctx);
         self.takeoff_dialogs(&ctx);
         self.app_dialog(&ctx);
         self.markup_dialog(&ctx);

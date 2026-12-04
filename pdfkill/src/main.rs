@@ -45,6 +45,7 @@ mod page_labels;
 mod pages;
 mod panel;
 mod pdf_export;
+mod pdfkill_updater;
 mod pkp;
 mod presets;
 mod print;
@@ -89,6 +90,7 @@ mod timing;
 #[cfg(windows)]
 #[cfg(test)]
 mod ui_tests;
+mod updater_view;
 mod vector_view;
 mod vectorize;
 mod viewer;
@@ -211,6 +213,8 @@ fn open_window(first: Option<PathBuf>, control: Option<u16>) -> Result<(), Strin
             Ok(Box::new(workspace::Workspace::new(app)))
         }),
     );
+    // Jendela sudah tertutup: pasang pembaruan yang sudah diunduh dan diverifikasi.
+    pdfkill_updater::launch_pending();
     match result {
         Err(error) if !started && !fallback => {
             let program = std::env::current_exe().map_err(|e| e.to_string())?;

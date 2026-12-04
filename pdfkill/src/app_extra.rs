@@ -419,6 +419,9 @@ impl Viewer {
         };
         let (mut done, mut naming, mut help) = (false, false, false);
         let mut files: Option<bool> = None;
+        let mut check_now = false;
+        let update_before = !self.ribbon.settings.no_update_check;
+        let mut update_on = update_before;
         let has_document = self.project.is_some();
         let tab_key = egui::Id::NULL.with("pengaturan-tab");
         let mut tab: usize = ctx.data(|d| d.get_temp(tab_key)).unwrap_or(0);
@@ -506,6 +509,23 @@ impl Viewer {
                                 ui,
                                 "Windows menyerahkan pilihan aplikasi bawaan PDF kepada Anda.",
                             );
+                            ui.add_space(tokens::SPACE_2);
+                            dialog::text(ui, "Pembaruan");
+                            dialog::check(ui, &mut update_on, "Periksa pembaruan saat PDFKill dibuka");
+                            check_now = dialog::wide_button(
+                                ui,
+                                Button::Plain,
+                                "Periksa pembaruan sekarang",
+                                ui.available_width(),
+                            )
+                            .clicked();
+                            dialog::caption(
+                                ui,
+                                &format!(
+                                    "Versi sekarang {}. Hanya nomor versi yang dikirim saat memeriksa.",
+                                    crate::pdfkill_updater::current()
+                                ),
+                            );
                         }
                         1 => {
                             dialog::text(ui, "Tema");
@@ -559,6 +579,12 @@ impl Viewer {
             2 => Some(false),
             _ => None,
         };
+        if update_on != update_before {
+            self.ribbon.set_update_check(update_on);
+        }
+        if check_now {
+            crate::pdfkill_updater::start_check(ctx, true);
+        }
         if loupe != loupe_before {
             self.ribbon.set_loupe(loupe);
         }

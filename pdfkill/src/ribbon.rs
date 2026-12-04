@@ -652,6 +652,8 @@ pub struct Settings {
     pub positions: Vec<(PathBuf, usize, f64)>,
     /// Kosong = ikuti pengaturan animasi Windows.
     pub reduce_motion: Option<bool>,
+    /// Pemeriksaan pembaruan saat dibuka dimatikan pemilik (bawaan: nyala).
+    pub no_update_check: bool,
     /// Lebar dan tinggi jendela terakhir.
     pub window: Option<[f32; 2]>,
     /// Huruf alat Engineering yang diubah pemilik: kunci alat -> nama tombol.
@@ -726,6 +728,11 @@ impl Ribbon {
 
     pub fn set_loupe(&mut self, on: bool) {
         self.settings.loupe_off = !on;
+        self.save();
+    }
+
+    pub fn set_update_check(&mut self, on: bool) {
+        self.settings.no_update_check = !on;
         self.save();
     }
 

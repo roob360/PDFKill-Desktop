@@ -18,6 +18,8 @@ regex = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 base64 = "0.22"
 ab_glyph = "0.2"
+ureq = "3"
+minisign-verify = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_Storage_Xps", "Win32_System_Registry", "Win32_Security", "Win32_UI_Shell"] }

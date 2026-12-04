@@ -230,6 +230,11 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        id: "app.check_update",
+        help: "Periksa versi baru di server pembaruan (hanya memeriksa, tidak mengunduh atau memasang)",
+        params: &[],
+    },
+    Command {
         id: "ocr.rewrite_line",
         help: "Ganti tulisan satu baris pindaian: kotaknya ditutup warna kertas, teks baru warna tinta",
         params: &[
@@ -1391,6 +1396,15 @@ impl Viewer {
                     }
                 });
                 Ok(json!({ "changed": changed }))
+            }
+            "app.check_update" => {
+                let current = crate::pdfkill_updater::current();
+                Ok(match crate::pdfkill_updater::check()? {
+                    Some(info) => {
+                        json!({ "current": current, "available": info.version, "notes": info.notes })
+                    }
+                    None => json!({ "current": current, "available": null }),
+                })
             }
             "ocr.rewrite_line" => {
                 let page = self.page_param(&params)?;
