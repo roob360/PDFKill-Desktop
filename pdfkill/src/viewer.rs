@@ -253,7 +253,8 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(ctx: egui::Context, file: Option<PathBuf>) -> Self {
-        let ribbon = Ribbon::load();
+        let mut ribbon = Ribbon::load();
+        ribbon.other = Some(crate::ribbon::Tab::Home);
         let mut sidebar =
             Sidebar::new(std::env::var_os("PDFKILL_PANEL").is_some() || ribbon.settings.sidebar);
         sidebar.tab = crate::sidebar::Tab::from_index(ribbon.settings.sidebar_tab);
@@ -388,6 +389,8 @@ impl Viewer {
     /// Kosongkan semua yang menyangkut dokumen sekarang.
     fn reset(&mut self) {
         self.remember_position();
+        // Dokumen baru selalu dimulai dari Beranda, bukan tab ribbon terakhir.
+        self.ribbon.other = Some(crate::ribbon::Tab::Home);
         self.name.clear();
         self.project = None;
         self.tab = PanelTab::default();

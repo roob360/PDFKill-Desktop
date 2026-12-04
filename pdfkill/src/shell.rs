@@ -268,8 +268,8 @@ impl Viewer {
     pub(crate) fn set_mode(&mut self, mode: Mode) {
         if self.mode != mode {
             self.mode = mode;
-            // Tab dan flyout ribbon berbeda tiap mode.
-            self.ribbon.other = None;
+            // Tab dan flyout ribbon berbeda tiap mode; tiap mode dibuka di Beranda.
+            self.ribbon.other = Some(crate::ribbon::Tab::Home);
             self.ribbon.open = None;
             // Alat ukur hanya ada di Engineering.
             self.drawing.cancel();
