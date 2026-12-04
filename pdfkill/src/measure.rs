@@ -762,6 +762,8 @@ impl Viewer {
     /// Ukuran atau dimensi di bawah penunjuk, yang digambar paling akhir didahulukan.
     fn hit(&self, view: &Projection, pointer: Pos2) -> Option<u64> {
         let takeoff = &self.project.as_ref()?.takeoff;
+        // Halaman yang tidak digambar tidak boleh ikut terpilih.
+        let only = self.only_page();
         let near = |line: &[Pos2]| {
             line.windows(2)
                 .any(|w| segment_distance(pointer, w[0], w[1]) <= GRAB)
@@ -769,6 +771,7 @@ impl Viewer {
         if takeoff.dimensions_shown() {
             let dimension = takeoff.data.dimensions.iter().rev().find(|d| {
                 d.page < self.sizes.len()
+                    && only.is_none_or(|p| p == d.page)
                     && self
                         .dimension_lines(view, d)
                         .is_some_and(|(lines, _)| lines.iter().any(|l| near(l)))
@@ -779,7 +782,10 @@ impl Viewer {
         }
         takeoff.data.measures.iter().rev().find_map(|m| {
             let item = takeoff.item(m.item_id).filter(|i| self.item_visible(i))?;
-            if m.page >= self.sizes.len() || (m.deduct && !takeoff.deduct_shown()) {
+            if m.page >= self.sizes.len()
+                || only.is_some_and(|p| p != m.page)
+                || (m.deduct && !takeoff.deduct_shown())
+            {
                 return None;
             }
             let pts = self.screen_points(view, m);

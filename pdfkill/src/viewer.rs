@@ -1259,17 +1259,20 @@ impl Viewer {
             );
             self.draw_overlay(ui.ctx(), &painter, page, area);
         }
-        self.draw_measures(ui, &painter, &response, &projection, first..=last);
+        // Lapisan di atas halaman mengikuti halaman yang digambar; tanpa ini isi halaman
+        // tetangga muncul di bawah halaman aktif tanpa kertasnya.
+        let shown = only.map_or(first..=last, |p| p..=p);
+        self.draw_measures(ui, &painter, &response, &projection, shown.clone());
         self.draw_find(&painter, ui.ctx(), &projection);
-        self.draw_markup(&painter, &projection, &(first..=last));
-        self.draw_mapping(&painter, &projection, &(first..=last));
-        self.draw_ocr(&painter, &projection, &(first..=last));
-        self.draw_grid(&painter, &projection, &(first..=last));
-        self.draw_revision_flags(&painter, &projection, &(first..=last));
-        self.draw_tags(&painter, &projection, &(first..=last));
-        self.draw_xref(ui, &painter, &projection, &(first..=last));
-        self.draw_vector(&painter, &projection, &(first..=last));
-        self.draw_text_marks(&painter, &projection, &(first..=last));
+        self.draw_markup(&painter, &projection, &shown);
+        self.draw_mapping(&painter, &projection, &shown);
+        self.draw_ocr(&painter, &projection, &shown);
+        self.draw_grid(&painter, &projection, &shown);
+        self.draw_revision_flags(&painter, &projection, &shown);
+        self.draw_tags(&painter, &projection, &shown);
+        self.draw_xref(ui, &painter, &projection, &shown);
+        self.draw_vector(&painter, &projection, &shown);
+        self.draw_text_marks(&painter, &projection, &shown);
         self.draw_drag_box(ui, &painter);
 
         self.snaps.retain(|&page, _| (first..=last).contains(&page));
