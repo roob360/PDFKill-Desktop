@@ -230,6 +230,20 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        id: "ocr.rewrite_line",
+        help: "Ganti tulisan satu baris pindaian: kotaknya ditutup warna kertas, teks baru warna tinta",
+        params: &[
+            PAGE,
+            (
+                "box",
+                "array",
+                true,
+                "[x0, y0, x1, y1] satuan PDF menurut tampilan, asal kiri atas",
+            ),
+            ("text", "string", true, "Teks baru (huruf Latin)"),
+        ],
+    },
+    Command {
         id: "takeoff.insert_point",
         help: "Sisipkan satu titik pada ukuran Garis atau Luas",
         params: &[
@@ -1371,6 +1385,16 @@ impl Viewer {
                     }
                 });
                 Ok(json!({ "changed": changed }))
+            }
+            "ocr.rewrite_line" => {
+                let page = self.page_param(&params)?;
+                let rect: [f64; 4] = params.list("box")?;
+                let text: String = params.list("text")?;
+                if rect.iter().any(|v| !v.is_finite()) {
+                    return Err("Parameter box: angka tidak sah".into());
+                }
+                self.rewrite_scan_line(page, rect, &text)?;
+                Ok(json!({ "changed": true }))
             }
             "takeoff.insert_point" | "takeoff.remove_point" => {
                 let mid: u64 = params.list("id")?;

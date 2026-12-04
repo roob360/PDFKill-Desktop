@@ -811,6 +811,12 @@ impl Viewer {
             remap::apply(&current.mapping.data, &map, &self.sizes)?,
             remap::apply(&current.sheets, &map, &self.sizes)?,
         );
+        self.commit_document(next);
+        Ok(())
+    }
+
+    /// Pasang `next` sebagai dokumen yang terbuka; yang lama masuk riwayat urungkan.
+    fn commit_document(&mut self, next: crate::project::Opened) {
         // Memori: satu salinan PDF per langkah, jadi riwayat dibatasi.
         const KEEP: usize = 5;
         self.remember_position();
@@ -821,6 +827,28 @@ impl Viewer {
             }
         }
         self.replace_document(next);
+    }
+
+    /// Ganti isi satu baris pindaian (hasil OCR) di halaman `page` (mulai 0): kotak `rect`
+    /// ditutup warna kertas lalu `text` ditulis warna tinta. Nomor halaman tidak berubah,
+    /// jadi takeoff dan sebangsanya ikut apa adanya. Bisa diurungkan.
+    pub(crate) fn rewrite_scan_line(
+        &mut self,
+        page: usize,
+        rect: [f64; 4],
+        text: &str,
+    ) -> Result<(), String> {
+        let current = self.project.as_ref().ok_or("Belum ada dokumen")?;
+        let bytes = overlay_text::rewrite_scan_line(&current.pdf, page, rect, text)?;
+        let next = current.replaced(
+            bytes,
+            current.takeoff.data.clone(),
+            current.progress.data.clone(),
+            current.markup.data.clone(),
+            current.mapping.data.clone(),
+            current.sheets.clone(),
+        );
+        self.commit_document(next);
         Ok(())
     }
 

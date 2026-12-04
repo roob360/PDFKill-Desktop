@@ -290,6 +290,123 @@ pub fn add_text_layer(pdf: &[u8], pages: &[(usize, Vec<Boxed>)]) -> Result<Vec<u
     Ok(out)
 }
 
+/// Warna kertas dan tinta di dalam `rect` (piksel: x0, y0, x1, y1) pada gambar `pic`.
+/// Kertas = median piksel di cincin tipis tepat di luar kotak; tinta = rata-rata piksel kotak
+/// yang jauh berbeda dari kertas (hitam bila tidak ada).
+pub(crate) fn sample_colours(pic: &crate::ocr::Pic, rect: [f64; 4]) -> ([u8; 3], [u8; 3]) {
+    let at = |x: i64, y: i64| -> Option<[u8; 3]> {
+        if x < 0 || y < 0 || x >= pic.w as i64 || y >= pic.h as i64 {
+            return None;
+        }
+        let i = (y as usize * pic.w + x as usize) * 3;
+        Some([pic.data[i], pic.data[i + 1], pic.data[i + 2]])
+    };
+    let (x0, y0) = (rect[0].floor() as i64, rect[1].floor() as i64);
+    let (x1, y1) = (rect[2].ceil() as i64, rect[3].ceil() as i64);
+    let mut ring: [Vec<u8>; 3] = Default::default();
+    for y in (y0 - 3)..(y1 + 3) {
+        for x in (x0 - 3)..(x1 + 3) {
+            let inside = x >= x0 && x < x1 && y >= y0 && y < y1;
+            if inside {
+                continue;
+            }
+            if let Some(c) = at(x, y) {
+                for k in 0..3 {
+                    ring[k].push(c[k]);
+                }
+            }
+        }
+    }
+    let mut paper = [255u8; 3];
+    for k in 0..3 {
+        if !ring[k].is_empty() {
+            ring[k].sort_unstable();
+            paper[k] = ring[k][ring[k].len() / 2];
+        }
+    }
+    let (mut sum, mut n) = ([0u64; 3], 0u64);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if let Some(c) = at(x, y) {
+                let far: i32 = (0..3).map(|k| (c[k] as i32 - paper[k] as i32).abs()).sum();
+                if far > 150 {
+                    for k in 0..3 {
+                        sum[k] += c[k] as u64;
+                    }
+                    n += 1;
+                }
+            }
+        }
+    }
+    let ink = if n == 0 {
+        [0, 0, 0]
+    } else {
+        [0, 1, 2].map(|k| (sum[k] / n) as u8)
+    };
+    (paper, ink)
+}
+
+/// Ganti isi satu baris pindaian: tutup kotaknya dengan warna kertas, lalu tulis `text` dengan
+/// warna tinta. `rect` = [x0, y0, x1, y1] dalam koordinat tampilan (asal kiri atas), halaman
+/// `page` mulai 0. Gambar pindaian di bawahnya tidak diubah.
+pub fn rewrite_scan_line(
+    pdf: &[u8],
+    page: usize,
+    rect: [f64; 4],
+    text: &str,
+) -> Result<Vec<u8>, String> {
+    let bytes = encode(text)?;
+    let mut doc = Document::load_mem(pdf).map_err(err)?;
+    if doc.is_encrypted() {
+        return Err("PDF terkunci sandi tidak bisa diubah".into());
+    }
+    let id = *doc
+        .get_pages()
+        .get(&(page as u32 + 1))
+        .ok_or("Halaman tidak ada")?;
+    let [x0, y0, x1, y1] = rect;
+    let (box_w, box_h) = (x1 - x0, y1 - y0);
+    if box_w <= 0.0 || box_h <= 0.0 {
+        return Err("Kotak baris kosong".into());
+    }
+    let (pic, scale) =
+        crate::render::page_to_pic_with(std::sync::Arc::new(pdf.to_vec()), page, |_, _| 2.0)?;
+    let s = f64::from(scale);
+    let (paper, ink) = sample_colours(&pic, [x0 * s, y0 * s, x1 * s, y1 * s]);
+    let rgb = |c: [u8; 3]| c.map(|v| format!("{:.3}", f64::from(v) / 255.0)).join(" ");
+
+    let size = (box_h * 0.75).max(1.0);
+    let natural = width(&bytes, size).max(1.0);
+    // Terlalu lebar dipepatkan sampai seperempat; sisanya melebar ke kanan.
+    let tz = (100.0 * box_w / natural).clamp(75.0, 100.0);
+    let drawn = natural * tz / 100.0;
+    let cover_w = box_w.max(drawn);
+    let (m, _, h) = display_matrix(geometry(&doc, id)?.0, geometry(&doc, id)?.1);
+    let pad = 1.0;
+    let mut body = format!(
+        "q {} rg {:.2} {:.2} {:.2} {:.2} re f Q
+",
+        rgb(paper),
+        x0 - pad,
+        h - y1 - pad,
+        cover_w + 2.0 * pad,
+        box_h + 2.0 * pad
+    );
+    if !bytes.is_empty() {
+        body.push_str(&format!(
+            "q {} rg BT /{FONT} {size:.2} Tf {tz:.1} Tz {x0:.2} {:.2} Td <{}> Tj ET Q
+",
+            rgb(ink),
+            h - (y1 - box_h * 0.2),
+            hex(&bytes)
+        ));
+    }
+    append(&mut doc, id, m, &body)?;
+    let mut out = Vec::new();
+    doc.save_to(&mut out).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,6 +420,29 @@ mod tests {
         let (m, w, h) = display_matrix([0., 0., 100., 200.], 90);
         assert_eq!(([m[4], m[5]], w, h), ([100., 0.], 200., 100.));
         assert!((width(b"AA", 10.0) - 13.34).abs() < 1e-9);
+    }
+
+    #[test]
+    fn colours_come_from_paper_and_ink() {
+        // Kertas krem, tinta merah tua di tengah kotak 10x10.
+        let (w, h) = (30, 30);
+        let mut data = vec![0u8; w * h * 3];
+        for p in data.chunks_mut(3) {
+            p.copy_from_slice(&[250, 240, 220]);
+        }
+        for y in 12..18 {
+            for x in 12..18 {
+                let i = (y * w + x) * 3;
+                data[i..i + 3].copy_from_slice(&[120, 10, 10]);
+            }
+        }
+        let pic = crate::ocr::Pic { w, h, data };
+        let (paper, ink) = sample_colours(&pic, [10.0, 10.0, 20.0, 20.0]);
+        assert_eq!(paper, [250, 240, 220]);
+        assert_eq!(ink, [120, 10, 10]);
+        // Tanpa tinta: hitam.
+        let (_, ink) = sample_colours(&pic, [0.0, 0.0, 8.0, 8.0]);
+        assert_eq!(ink, [0, 0, 0]);
     }
 
     #[test]
