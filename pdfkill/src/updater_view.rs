@@ -48,7 +48,12 @@ impl Viewer {
                 } else {
                     0.0
                 };
-                ui.add(egui::ProgressBar::new(fraction).desired_height(8.0));
+                let accent = crate::theme::color(crate::theme::palette(ui.ctx()).accent);
+                ui.add(
+                    egui::ProgressBar::new(fraction)
+                        .desired_height(8.0)
+                        .fill(accent),
+                );
                 let mb = |n: u64| format!("{:.1}", n as f64 / 1_048_576.0).replace('.', ",");
                 dialog::caption(
                     ui,

@@ -16,7 +16,15 @@ Unicode true
 
 Name "PDFKill"
 OutFile "${KELUAR}"
-InstallDir "$LOCALAPPDATA\PDFKill"
+!ifdef UJI
+  ; Varian uji: folder, kunci, dan pintasan terpisah agar instalasi nyata tidak tersentuh.
+  !define NAMA_DIR "PDFKillUji"
+  !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PDFKillUji"
+!else
+  !define NAMA_DIR "PDFKill"
+  !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PDFKill"
+!endif
+InstallDir "$LOCALAPPDATA\${NAMA_DIR}"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 BrandingText "PDFKill ${VERSION}"
@@ -26,8 +34,6 @@ VIAddVersionKey "LegalCopyright" "PDFKill"
 VIAddVersionKey "FileDescription" "Pemasang PDFKill"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
-
-!define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PDFKill"
 
 !define MUI_ICON "..\desain\app-icon\pdfkill.ico"
 !define MUI_UNICON "..\desain\app-icon\pdfkill.ico"
@@ -97,8 +103,8 @@ Section "PDFKill" SecApp
 
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  CreateDirectory "$SMPROGRAMS\PDFKill"
-  CreateShortcut "$SMPROGRAMS\PDFKill\PDFKill.lnk" "$INSTDIR\pdfkill.exe"
+  CreateDirectory "$SMPROGRAMS\${NAMA_DIR}"
+  CreateShortcut "$SMPROGRAMS\${NAMA_DIR}\PDFKill.lnk" "$INSTDIR\pdfkill.exe"
 
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "PDFKill"
   WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
@@ -113,8 +119,13 @@ Section "PDFKill" SecApp
   WriteRegDWORD HKCU "${UNKEY}" "EstimatedSize" $3
 
   ; Ikon .pdf/.pkp dan "Buka dengan"; tidak memaksa PDFKill jadi aplikasi bawaan.
-  nsExec::Exec '"$INSTDIR\pdfkill.exe" --daftar-berkas'
-  Pop $0
+  !ifndef UJI
+    nsExec::Exec '"$INSTDIR\pdfkill.exe" --daftar-berkas'
+    Pop $0
+  !endif
+  ${If} $Pasif == 1
+    SetAutoClose true
+  ${EndIf}
 SectionEnd
 
 ; /R dari pembaruan: buka lagi PDFKill setelah selesai.
@@ -127,8 +138,10 @@ Function .onInstSuccess
 FunctionEnd
 
 Section "Uninstall"
-  nsExec::Exec '"$INSTDIR\pdfkill.exe" --lepas-berkas'
-  Pop $0
+  !ifndef UJI
+    nsExec::Exec '"$INSTDIR\pdfkill.exe" --lepas-berkas'
+    Pop $0
+  !endif
   Delete "$INSTDIR\pdfkill.exe"
   Delete "$INSTDIR\model\ppocr\det.onnx"
   Delete "$INSTDIR\model\ppocr\rec.onnx"
@@ -137,8 +150,8 @@ Section "Uninstall"
   RMDir "$INSTDIR\model"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
-  Delete "$SMPROGRAMS\PDFKill\PDFKill.lnk"
-  RMDir "$SMPROGRAMS\PDFKill"
+  Delete "$SMPROGRAMS\${NAMA_DIR}\PDFKill.lnk"
+  RMDir "$SMPROGRAMS\${NAMA_DIR}"
   DeleteRegKey HKCU "${UNKEY}"
   ; Pengaturan dan data pengguna (%LOCALAPPDATA%\PDFKill-Rust) sengaja dibiarkan.
 SectionEnd

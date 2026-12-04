@@ -440,7 +440,7 @@ impl Viewer {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = tokens::SPACE_4;
                 ui.allocate_ui_with_layout(
-                    egui::vec2(nav_width, 260.0),
+                    egui::vec2(nav_width, 384.0),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
                         ui.spacing_mut().item_spacing.y = tokens::SPACE_1;
@@ -455,14 +455,14 @@ impl Viewer {
                     },
                 );
                 let (line, _) =
-                    ui.allocate_exact_size(egui::vec2(1.0, 260.0), egui::Sense::hover());
+                    ui.allocate_exact_size(egui::vec2(1.0, 384.0), egui::Sense::hover());
                 ui.painter().rect_filled(
                     line,
                     0.0,
                     crate::theme::color(crate::theme::palette(ctx).line),
                 );
                 ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), 260.0),
+                    egui::vec2(ui.available_width(), 384.0),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| match tab {
                         0 => {

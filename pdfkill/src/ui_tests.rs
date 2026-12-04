@@ -1707,6 +1707,51 @@ fn foto_dialog() {
     }
 }
 
+/// Foto dialog pembaruan: `PDFKILL_FOTO=<folder> cargo test foto_pembaruan -- --ignored`
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_pembaruan() {
+    use crate::app_extra::AppForm;
+    use crate::pdfkill_updater::{self as up, Info, State};
+    use std::sync::atomic::Ordering;
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let info = Info {
+        version: "2.0.1".into(),
+        notes: "Yang baru\n\u{2022} Edit teks hasil OCR di halaman pindaian\n\u{2022} Bobot persentase tiap tahap progres\n\u{2022} Perbaikan simpan dan operasi halaman".into(),
+        url: "https://example.invalid/x.exe".into(),
+        signature: String::new(),
+    };
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        for name in ["tersedia", "mengunduh", "terbaru", "galat", "pengaturan"] {
+            let mut app = engineering();
+            app.ctx.set_theme(theme);
+            up::shared().done.store(13_000_000, Ordering::Relaxed);
+            up::shared().total.store(21_000_000, Ordering::Relaxed);
+            up::set_state(match name {
+                "tersedia" => State::Available(info.clone()),
+                "mengunduh" => State::Downloading(info.clone()),
+                "terbaru" => State::UpToDate("2.0.0".into()),
+                "galat" => State::Failed("Tidak ada koneksi ke github.com".into()),
+                _ => State::Idle,
+            });
+            if name == "pengaturan" {
+                viewer_mut(&mut app).open_app_form(AppForm::Settings);
+            }
+            for _ in 0..40 {
+                std::thread::sleep(Duration::from_millis(30));
+                app.step();
+            }
+            let tone = format!("{theme:?}").to_lowercase();
+            app.render()
+                .expect("render")
+                .save(folder.join(format!("pembaruan-{name}-{tone}.png")))
+                .unwrap();
+        }
+    }
+    up::set_state(State::Idle);
+}
+
 /// Foto dialog baru sesi 02-12-2026 untuk dibandingkan dengan desain.
 #[test]
 #[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
