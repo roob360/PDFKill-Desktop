@@ -83,18 +83,26 @@ impl Viewer {
         true
     }
 
+    /// Bila proses latar sudah selesai, lepaskan dan tampilkan pesannya. `true` bila selesai.
+    pub(crate) fn finish_task(&mut self) -> bool {
+        let Some(message) = self.task.as_ref().and_then(Task::finished) else {
+            return false;
+        };
+        self.task = None;
+        // Pesan kosong = proses yang hasilnya sudah tampil di tempat lain.
+        if !message.is_empty() {
+            self.toast(message, false);
+        }
+        true
+    }
+
     pub(crate) fn task_pill(&mut self, ui: &mut Ui, canvas: Rect) {
+        if self.finish_task() {
+            return;
+        }
         let Some(task) = &self.task else {
             return;
         };
-        if let Some(message) = task.finished() {
-            self.task = None;
-            // Pesan kosong = proses yang hasilnya sudah tampil di tempat lain.
-            if !message.is_empty() {
-                self.toast(message, false);
-            }
-            return;
-        }
         let done = task.progress.done.load(Ordering::Relaxed);
         let part = task.progress.part.load(Ordering::Relaxed) as f32 / 1000.0;
         let share = ((done as f32 + part) / task.total.max(1) as f32).min(1.0);

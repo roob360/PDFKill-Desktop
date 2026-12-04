@@ -211,6 +211,10 @@ pub fn run_command(args: &[String]) -> Result<(), String> {
             print!("{}", command_list());
             Ok(())
         }
+        [id, file, rest @ ..] if id == "skrip" => {
+            let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+            crate::skrip::run_remote(&text, rest.iter().any(|a| a == "--lanjut"))
+        }
         [id, rest @ ..] => {
             let result = call(&info_path()?, id, &parse_params(rest)?)?;
             println!("{result:#}");
@@ -223,7 +227,8 @@ fn tool_name(id: &str) -> String {
     id.replace('.', "_")
 }
 
-fn tools() -> Value {
+/// `compact`: tanpa keterangan per parameter, agar daftar alat lebih hemat token.
+fn tools(compact: bool) -> Value {
     let tools: Vec<Value> = COMMANDS
         .iter()
         .map(|command| {
@@ -231,10 +236,12 @@ fn tools() -> Value {
                 .params
                 .iter()
                 .map(|&(name, kind, _, help)| {
-                    (
-                        name.to_owned(),
-                        json!({ "type": kind, "description": help }),
-                    )
+                    let schema = if compact {
+                        json!({ "type": kind })
+                    } else {
+                        json!({ "type": kind, "description": help })
+                    };
+                    (name.to_owned(), schema)
                 })
                 .collect();
             let required: Vec<&str> = command.params.iter().filter(|p| p.2).map(|p| p.0).collect();
@@ -252,6 +259,7 @@ fn tools() -> Value {
 fn mcp_reply(
     message: &Value,
     run: &dyn Fn(&str, &Value) -> Result<Value, String>,
+    compact: bool,
 ) -> Option<Value> {
     let id = message.get("id")?.clone();
     let params = &message["params"];
@@ -264,7 +272,7 @@ fn mcp_reply(
                              koordinat satuan PDF dari kiri atas. Simpan hanya bila diminta.",
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(tools()),
+        "tools/list" => Ok(tools(compact)),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or_default();
             let outcome = match COMMANDS.iter().find(|c| tool_name(c.id) == name) {
@@ -287,7 +295,9 @@ fn mcp_reply(
 
 /// `pdfkill --mcp`: server MCP lewat stdio yang meneruskan ke aplikasi yang terbuka.
 pub fn run_mcp(args: &[String]) -> Result<(), String> {
-    let roots = crate::confine::Roots::parse(args)?;
+    let compact = args.iter().any(|a| a == "--compact");
+    let args: Vec<String> = args.iter().filter(|a| *a != "--compact").cloned().collect();
+    let roots = crate::confine::Roots::parse(&args)?;
     let info = info_path()?;
     let run = |id: &str, params: &Value| {
         roots.check(id, params)?;
@@ -299,7 +309,7 @@ pub fn run_mcp(args: &[String]) -> Result<(), String> {
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
-        if let Some(reply) = mcp_reply(&message, &run) {
+        if let Some(reply) = mcp_reply(&message, &run, compact) {
             writeln!(output, "{reply}").map_err(|e| e.to_string())?;
             output.flush().map_err(|e| e.to_string())?;
         }
@@ -360,6 +370,7 @@ mod tests {
             mcp_reply(
                 &json!({ "id": 1, "method": method, "params": params }),
                 &run,
+                false,
             )
             .unwrap()
         };
@@ -369,6 +380,9 @@ mod tests {
             list["result"]["tools"].as_array().unwrap().len(),
             COMMANDS.len()
         );
+        // Ringkas: skema tanpa keterangan per parameter.
+        let plain = serde_json::to_string(&tools(false)).unwrap().len();
+        assert!(serde_json::to_string(&tools(true)).unwrap().len() < plain);
         let done = ask("tools/call", json!({ "name": "progress_set_date" }));
         assert_eq!(
             done["result"]["content"][0]["text"],
@@ -379,6 +393,13 @@ mod tests {
             true
         );
         assert_eq!(ask("lain", json!({}))["error"]["code"], -32601);
-        assert!(mcp_reply(&json!({ "method": "notifications/initialized" }), &run).is_none());
+        assert!(
+            mcp_reply(
+                &json!({ "method": "notifications/initialized" }),
+                &run,
+                false
+            )
+            .is_none()
+        );
     }
 }

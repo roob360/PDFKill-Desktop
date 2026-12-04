@@ -763,6 +763,13 @@ impl Viewer {
         self.find.focus = true;
     }
 
+    /// Satu putaran tanpa jendela: terima balasan pekerja dan selesaikan proses latar.
+    pub(crate) fn pump(&mut self, ctx: &egui::Context) {
+        self.receive(ctx);
+        self.take_ocr_result();
+        self.finish_task();
+    }
+
     fn receive(&mut self, ctx: &egui::Context) {
         while let Ok(reply) = self.replies.try_recv() {
             match reply {

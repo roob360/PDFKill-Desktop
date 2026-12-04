@@ -72,6 +72,7 @@ mod sheets_view;
 mod shell;
 mod sidebar;
 mod signature;
+mod skrip;
 mod slope;
 mod snap;
 mod symbols;
@@ -113,6 +114,9 @@ fn main() -> ExitCode {
     let result = if mode == Some("--perintah") {
         let args: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
         control::run_command(&args)
+    } else if mode == Some("--tanpa-jendela") {
+        let rest: Vec<PathBuf> = args.collect();
+        headless(&rest)
     } else if mode == Some("--mcp") {
         let args: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
         control::run_mcp(&args)
@@ -151,6 +155,17 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `pdfkill --tanpa-jendela SKRIP [BERKAS.pdf] [--lanjut]`: jalankan skrip perintah tanpa jendela.
+fn headless(args: &[PathBuf]) -> Result<(), String> {
+    let keep_going = args.iter().any(|a| a == "--lanjut");
+    let mut files = args.iter().filter(|a| *a != "--lanjut");
+    let script = files
+        .next()
+        .ok_or("pakai: pdfkill --tanpa-jendela <skrip.jsonl> [berkas.pdf] [--lanjut]")?;
+    let text = std::fs::read_to_string(script).map_err(|e| format!("{}: {e}", script.display()))?;
+    skrip::run_headless(&text, files.next().cloned(), keep_going)
 }
 
 /// Tampilkan jendela. Mesin gambar bawaan `glow` (OpenGL): mulai jauh lebih cepat dan hemat
