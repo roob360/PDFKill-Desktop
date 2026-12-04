@@ -1266,6 +1266,7 @@ impl Viewer {
         // tetangga muncul di bawah halaman aktif tanpa kertasnya.
         let shown = only.map_or(first..=last, |p| p..=p);
         self.draw_measures(ui, &painter, &response, &projection, shown.clone());
+        self.selection_bar(ui.ctx(), &projection, view);
         self.draw_find(&painter, ui.ctx(), &projection);
         self.draw_markup(&painter, &projection, &shown);
         self.draw_mapping(&painter, &projection, &shown);

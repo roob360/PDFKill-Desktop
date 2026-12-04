@@ -280,11 +280,25 @@ impl Viewer {
         response.context_menu(|ui| {
             pick = pick_row(ui, &rows);
         });
+        if let Some(n) = pick {
+            self.measure_action(ctx, &m, &item, n);
+        }
+    }
+
+    /// Aksi atas satu ukuran, urutan sama dengan menu klik kanan dan mini toolbar:
+    /// 0 duplikat, 1 salin ke halaman, 2 deduct, 3 kunci, 4 properti, 5 hapus.
+    fn measure_action(
+        &mut self,
+        ctx: &egui::Context,
+        m: &crate::takeoff::Measure,
+        item: &crate::takeoff::Item,
+        n: usize,
+    ) {
         let Some(project) = &mut self.project else {
             return;
         };
-        match pick {
-            Some(0) => {
+        match n {
+            0 => {
                 let moved = m.pts.iter().map(|p| [p[0] + 12.0, p[1] + 12.0]).collect();
                 if let Some(id) = project
                     .takeoff
@@ -299,16 +313,92 @@ impl Viewer {
                     self.drawing.selected = Some(id);
                 }
             }
-            Some(1) => self.run(ctx, Action::CopyPages),
-            Some(2) => {
+            1 => self.run(ctx, Action::CopyPages),
+            2 => {
                 project.takeoff.edit_measure(m.id, |c| c.deduct = !c.deduct);
             }
-            Some(3) => project
+            3 => project
                 .takeoff
                 .update_item(item.id, |i| i.locked = !i.locked),
-            Some(4) => self.open_item_properties(&item),
-            Some(5) => self.delete_selected(),
+            4 => self.open_item_properties(item),
+            5 => self.delete_selected(),
             _ => {}
+        }
+    }
+
+    /// Mini toolbar di atas ukuran Takeoff yang dipilih: aksi yang sama dengan klik kanan,
+    /// satu klik. Tidak tampil saat menggambar, menyeret titik, atau ada dialog.
+    pub(crate) fn selection_bar(
+        &mut self,
+        ctx: &egui::Context,
+        projection: &crate::measure::Projection,
+        canvas: egui::Rect,
+    ) {
+        let idle = self.markup_state.tool.is_none()
+            && !self.measuring()
+            && self.drag_tool.is_none()
+            && self.drawing.drag.is_none()
+            && !self.dialogs.any_open()
+            && self.app_form.is_none();
+        if !idle || self.mode != Mode::Engineering || self.tab != crate::viewer::PanelTab::Takeoff {
+            return;
+        }
+        let Some(project) = &self.project else { return };
+        let Some(m) = self
+            .drawing
+            .selected
+            .and_then(|id| project.takeoff.data.measures.iter().find(|m| m.id == id))
+            .cloned()
+        else {
+            return;
+        };
+        let Some(item) = project.takeoff.item(m.item_id).cloned() else {
+            return;
+        };
+        if self.only_page().is_some_and(|p| p != m.page) || m.page >= self.sizes.len() {
+            return;
+        }
+        let points = self.screen_points(projection, &m);
+        let Some(top) = points.iter().map(|p| p.y).reduce(f32::min) else {
+            return;
+        };
+        let (left, right) = points
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.x), b.max(p.x)));
+        let at = egui::pos2(
+            ((left + right) / 2.0).clamp(canvas.left() + 120.0, canvas.right() - 120.0),
+            (top - tokens::SPACE_3).max(canvas.top() + tokens::CONTROL_MD + tokens::SPACE_4),
+        );
+        let buttons = [
+            (Icon::Duplicate, "Duplikat (Ctrl D)", false),
+            (Icon::Extract, "Salin ke halaman", false),
+            (Icon::Deduct, "Jadikan deduct atau tambahan (D)", m.deduct),
+            (Icon::Lock, "Kunci atau buka kunci item", item.locked),
+            (Icon::Gear, "Properti item", false),
+            (Icon::Delete, "Hapus (Del)", false),
+        ];
+        let mut pick = None;
+        egui::Area::new(egui::Id::unique("mini-ukuran"))
+            .order(egui::Order::Middle)
+            .pivot(Align2::CENTER_BOTTOM)
+            .fixed_pos(at)
+            .show(ctx, |ui| {
+                crate::shell::floating(ui).show(ui, |ui| {
+                    ui.spacing_mut().interact_size.y = tokens::CONTROL_MD;
+                    ui.horizontal(|ui| {
+                        for (n, (icon, hint, on)) in buttons.iter().enumerate() {
+                            if n == 5 {
+                                ui.separator();
+                            }
+                            if icons::button(ui, *icon, hint, *on, true).clicked() {
+                                pick = Some(n);
+                            }
+                        }
+                    });
+                });
+            });
+        if let Some(n) = pick {
+            self.measure_action(ctx, &m, &item, n);
         }
     }
 }

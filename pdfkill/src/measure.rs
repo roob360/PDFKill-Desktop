@@ -747,7 +747,7 @@ impl Viewer {
     }
 
     /// Titik sebuah ukuran di layar, termasuk titik yang sedang diseret.
-    fn screen_points(&self, view: &Projection, measure: &takeoff::Measure) -> Vec<Pos2> {
+    pub(crate) fn screen_points(&self, view: &Projection, measure: &takeoff::Measure) -> Vec<Pos2> {
         measure
             .pts
             .iter()
