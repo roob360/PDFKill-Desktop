@@ -114,6 +114,7 @@ pub enum Action {
     InsertLink,
     FillForm,
     Compress,
+    Flatten,
     Ocr,
     Grid,
     Tags,
@@ -224,6 +225,7 @@ const EDIT: &[Group] = &[
         tools: tools![
             Form "Isi formulir" => FillForm,
             Compress "Kompres" => Compress,
+            Layers "Ratakan anotasi" => Flatten,
             Lock "Kata sandi" => Protect,
             Ocr "OCR" => Ocr,
             Verify "Tinjau OCR",
@@ -529,6 +531,7 @@ impl Viewer {
             Action::InsertLink => self.open_insert(Insert::Link),
             Action::FillForm => self.open_fields(),
             Action::Compress => self.compress_document(),
+            Action::Flatten => self.flatten_document(),
             Action::Ocr => self.open_ocr(),
             Action::Grid => self.open_grid(),
             Action::TurnView => self.turn_view(),
@@ -602,7 +605,7 @@ mod tests {
                 ("Halaman", 14),
                 ("Sisipkan", 6),
                 ("Anotasi", 3),
-                ("Dokumen", 6),
+                ("Dokumen", 7),
                 ("Tampilan", 7)
             ]
         );

@@ -48,6 +48,7 @@ mod panel;
 mod pdf_export;
 mod pdfkill_updater;
 mod pkp;
+mod placement;
 mod presets;
 mod print;
 mod print_dialog;

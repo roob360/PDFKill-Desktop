@@ -314,6 +314,7 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
                 Icon::Lock,
                 vec![
                     item(Icon::Compress, "Kompres", Action::Compress),
+                    item(Icon::Layers, "Ratakan", Action::Flatten),
                     item(Icon::Lock, "Kata sandi", Action::Protect),
                 ],
                 Vec::new(),

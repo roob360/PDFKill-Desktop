@@ -74,8 +74,6 @@ pub enum DocForm {
     },
     Insert {
         what: Insert,
-        /// Kiri, atas, lebar, tinggi dalam mm.
-        place: [String; 4],
         value: String,
         error: String,
     },
@@ -92,24 +90,6 @@ pub enum Insert {
     Text,
     Image,
     Link,
-}
-
-const MM: f64 = 72.0 / 25.4;
-
-fn millimetres(place: &[String; 4]) -> Result<[f64; 4], String> {
-    let mut values = [0.0; 4];
-    for (slot, text) in values.iter_mut().zip(place) {
-        let value = text.trim().replace(',', ".").parse::<f64>().ok();
-        *slot = value
-            .filter(|v| v.is_finite() && *v >= 0.0)
-            .ok_or("Letak dan ukuran harus angka mm")?
-            * MM;
-    }
-    let [x, y, w, h] = values;
-    if w <= 0.0 || h <= 0.0 {
-        return Err("Lebar dan tinggi harus lebih dari 0".into());
-    }
-    Ok([x, y, x + w, y + h])
 }
 
 impl Viewer {
@@ -131,6 +111,20 @@ impl Viewer {
         self.write_copy(&path, bytes)?;
         self.toast_file("PDF baru disimpan".into(), &path);
         Ok(true)
+    }
+
+    /// Ratakan anotasi dan isian formulir; bekerja di memori dan bisa diurungkan.
+    pub(crate) fn flatten_document(&mut self) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        match doc_ops::flatten(&project.pdf).and_then(|(bytes, n)| {
+            self.apply_bytes(bytes)?;
+            Ok(n)
+        }) {
+            Ok(n) => self.toast(format!("{n} anotasi diratakan"), true),
+            Err(error) => self.toast(error, false),
+        }
     }
 
     pub(crate) fn compress_document(&mut self) {
@@ -366,14 +360,8 @@ impl Viewer {
     }
 
     pub(crate) fn open_insert(&mut self, what: Insert) {
-        let size = match what {
-            Insert::Text => ["20", "20", "80", "8"],
-            Insert::Image => ["20", "20", "60", "40"],
-            Insert::Link => ["20", "20", "60", "8"],
-        };
         self.doc_form = Some(DocForm::Insert {
             what,
-            place: size.map(str::to_owned),
             value: String::new(),
             error: String::new(),
         });
@@ -452,12 +440,7 @@ impl Viewer {
                 error,
             } => self.unlock_form(ctx, path, password, error),
             DocForm::Fields { fields, error } => self.fields_form(ctx, fields, error),
-            DocForm::Insert {
-                what,
-                place,
-                value,
-                error,
-            } => self.insert_form(ctx, *what, place, value, error),
+            DocForm::Insert { what, value, error } => self.insert_form(ctx, *what, value, error),
             DocForm::Ocr {
                 scope,
                 layer,
@@ -631,7 +614,6 @@ impl Viewer {
         &mut self,
         ctx: &egui::Context,
         what: Insert,
-        place: &mut [String; 4],
         value: &mut String,
         error: &mut String,
     ) -> bool {
@@ -643,7 +625,10 @@ impl Viewer {
         };
         let (mut apply, mut cancel) = (false, false);
         let response = dialog::show(ctx, "sisipkan", Size::Medium, title, |ui| {
-            let body = format!("Di halaman {}. Hasilnya berkas PDF baru.", page + 1);
+            let body = format!(
+                "Di halaman {}. Letaknya diatur langsung di halaman: seret, tarik titik untuk ukuran.",
+                page + 1
+            );
             dialog::text(ui, &body);
             match what {
                 Insert::Text => {
@@ -666,25 +651,12 @@ impl Viewer {
                     }
                 }
             }
-            for (label, slot) in [
-                "Dari kiri (mm)",
-                "Dari atas (mm)",
-                "Lebar (mm)",
-                "Tinggi (mm)",
-            ]
-            .iter()
-            .zip(place.iter_mut())
-            // Tinggi gambar mengikuti perbandingan aslinya.
-            .take(if what == Insert::Image { 3 } else { 4 })
-            {
-                dialog::form_row(ui, label, slot);
-            }
             dialog::error(ui, error);
             dialog::footer(
                 ui,
                 |_| {},
                 |ui| {
-                    apply = dialog::button(ui, Button::Primary, "Terapkan").clicked();
+                    apply = dialog::button(ui, Button::Primary, "Tempatkan").clicked();
                     cancel = dialog::button(ui, Button::Text, "Batal").clicked();
                 },
             );
@@ -695,16 +667,20 @@ impl Viewer {
         if !apply {
             return true;
         }
-        let result = millimetres(place)
-            .and_then(|rect| self.inserted(what, page, rect, value))
-            .and_then(|bytes| self.apply_bytes(bytes));
-        match result {
+        let ready = match what {
+            Insert::Text if value.trim().is_empty() => Err("Isi tulisannya dulu"),
+            Insert::Link if value.trim().is_empty() => Err("Isi alamat tautan dulu"),
+            Insert::Image if value.trim().is_empty() => Err("Pilih gambarnya dulu"),
+            Insert::Image if std::fs::read(value.trim()).is_err() => Err("Gambar tidak terbaca"),
+            _ => Ok(()),
+        };
+        match ready {
             Ok(()) => {
-                self.toast("Disisipkan".into(), true);
+                self.start_placement(what, value.clone());
                 false
             }
             Err(message) => {
-                *error = message;
+                *error = message.to_owned();
                 true
             }
         }

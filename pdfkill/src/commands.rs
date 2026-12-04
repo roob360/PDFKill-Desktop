@@ -128,6 +128,19 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        id: "doc.flatten",
+        help: "Ratakan anotasi dan isian formulir ke isi halaman; tulis PDF baru",
+        params: &[
+            ("path", "string", true, "Berkas .pdf hasil"),
+            (
+                "overwrite",
+                "boolean",
+                false,
+                "Izinkan menimpa berkas yang sudah ada",
+            ),
+        ],
+    },
+    Command {
         id: "page.merge",
         help: "Buat PDF baru: dokumen terbuka digabung dengan berkas lain",
         params: &[
@@ -1539,6 +1552,16 @@ impl Viewer {
                 }
                 let pages = self.export_progress_pdf(&path)?;
                 Ok(json!({ "saved": path.display().to_string(), "pages": pages }))
+            }
+            "doc.flatten" => {
+                let path = PathBuf::from(params.need_text("path")?);
+                if path.exists() && !params.flag("overwrite") {
+                    return Err("Berkas sudah ada; pakai overwrite=true untuk menimpa".into());
+                }
+                let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+                let (bytes, count) = crate::doc_ops::flatten(&project.pdf)?;
+                self.write_copy(&path, &bytes)?;
+                Ok(json!({ "flattened": count, "path": path }))
             }
             "page.edit" | "page.merge" => {
                 let path = PathBuf::from(params.need_text("path")?);

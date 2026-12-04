@@ -179,6 +179,8 @@ pub struct Viewer {
     /// Pilihan teks mengikuti aliran (halaman, kotak baris); hilang saat klik berikutnya.
     /// Gambar di titik klik kanan terakhir (halaman, kotak).
     pub(crate) image_hit: Option<(usize, [f64; 4])>,
+    /// Kotak teks, gambar, atau tautan yang sedang ditempatkan di halaman.
+    pub(crate) placement: Option<crate::placement::Placement>,
     pub(crate) text_pick: Option<(usize, Vec<[f64; 4]>)>,
     /// Berkas lain yang ditumpuk di atas halaman.
     pub(crate) overlay: Option<Box<revision::Stack>>,
@@ -325,6 +327,7 @@ impl Viewer {
             tag_form: None,
             text_marks: Vec::new(),
             text_pick: None,
+            placement: None,
             image_hit: None,
             overlay: None,
             mapping_state: MappingState::default(),
@@ -1144,6 +1147,10 @@ impl Viewer {
         if ui.ctx().egui_wants_keyboard_input() {
             return;
         }
+        // Dokumen sedang dibuka ulang (sesudah operasi halaman): ukuran belum terbaca.
+        if self.sizes.is_empty() {
+            return;
+        }
         let current = self.page_at(self.center.1);
         let last = self.sizes.len() - 1;
         let (previous, next, home, end, fit) = ui.input(|i| {
@@ -1232,6 +1239,7 @@ impl Viewer {
         };
         if !self.dialogs.any_open()
             && self.app_form.is_none()
+            && !self.placement_input(ui, &response, &before)
             && !self.find_input(ui, &response, &before)
             && !self.drag_input(ui, &response, &before)
             && !self.markup_input(ui, &response, &before)
@@ -1274,7 +1282,9 @@ impl Viewer {
             if only.is_some_and(|p| p != page) {
                 continue;
             }
-            let (w, h) = self.sizes[page];
+            let Some(&(w, h)) = self.sizes.get(page) else {
+                continue;
+            };
             let origin = (-(w as f64) / 2.0, self.tops[page]);
             let rect = Rect::from_min_max(
                 to_screen(origin.0, origin.1),
@@ -1409,6 +1419,7 @@ impl Viewer {
         self.draw_text_marks(&painter, &projection, &shown);
         self.draw_drag_box(ui, &painter);
         self.draw_text_pick(&painter, &projection, &shown);
+        self.draw_placement(ui, &projection, &shown);
 
         self.snaps.retain(|&page, _| (first..=last).contains(&page));
         self.tiles.retain(|&page, _| (first..=last).contains(&page));
@@ -1543,6 +1554,7 @@ impl Viewer {
                     self.layers_panel(ui, area);
                     self.text_marks_pill(ui, area);
                     self.markup_bar(ui, area);
+                    self.placement_pill(ui, area);
                 }
                 self.tool_pill(ui, area);
                 self.brush_bar(ui, area);

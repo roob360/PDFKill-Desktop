@@ -2922,3 +2922,36 @@ fn foto_tanda_tangan() {
         .save(folder.join("tanda-tangan.png"))
         .unwrap();
 }
+
+#[test]
+fn placement_is_visual_and_enter_inserts_undoably() {
+    use crate::doc_tools::Insert;
+    let mut app = app();
+    for _ in 0..50 {
+        app.run_steps(2);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        if !viewer(&app).sizes.is_empty() {
+            break;
+        }
+    }
+    viewer_mut(&mut app).start_placement(Insert::Text, "Halo".into());
+    app.run_steps(3);
+    assert!(viewer(&app).placement.is_some());
+    app.get_by_label("Tempatkan");
+    assert!(
+        !viewer(&app).dirty(),
+        "belum ada perubahan sebelum Tempatkan"
+    );
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    app.run_steps(3);
+    assert!(viewer(&app).placement.is_none());
+    assert!(viewer(&app).dirty());
+    viewer_mut(&mut app).start_placement(Insert::Link, "https://example.org".into());
+    app.run_steps(3);
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    app.run_steps(3);
+    assert!(
+        viewer(&app).placement.is_none(),
+        "Esc membatalkan tanpa mengubah"
+    );
+}

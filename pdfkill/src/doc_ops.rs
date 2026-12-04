@@ -553,6 +553,192 @@ pub fn add_image(
     bytes_of(doc)
 }
 
+/// Ratakan: tampilan (AP) anotasi dan isian formulir dilukis ke isi halaman lalu anotasinya
+/// dibuang, jadi tak bisa diubah lagi dan tampil sama di semua pembaca. Tautan tetap.
+/// Hasil: PDF baru dan jumlah anotasi yang diratakan.
+pub fn flatten(pdf: &[u8]) -> Result<(Vec<u8>, usize), String> {
+    let mut doc = load(pdf)?;
+    let pages: Vec<ObjectId> = doc.get_pages().values().copied().collect();
+    let mut total = 0;
+    for page in pages {
+        let list = match doc.get_object(page).and_then(Object::as_dict) {
+            Ok(d) => d.get(b"Annots").ok().cloned(),
+            Err(_) => None,
+        };
+        let Some(list) = list.and_then(|o| doc.dereference(&o).ok().map(|(_, o)| o.clone())) else {
+            continue;
+        };
+        let Ok(entries) = list.as_array() else {
+            continue;
+        };
+        let mut keep: Vec<Object> = Vec::new();
+        let mut draw = String::new();
+        let mut names: Vec<(String, ObjectId)> = Vec::new();
+        for entry in entries {
+            let baked = flatten_one(&doc, entry, names.len());
+            match baked {
+                Some((cm, form)) => {
+                    let name = format!("PKFl{}", total + names.len());
+                    draw.push_str(&format!(
+                        "q {cm} cm /{name} Do Q
+"
+                    ));
+                    names.push((name, form));
+                }
+                None => keep.push(entry.clone()),
+            }
+        }
+        if names.is_empty() {
+            continue;
+        }
+        total += names.len();
+        let open = doc.add_object(Stream::new(
+            Dictionary::new(),
+            b"q
+"
+            .to_vec(),
+        ));
+        let ours = doc.add_object(Stream::new(
+            Dictionary::new(),
+            format!(
+                "Q
+{draw}"
+            )
+            .into_bytes(),
+        ));
+        let mut contents: Vec<Object> = vec![open.into()];
+        contents.extend(doc.get_page_contents(page).into_iter().map(Object::from));
+        contents.push(ours.into());
+        let owned = |doc: &Document, value: Option<Object>| -> Dictionary {
+            value
+                .and_then(|v| {
+                    doc.dereference(&v)
+                        .ok()
+                        .and_then(|(_, o)| o.as_dict().ok().cloned())
+                })
+                .unwrap_or_default()
+        };
+        let mut resources = owned(&doc, inherited(&doc, page, b"Resources"));
+        let mut objects = owned(&doc, resources.get(b"XObject").ok().cloned());
+        for (name, form) in &names {
+            objects.set(name.as_bytes().to_vec(), *form);
+        }
+        resources.set("XObject", objects);
+        let dict = doc
+            .get_object_mut(page)
+            .and_then(Object::as_dict_mut)
+            .map_err(err)?;
+        dict.set("Contents", contents);
+        dict.set("Resources", resources);
+        if keep.is_empty() {
+            dict.remove(b"Annots");
+        } else {
+            dict.set("Annots", keep);
+        }
+    }
+    if total == 0 {
+        return Err("Tidak ada anotasi atau isian yang bisa diratakan".into());
+    }
+    // Isian sudah menjadi gambar: formulirnya dibuang agar tidak ada isian hantu.
+    let form = doc
+        .catalog()
+        .ok()
+        .and_then(|c| c.get(b"AcroForm").ok().cloned());
+    if form.is_some()
+        && let Ok(root) = doc.catalog_mut()
+    {
+        root.remove(b"AcroForm");
+    }
+    Ok((bytes_of(doc)?, total))
+}
+
+/// Matriks `cm` dan objek tampilan satu anotasi, bila bisa diratakan.
+fn flatten_one(doc: &Document, entry: &Object, _n: usize) -> Option<(String, ObjectId)> {
+    let (_, annot) = doc.dereference(entry).ok()?;
+    let annot = annot.as_dict().ok()?;
+    let subtype = annot.get(b"Subtype").ok()?.as_name().ok()?;
+    if matches!(subtype, b"Link" | b"Popup") {
+        return None;
+    }
+    let flags = annot
+        .get(b"F")
+        .ok()
+        .and_then(|f| f.as_i64().ok())
+        .unwrap_or(0);
+    if flags & (2 | 32) != 0 {
+        return None; // tersembunyi atau tidak tampil
+    }
+    let numbers = |o: &Object| -> Option<Vec<f64>> {
+        let (_, o) = doc.dereference(o).ok()?;
+        o.as_array()
+            .ok()?
+            .iter()
+            .map(|v| v.as_float().ok().map(f64::from))
+            .collect()
+    };
+    let rect = numbers(annot.get(b"Rect").ok()?)?;
+    let normal = doc
+        .dereference(annot.get(b"AP").ok()?)
+        .ok()?
+        .1
+        .as_dict()
+        .ok()?
+        .get(b"N")
+        .ok()?
+        .clone();
+    let form_id = match &normal {
+        Object::Reference(id) => match doc.get_object(*id).ok()? {
+            Object::Stream(_) => *id,
+            Object::Dictionary(states) => {
+                let state = annot.get(b"AS").ok()?.as_name().ok()?;
+                states.get(state).ok()?.as_reference().ok()?
+            }
+            _ => return None,
+        },
+        Object::Dictionary(states) => {
+            let state = annot.get(b"AS").ok()?.as_name().ok()?;
+            states.get(state).ok()?.as_reference().ok()?
+        }
+        _ => return None,
+    };
+    let Object::Stream(form) = doc.get_object(form_id).ok()? else {
+        return None;
+    };
+    let bbox = numbers(form.dict.get(b"BBox").ok()?)?;
+    let m = form
+        .dict
+        .get(b"Matrix")
+        .ok()
+        .and_then(numbers)
+        .filter(|m| m.len() == 6)
+        .unwrap_or_else(|| vec![1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    if rect.len() < 4 || bbox.len() < 4 {
+        return None;
+    }
+    // Kotak BBox setelah Matrix, lalu dipetakan ke Rect anotasi (PDF 32000 12.5.5).
+    let corners = [
+        (bbox[0], bbox[1]),
+        (bbox[2], bbox[1]),
+        (bbox[2], bbox[3]),
+        (bbox[0], bbox[3]),
+    ]
+    .map(|(x, y)| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]));
+    let (bx0, bx1) = corners
+        .iter()
+        .fold((f64::MAX, f64::MIN), |a, c| (a.0.min(c.0), a.1.max(c.0)));
+    let (by0, by1) = corners
+        .iter()
+        .fold((f64::MAX, f64::MIN), |a, c| (a.0.min(c.1), a.1.max(c.1)));
+    let (rx0, rx1) = (rect[0].min(rect[2]), rect[0].max(rect[2]));
+    let (ry0, ry1) = (rect[1].min(rect[3]), rect[1].max(rect[3]));
+    if bx1 - bx0 <= 0.0 || by1 - by0 <= 0.0 {
+        return None;
+    }
+    let (sx, sy) = ((rx1 - rx0) / (bx1 - bx0), (ry1 - ry0) / (by1 - by0));
+    let (tx, ty) = (rx0 - bx0 * sx, ry0 - by0 * sy);
+    Some((format!("{sx:.6} 0 0 {sy:.6} {tx:.4} {ty:.4}"), form_id))
+}
+
 /// Satu halaman sebagai PNG pada `dpi`, sisi terpanjang dibatasi 6000 piksel.
 pub fn page_png(pdf: &Pdf, page: usize, dpi: f32) -> Result<Vec<u8>, String> {
     let page = pdf.pages().get(page).ok_or("Halaman tidak ada")?;
@@ -688,6 +874,59 @@ mod tests {
         let again = fields(&out).unwrap();
         assert_eq!(again[0].value, "Budi é");
         assert_eq!(again[1].value, "ya");
+    }
+
+    #[test]
+    fn flatten_paints_annotation_appearance_and_drops_the_annotation() {
+        let mut doc = Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        let look = doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Form",
+                "BBox" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+            },
+            b"0 g 0 0 10 10 re f".to_vec(),
+        ));
+        let annot = doc.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Square",
+            "Rect" => vec![100.into(), 100.into(), 150.into(), 150.into()],
+            "AP" => dictionary! { "N" => look },
+        });
+        let link = doc.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Link",
+            "Rect" => vec![0.into(), 0.into(), 20.into(), 20.into()],
+        });
+        let content = doc.add_object(Stream::new(Dictionary::new(), Vec::new()));
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages, "Contents" => content,
+            "MediaBox" => vec![0.into(), 0.into(), 200.into(), 200.into()],
+            "Annots" => vec![annot.into(), link.into()],
+        });
+        doc.objects.insert(
+            pages,
+            dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }.into(),
+        );
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", catalog);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+
+        let (out, count) = flatten(&bytes).unwrap();
+        assert_eq!(count, 1);
+        let back = Document::load_mem(&out).unwrap();
+        let id = back.get_pages()[&1];
+        // Tinggal tautan; kotak hitam 50 x 50 sudah menjadi isi halaman.
+        assert_eq!(back.get_page_annotations(id).unwrap().len(), 1);
+        let shown = Pdf::new(Arc::new(out)).unwrap();
+        let png = page_png(&shown, 0, 72.0).unwrap();
+        let pixels = Pixmap::from_png(std::io::Cursor::new(png)).unwrap();
+        let at = |x: usize, y: usize| pixels.data_as_u8_slice()[(y * 200 + x) * 4];
+        assert_eq!(at(125, 75), 0, "kotak dilukis di tempat anotasi");
+        assert_eq!(at(20, 20), 255);
+        assert!(
+            flatten(&sample()).is_err(),
+            "tanpa tampilan tidak ada yang diratakan"
+        );
     }
 
     #[test]
