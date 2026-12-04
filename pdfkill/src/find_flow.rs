@@ -531,16 +531,13 @@ impl Viewer {
             flow.template = outcome.run.template;
         }
         flow.stage = Stage::Review;
-        let n = flow.kept();
-        let note = if skipped > 0 {
-            format!("; {skipped} yang sudah dihitung dilewati")
-        } else {
-            String::new()
-        };
-        self.toast(
-            format!("{n} simbol ditemukan{note}; periksa lalu Terima"),
-            false,
-        );
+        // Jumlah temuan sudah ada di bilah; toast hanya untuk yang dilewati.
+        if skipped > 0 {
+            self.toast(
+                format!("{skipped} simbol yang sudah dihitung dilewati"),
+                false,
+            );
+        }
     }
 
     /// Terima: hasil yang tersisa jadi titik hitung; yang dihapus tercatat salah dan dipelajari.

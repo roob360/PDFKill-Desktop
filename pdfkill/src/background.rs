@@ -87,7 +87,10 @@ impl Viewer {
         };
         if let Some(message) = task.finished() {
             self.task = None;
-            self.toast(message, false);
+            // Pesan kosong = proses yang hasilnya sudah tampil di tempat lain.
+            if !message.is_empty() {
+                self.toast(message, false);
+            }
             return;
         }
         let done = task.progress.done.load(Ordering::Relaxed);

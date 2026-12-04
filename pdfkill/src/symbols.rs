@@ -418,7 +418,7 @@ impl crate::viewer::Viewer {
                 if let Ok(mut slot) = slot.lock() {
                     *slot = Some((page, crate::detect_log::Outcome { run }));
                 }
-                Ok("Pencarian selesai".to_owned())
+                Ok(String::new())
             })
         });
     }

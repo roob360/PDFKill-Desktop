@@ -1059,10 +1059,12 @@ impl Viewer {
         let (text, undo) = (toast.text.clone(), toast.undo);
         let middle = self.focus_point(canvas).x;
         let mut clicked = false;
+        // Bilah Cari simbol menempati dasar kanvas; toast duduk di atasnya, bukan menimpanya.
+        let lift = if self.find_flow.is_some() { 56.0 } else { 0.0 };
         egui::Area::new(egui::Id::unique("toast"))
             .order(egui::Order::Middle)
             .pivot(Align2::CENTER_BOTTOM)
-            .fixed_pos(pos2(middle, canvas.bottom() - 68.0))
+            .fixed_pos(pos2(middle, canvas.bottom() - 68.0 - lift))
             .show(ui.ctx(), |ui| {
                 crate::shell::floating(ui).show(ui, |ui| {
                     ui.spacing_mut().interact_size.y = 26.0;
