@@ -325,6 +325,22 @@ impl Markup {
         })
     }
 
+    /// Pindah dan ubah ukuran tanda tangan ke kotak `[x0, y0, x1, y1]`.
+    pub fn set_sign_rect(&mut self, id: u64, rect: [f64; 4]) -> bool {
+        let (w, h) = (rect[2] - rect[0], rect[3] - rect[1]);
+        if !rect.iter().all(|v| v.is_finite()) || !(w > 0.0 && w < 5000.0 && h > 0.0 && h < 5000.0)
+        {
+            return false;
+        }
+        self.change("ubah ukuran tanda tangan", |items| {
+            if let Some(a) = items.iter_mut().find(|a| a.id == id && a.kind == "sign") {
+                a.pts = vec![[rect[0], rect[1]]];
+                a.extra.insert("w".into(), w.into());
+                a.extra.insert("h".into(), h.into());
+            }
+        })
+    }
+
     pub fn set_hidden(&mut self, id: u64, hidden: bool) -> bool {
         self.change("sembunyikan markup", |items| {
             if let Some(a) = items.iter_mut().find(|a| a.id == id) {

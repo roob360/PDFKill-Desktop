@@ -43,6 +43,50 @@ pub struct MarkupState {
     pub color_open: bool,
     /// Tanda tangan yang siap ditempel (alat Sign).
     pub pending_sign: Option<crate::signature::Sig>,
+    /// Ubah ukuran tanda tangan terpilih lewat sudutnya.
+    resize: Option<Resize>,
+}
+
+/// Seretan sudut tanda tangan: sudut 0 kiri atas, 1 kanan atas, 2 kanan bawah, 3 kiri bawah.
+#[derive(Clone, Copy)]
+struct Resize {
+    id: u64,
+    page: usize,
+    corner: usize,
+    from: [f64; 4],
+    now: [f64; 4],
+}
+
+const HANDLE: f32 = 6.0;
+
+fn corners(b: [f64; 4]) -> [Point; 4] {
+    [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]
+}
+
+/// Kotak baru bila sudut `corner` ditarik ke `to`; sudut seberangnya tetap, perbandingan tetap.
+fn resized(from: [f64; 4], corner: usize, to: Point) -> [f64; 4] {
+    let anchor = corners(from)[(corner + 2) % 4];
+    let ratio = ((from[2] - from[0]) / (from[3] - from[1])).max(0.01);
+    let left = corner == 0 || corner == 3;
+    let top = corner == 0 || corner == 1;
+    let w = (if left {
+        anchor[0] - to[0]
+    } else {
+        to[0] - anchor[0]
+    })
+    .max(8.0);
+    let h = w / ratio;
+    let (x0, x1) = if left {
+        (anchor[0] - w, anchor[0])
+    } else {
+        (anchor[0], anchor[0] + w)
+    };
+    let (y0, y1) = if top {
+        (anchor[1] - h, anchor[1])
+    } else {
+        (anchor[1], anchor[1] + h)
+    };
+    [x0, y0, x1, y1]
 }
 
 /// Isian teks stempel atau catatan.
@@ -62,7 +106,7 @@ impl MarkupState {
     /// Seretan sekarang milik markup, jadi kanvas tidak ikut bergeser.
     pub fn holds_drag(&self) -> bool {
         match self.tool {
-            Some(MarkupTool::Select) => self.drag.is_some(),
+            Some(MarkupTool::Select) => self.drag.is_some() || self.resize.is_some(),
             tool => tool.is_some(),
         }
     }
@@ -82,6 +126,7 @@ impl Viewer {
         state.tool = (state.tool != Some(tool)).then_some(tool);
         state.draft = None;
         state.drag = None;
+        state.resize = None;
         state.selected = None;
         self.drag_tool = None;
         self.set_tool(crate::measure::Tool::Select);
@@ -251,9 +296,24 @@ impl Viewer {
                     let id = viewer.project.as_ref()?.markup.at(page, p, tolerance)?;
                     Some((id, page, p))
                 };
-                if started && let Some((id, page, p)) = origin.and_then(|o| under(self, o)) {
+                if started && let Some(grab) = origin.and_then(|o| self.sign_handle(view, o)) {
+                    self.markup_state.resize = Some(grab);
+                } else if started && let Some((id, page, p)) = origin.and_then(|o| under(self, o)) {
                     self.markup_state.selected = Some(id);
                     self.markup_state.drag = Some((id, page, p, p));
+                }
+                if let Some(pointer) = pointer
+                    && let Some((on, p)) = self.locate(view, pointer)
+                    && let Some(grab) = &mut self.markup_state.resize
+                    && on == grab.page
+                {
+                    grab.now = resized(grab.from, grab.corner, p);
+                }
+                if response.drag_stopped()
+                    && let Some(grab) = self.markup_state.resize.take()
+                    && let Some(project) = &mut self.project
+                {
+                    project.markup.set_sign_rect(grab.id, grab.now);
                 }
                 if let Some(pointer) = pointer
                     && let Some((on, p)) = self.locate(view, pointer)
@@ -273,10 +333,30 @@ impl Viewer {
                         pointer.and_then(|p| under(self, p)).map(|hit| hit.0);
                 }
                 // Tanpa markup di bawah kursor, seretan tetap menggeser gambar.
-                return self.markup_state.drag.is_some();
+                return self.markup_state.drag.is_some() || self.markup_state.resize.is_some();
             }
         }
         true
+    }
+
+    /// Sudut tanda tangan terpilih yang berada di bawah titik layar `at`.
+    fn sign_handle(&self, view: &Projection, at: Pos2) -> Option<Resize> {
+        let id = self.markup_state.selected?;
+        let a = self.project.as_ref()?.markup.item(id)?;
+        if a.kind != "sign" || a.page >= self.sizes.len() {
+            return None;
+        }
+        let from = a.bounds();
+        corners(from)
+            .iter()
+            .position(|&c| self.to_screen(view, a.page, c).distance(at) <= HANDLE * 1.8)
+            .map(|corner| Resize {
+                id,
+                page: a.page,
+                corner,
+                from,
+                now: from,
+            })
     }
 
     /// `true` bila tombol dipakai markup.
@@ -299,6 +379,26 @@ impl Viewer {
         {
             project.markup.set_hidden(id, true);
             self.toast(format!("{label} disembunyikan"), true);
+            return true;
+        }
+        if ctx.input(|i| i.key_pressed(Key::Enter) && self.markup_state.selected.is_some()) {
+            self.markup_state.selected = None;
+            return true;
+        }
+        // Panah menggeser tanda tangan terpilih 1 mm (Shift: 10 mm).
+        let arrow = ctx.input(|i| {
+            let step = if i.modifiers.shift { 10.0 } else { 1.0 } * 72.0 / 25.4;
+            let any = |k| i.key_pressed(k);
+            let dx = f64::from(any(Key::ArrowRight)) - f64::from(any(Key::ArrowLeft));
+            let dy = f64::from(any(Key::ArrowDown)) - f64::from(any(Key::ArrowUp));
+            (dx * step, dy * step)
+        });
+        if arrow != (0.0, 0.0)
+            && let Some(id) = self.markup_state.selected
+            && let Some(project) = &mut self.project
+            && project.markup.item(id).is_some_and(|a| a.kind == "sign")
+        {
+            project.markup.shift(id, arrow.0, arrow.1);
             return true;
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
@@ -333,6 +433,15 @@ impl Viewer {
                     for p in &mut a.pts {
                         *p = [p[0] + to[0] - from[0], p[1] + to[1] - from[1]];
                     }
+                }
+                if let Some(grab) = state.resize
+                    && grab.id == a.id
+                {
+                    a.pts = vec![[grab.now[0], grab.now[1]]];
+                    a.extra
+                        .insert("w".into(), (grab.now[2] - grab.now[0]).into());
+                    a.extra
+                        .insert("h".into(), (grab.now[3] - grab.now[1]).into());
                 }
                 self.draw_annot(painter, view, &a, state.selected == Some(a.id));
             }
@@ -450,6 +559,26 @@ impl Viewer {
                 Stroke::new(1.0, theme::selection(painter.ctx())),
                 StrokeKind::Outside,
             );
+            if a.kind == "sign" {
+                let accent = theme::selection(painter.ctx());
+                for c in corners([x0, y0, x1, y1]) {
+                    let at = to(c);
+                    painter.rect(
+                        Rect::from_center_size(at, vec2(HANDLE * 2.0, HANDLE * 2.0)),
+                        2.0,
+                        Color32::WHITE,
+                        Stroke::new(1.5, accent),
+                        StrokeKind::Middle,
+                    );
+                }
+                let mm = 25.4 / 72.0;
+                let tag = format!("{:.0} × {:.0} mm", (x1 - x0) * mm, (y1 - y0) * mm);
+                let top = to([(x0 + x1) / 2.0, y0]) - vec2(0.0, 22.0);
+                let galley = painter.layout_no_wrap(tag, theme::body(12.0), Color32::WHITE);
+                let pill = Rect::from_center_size(top, galley.size() + vec2(16.0, 8.0));
+                painter.rect_filled(pill, 12.0, Color32::from_rgb(0x26, 0x24, 0x1f));
+                painter.galley(pill.min + vec2(8.0, 4.0), galley, Color32::WHITE);
+            }
         }
     }
 
@@ -565,4 +694,36 @@ pub fn drawings(data: &markup::Data) -> Vec<(usize, Vec<Item>)> {
         }
     }
     pages.into_iter().filter(|(_, l)| !l.is_empty()).collect()
+}
+
+#[cfg(test)]
+mod resize_tests {
+    use super::*;
+
+    #[test]
+    fn corner_drag_keeps_opposite_corner_and_ratio() {
+        let from = [100.0, 100.0, 200.0, 150.0]; // 100 x 50
+        // Kanan bawah ditarik ke lebar 200: kiri atas tetap, tinggi 100.
+        assert_eq!(
+            resized(from, 2, [300.0, 999.0]),
+            [100.0, 100.0, 300.0, 200.0]
+        );
+        // Kiri atas ditarik: kanan bawah tetap.
+        assert_eq!(resized(from, 0, [150.0, 0.0]), [150.0, 125.0, 200.0, 150.0]);
+        // Tidak bisa lebih kecil dari 8.
+        assert_eq!(resized(from, 2, [90.0, 0.0])[2] - 100.0, 8.0);
+    }
+
+    #[test]
+    fn sign_rect_changes_size_as_one_undo_step() {
+        let mut markup = crate::markup::Markup::default();
+        let id = markup
+            .add_sign(0, [10.0, 10.0], "data:", 100.0, 50.0)
+            .unwrap();
+        assert!(markup.set_sign_rect(id, [20.0, 20.0, 80.0, 50.0]));
+        assert_eq!(markup.item(id).unwrap().bounds(), [20.0, 20.0, 80.0, 50.0]);
+        assert!(!markup.set_sign_rect(id, [20.0, 20.0, 20.0, 50.0]));
+        markup.undo();
+        assert_eq!(markup.item(id).unwrap().bounds(), [10.0, 10.0, 110.0, 60.0]);
+    }
 }

@@ -489,10 +489,19 @@ impl Viewer {
         };
         let w = PLACE_WIDTH;
         let h = w * sig.h / sig.w;
-        if let Some(project) = &mut self.project {
+        let placed = self.project.as_mut().and_then(|project| {
             project
                 .markup
-                .add_sign(page, [at[0] - w / 2.0, at[1] - h / 2.0], &sig.png, w, h);
+                .add_sign(page, [at[0] - w / 2.0, at[1] - h / 2.0], &sig.png, w, h)
+        });
+        if let Some(id) = placed {
+            // Langsung terpilih: seret untuk memindah, tarik sudut untuk ukuran, Enter selesai.
+            self.markup_state.tool = Some(MarkupTool::Select);
+            self.markup_state.selected = Some(id);
+            self.toast(
+                "Seret untuk memindah, tarik sudut untuk ukuran, Enter selesai".into(),
+                true,
+            );
         }
     }
 }
