@@ -325,6 +325,22 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "butuh hasil pemasang/buat-rilis.ps1 di pemasang/keluar"]
+    fn built_release_is_signed_for_this_app() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../pemasang/keluar");
+        let manifest = std::fs::read_to_string(folder.join("latest.json")).unwrap();
+        let info = parse_manifest(&manifest, "1.5.2")
+            .unwrap()
+            .expect("lebih baru dari 1.5.2");
+        let name = info.url.rsplit('/').next().unwrap();
+        let data = std::fs::read(folder.join(name)).unwrap();
+        verify(&data, &info.signature).expect("tanda tangan pemasang cocok");
+        let mut tampered = data;
+        tampered[2000] ^= 1;
+        assert!(verify(&tampered, &info.signature).is_err());
+    }
+
+    #[test]
     #[ignore = "butuh jaringan: mengunduh installer 1.5.2 asli dan memeriksa tanda tangannya"]
     fn real_release_verifies_and_tampering_fails() {
         let info = parse_manifest(
