@@ -452,6 +452,7 @@ impl Viewer {
                 dialog::check(ui, &mut labels, "Tampilkan angka di gambar");
                 dialog::text(ui, "Ukuran angka");
                 let sizes = [
+                    (0, "Otomatis"),
                     (80, "Kecil"),
                     (100, "Biasa"),
                     (130, "Besar"),

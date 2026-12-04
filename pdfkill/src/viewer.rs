@@ -1279,6 +1279,7 @@ impl Viewer {
                 )
         };
 
+        crate::measure::set_label_zoom(self.zoom as f32);
         let half = view.height() as f64 / 2.0 / self.zoom;
         let first = self.page_at(self.center.1 - half);
         let last = self.page_at(self.center.1 + half);

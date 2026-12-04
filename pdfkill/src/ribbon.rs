@@ -685,7 +685,10 @@ pub fn saved_window() -> [f32; 2] {
 
 impl Settings {
     pub fn label_percent(&self) -> u32 {
-        self.label_size.unwrap_or(100).clamp(50, 300)
+        match self.label_size {
+            None | Some(0) => 0,
+            Some(p) => p.clamp(50, 300),
+        }
     }
 
     pub fn number_format(&self) -> NumberFormat {
@@ -714,7 +717,7 @@ impl Ribbon {
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
         takeoff::set_number_format(settings.number_format());
-        measure::set_label_scale(settings.label_percent() as f32 / 100.0);
+        measure::set_label_percent(settings.label_percent());
         progress::set_single_color(settings.single_color.unwrap_or(1));
         report::set_name_pattern(&settings.export_pattern);
         Self {
@@ -793,7 +796,7 @@ impl Ribbon {
 
     pub fn set_label_percent(&mut self, percent: u32) {
         self.settings.label_size = Some(percent);
-        measure::set_label_scale(self.settings.label_percent() as f32 / 100.0);
+        measure::set_label_percent(self.settings.label_percent());
         self.save();
     }
 

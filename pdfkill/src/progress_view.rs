@@ -855,11 +855,8 @@ impl Viewer {
         // Urut atas ke bawah, kiri ke kanan, seperti membaca.
         points.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]).then(a.0[0].total_cmp(&b.0[0])));
         for (mark, text) in points {
-            let width = painter
-                .layout_no_wrap(text.clone(), theme::body(12.0), Color32::WHITE)
-                .size()
-                .x;
-            let [x0, y0, x1, y1] = placer.place(mark, f64::from(width) + 12.0, 20.0);
+            let size = crate::measure::chip_size(painter, &text);
+            let [x0, y0, x1, y1] = placer.place(mark, f64::from(size.x), f64::from(size.y));
             let middle = pos2(((x0 + x1) / 2.0) as f32, ((y0 + y1) / 2.0) as f32);
             chip(painter, middle, &text);
         }
@@ -1005,6 +1002,22 @@ impl Viewer {
             }
         }
         ui.separator();
+        let size = self.ribbon.settings.label_percent();
+        let mut picked = size;
+        ui.horizontal(|ui| {
+            ui.label("Ukuran tulisan");
+            for (value, name) in [
+                (0, "Otomatis"),
+                (80, "Kecil"),
+                (100, "Biasa"),
+                (130, "Besar"),
+            ] {
+                ui.selectable_value(&mut picked, value, name);
+            }
+        });
+        if picked != size {
+            self.ribbon.set_label_percent(picked);
+        }
         ui.checkbox(&mut self.marks.labels, "Tanggal di gambar");
         ui.checkbox(&mut self.marks.percent, "Persen di gambar");
         if let Some(project) = &mut self.project {

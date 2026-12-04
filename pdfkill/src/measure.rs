@@ -279,12 +279,41 @@ thread_local! {
     static LABEL_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
 }
 
-pub(crate) fn set_label_scale(scale: f32) {
-    LABEL_SCALE.set(scale.clamp(0.5, 3.0));
+thread_local! {
+    /// Zoom kanvas saat ini; dipakai ukuran label otomatis.
+    static LABEL_ZOOM: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+    static LABEL_AUTO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `percent` 0 = otomatis: label mengecil saat gambar diperkecil agar tidak menutupi elemen.
+pub(crate) fn set_label_percent(percent: u32) {
+    LABEL_AUTO.set(percent == 0);
+    LABEL_SCALE.set((percent as f32 / 100.0).clamp(0.5, 3.0));
+}
+
+pub(crate) fn set_label_zoom(zoom: f32) {
+    LABEL_ZOOM.set(zoom);
+}
+
+fn label_scale() -> f32 {
+    if LABEL_AUTO.get() {
+        LABEL_ZOOM.get().clamp(0.55, 1.1)
+    } else {
+        LABEL_SCALE.get()
+    }
+}
+
+/// Ukuran kotak label `text` di layar.
+pub(crate) fn chip_size(painter: &Painter, text: &str) -> egui::Vec2 {
+    let font = theme::body(tokens::FONT_LABEL * label_scale());
+    painter
+        .layout_no_wrap(text.to_owned(), font, Color32::WHITE)
+        .size()
+        + vec2(12.0, 6.0)
 }
 
 pub(crate) fn chip(painter: &Painter, at: Pos2, text: &str) {
-    let font = theme::body(tokens::FONT_LABEL * LABEL_SCALE.get());
+    let font = theme::body(tokens::FONT_LABEL * label_scale());
     let galley = painter.layout_no_wrap(text.to_owned(), font, Color32::WHITE);
     let area = Rect::from_center_size(at, galley.size() + vec2(12.0, 6.0));
     painter.rect_filled(area, tokens::RADIUS_SM, Color32::from_black_alpha(215));
