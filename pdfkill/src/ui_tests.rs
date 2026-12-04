@@ -2830,3 +2830,41 @@ fn engineering_draws_only_the_active_sheet_when_zoomed_out() {
     press(&mut app, Modifiers::COMMAND, Key::Num1);
     assert_eq!(viewer(&app).only_page(), None);
 }
+
+/// Mencoba panel samping dengan berkas nyata: `PDFKILL_UJI_BERKAS=<salinan .pkp/.pdf> cargo test uji_panel_berkas_nyata -- --ignored`
+#[test]
+#[ignore = "butuh berkas nyata lewat PDFKILL_UJI_BERKAS (pakai salinan, bukan aslinya)"]
+fn uji_panel_berkas_nyata() {
+    let file =
+        std::path::PathBuf::from(std::env::var("PDFKILL_UJI_BERKAS").expect("PDFKILL_UJI_BERKAS"));
+    let mut app = app_with(file);
+    viewer_mut(&mut app).sidebar.shown = true;
+    app.run_steps(5);
+    for tab in ["Lembar", "Isi", "Halaman", "Lembar", "Isi", "Halaman"] {
+        click(&mut app, tab);
+        std::thread::sleep(Duration::from_millis(300));
+        app.run_steps(5);
+        eprintln!("tab {tab} ok");
+    }
+    for hint in [
+        "Putar kiri 90°",
+        "Putar kanan 90°",
+        "Duplikat halaman",
+        "Sisipkan halaman kosong sesudahnya",
+        "Hapus halaman",
+    ] {
+        click(&mut app, hint);
+        let start = Instant::now();
+        while viewer(&app).sizes.is_empty() && start.elapsed() < Duration::from_secs(15) {
+            std::thread::sleep(Duration::from_millis(20));
+            app.step();
+        }
+        app.run_steps(5);
+        eprintln!("alat {hint} ok");
+    }
+    for mode in [Key::Num1, Key::Num2, Key::Num3] {
+        press(&mut app, Modifiers::COMMAND, mode);
+        app.run_steps(5);
+        eprintln!("mode {mode:?} ok");
+    }
+}

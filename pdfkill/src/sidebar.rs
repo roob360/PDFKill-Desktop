@@ -310,6 +310,11 @@ impl Viewer {
         let current = self.page_at(self.center.1);
         let rows = count.div_ceil(2);
         self.page_tools(ui, current);
+        // Alat halaman membongkar dokumen: ukuran halaman kosong sampai yang baru terbaca.
+        if self.sizes.len() != count {
+            ui.ctx().request_repaint();
+            return;
+        }
         ui.add_space(tokens::SPACE_2);
         ui.spacing_mut().item_spacing.y = 0.0;
 
@@ -463,7 +468,9 @@ impl Viewer {
                             color(t.accent_soft),
                         );
                     }
-                    let (w, h) = self.sizes[page];
+                    let Some(&(w, h)) = self.sizes.get(page) else {
+                        continue;
+                    };
                     let scale = (THUMB.x / w).min(THUMB.y / h);
                     let paper = Rect::from_center_size(cell.center(), vec2(w, h) * scale);
                     // Kerangka abu-abu selama thumbnail belum datang.
