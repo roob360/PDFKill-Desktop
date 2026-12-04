@@ -13,6 +13,8 @@ use crate::viewer::Viewer;
 #[derive(Clone, Default)]
 pub struct Progress {
     done: Arc<AtomicUsize>,
+    /// Kemajuan unit yang sedang dikerjakan, per seribu.
+    pub part: Arc<AtomicUsize>,
     cancel: Arc<AtomicBool>,
 }
 
@@ -94,7 +96,9 @@ impl Viewer {
             return;
         }
         let done = task.progress.done.load(Ordering::Relaxed);
-        let at = pos2(canvas.center().x, canvas.bottom() - 110.0);
+        let part = task.progress.part.load(Ordering::Relaxed) as f32 / 1000.0;
+        let share = ((done as f32 + part) / task.total.max(1) as f32).min(1.0);
+        let at = pos2(self.focus_point(canvas).x, canvas.bottom() - 110.0);
         let mut cancel = false;
         egui::Area::new(egui::Id::unique("proses"))
             .order(egui::Order::Foreground)
@@ -105,15 +109,23 @@ impl Viewer {
                     ui.horizontal(|ui| {
                         ui.add(egui::Spinner::new().size(14.0));
                         ui.label(&task.label);
-                        if task.total > 1 {
-                            let share = done as f32 / task.total as f32;
+                        {
+                            let text = if task.total > 1 {
+                                format!("{:.0}%  ({done}/{})", share * 100.0, task.total)
+                            } else {
+                                format!("{:.0}%", share * 100.0)
+                            };
                             ui.add(
                                 egui::ProgressBar::new(share)
-                                    .desired_width(120.0)
-                                    .text(format!("{done}/{}", task.total)),
+                                    .desired_width(140.0)
+                                    .text(text),
                             );
-                            cancel = crate::dialog::button(ui, crate::dialog::Kind::Plain, "Batal")
-                                .clicked();
+                            // Pembatalan dicek antar unit; satu unit tidak bisa dihentikan.
+                            if task.total > 1 {
+                                cancel =
+                                    crate::dialog::button(ui, crate::dialog::Kind::Plain, "Batal")
+                                        .clicked();
+                            }
                         }
                     });
                 });

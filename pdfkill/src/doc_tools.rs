@@ -311,10 +311,22 @@ impl Viewer {
         let ctx = ctx.clone();
         self.start_task(move || {
             Task::spawn("Membaca teks (OCR)", pages.len(), ctx, move |progress| {
-                let read = crate::ocr::read_pages_with(&pdf, &pages, 1600, true, |_| {
-                    progress.step();
-                    !progress.cancelled()
-                })?;
+                let mut first = true;
+                let read = crate::ocr::read_pages_part(
+                    &pdf,
+                    &pages,
+                    1600,
+                    true,
+                    Some(progress.part.clone()),
+                    |_| {
+                        // Halaman sebelumnya sudah selesai; hitung saat halaman berikutnya mulai.
+                        if !std::mem::take(&mut first) {
+                            progress.step();
+                        }
+                        !progress.cancelled()
+                    },
+                )?;
+                progress.step();
                 let count: usize = read.iter().map(|(_, l)| l.len()).sum();
                 if let Ok(mut slot) = slot.lock() {
                     *slot = Some((layer, read));

@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tract_onnx::pb::tensor_shape_proto::dimension::Value as Dim;
 use tract_onnx::pb::type_proto::Value as TypeValue;
@@ -193,6 +194,9 @@ pub struct Engine {
     rec: Net,
     chars: Vec<String>,
     allowed: Vec<usize>,
+    /// Kemajuan halaman ini dalam per seribu, dan bagian 0..1 yang dipegang lintasan berjalan.
+    report: Option<Arc<AtomicUsize>>,
+    span: (f32, f32),
 }
 
 /// Karakter yang diizinkan untuk gambar kerja: latin, angka, tanda baca teknis.
@@ -230,6 +234,8 @@ impl Engine {
             rec: Net::load(&dir.join("rec.onnx"))?,
             chars,
             allowed,
+            report: None,
+            span: (0.0, 1.0),
         })
     }
 
@@ -314,13 +320,22 @@ impl Engine {
         const TILE: usize = 2048;
         const OVERLAP: usize = 200;
         let mut all = Vec::new();
-        for y in starts(img.h, TILE, OVERLAP) {
-            for x in starts(img.w, TILE, OVERLAP) {
+        let (ys, xs) = (starts(img.h, TILE, OVERLAP), starts(img.w, TILE, OVERLAP));
+        let tiles = (ys.len() * xs.len()) as f32;
+        let mut done_tiles = 0.0;
+        for y in ys {
+            for x in xs.iter().copied() {
+                let at = done_tiles;
+                done_tiles += 1.0;
+                self.progress(at / tiles);
                 let tile = img.crop(x as f32, y as f32, (x + TILE) as f32, (y + TILE) as f32);
                 if tile.w == 0 || tile.h == 0 || tile.ink() < 0.0003 {
                     continue;
                 }
-                for (b, _) in self.detect(&tile, 2048)? {
+                let boxes = self.detect(&tile, 2048)?;
+                let count = boxes.len().max(1) as f32;
+                for (i, (b, _)) in boxes.into_iter().enumerate() {
+                    self.progress((at + i as f32 / count) / tiles);
                     let pad = ((b.y1 - b.y0) * 0.08).round().max(2.0);
                     let crop = tile.crop(b.x0 - pad, b.y0 - pad, b.x1 + pad, b.y1 + pad);
                     if let Some((text, conf)) = self.read(&crop)?
@@ -338,14 +353,25 @@ impl Engine {
                 }
             }
         }
+        self.progress(1.0);
         Ok(merge(join_seams(all)))
+    }
+
+    /// Lapor kemajuan `inner` (0..1) dari lintasan yang sedang berjalan.
+    fn progress(&self, inner: f32) {
+        if let Some(report) = &self.report {
+            let share = self.span.0 + (self.span.1 - self.span.0) * inner.clamp(0.0, 1.0);
+            report.store((share * 1000.0) as usize, Ordering::Relaxed);
+        }
     }
 
     /// OCR berlapis: lintasan biasa, lintasan gambar diperbesar 1,5x (teks kecil), dan lintasan
     /// gambar diputar 90 derajat (teks tegak). Hasil digabung; yang paling yakin dipertahankan.
     pub fn read_image_layered(&mut self, img: &Pic, min_conf: f32) -> Result<Vec<Line>, String> {
+        self.span = (0.0, 0.4);
         let mut all = self.read_image(img, min_conf)?;
         if img.w.max(img.h) * 3 / 2 <= 9000 {
+            self.span = (0.4, 0.7);
             let (w, h) = (img.w * 3 / 2, img.h * 3 / 2);
             for l in self.read_image(&img.resize(w, h), min_conf)? {
                 all.push(Line {
@@ -358,7 +384,10 @@ impl Engine {
             }
         }
         let width = img.w as f32;
-        for l in self.read_image(&img.rotate90(1), min_conf)? {
+        self.span = (0.7, 1.0);
+        let turned = self.read_image(&img.rotate90(1), min_conf);
+        self.span = (0.0, 1.0);
+        for l in turned? {
             // Titik (px, py) pada gambar putar = (y, w-1-x) pada asal.
             all.push(Line {
                 x0: width - l.y1,
@@ -588,13 +617,29 @@ pub fn read_pages_with(
     pages: &[usize],
     max_side: u32,
     layered: bool,
+    go: impl FnMut(usize) -> bool,
+) -> Result<Vec<(usize, Vec<Line>)>, String> {
+    read_pages_part(pdf, pages, max_side, layered, None, go)
+}
+
+/// Seperti `read_pages_with`; `part` diisi kemajuan halaman berjalan dalam per seribu.
+pub fn read_pages_part(
+    pdf: &Arc<Vec<u8>>,
+    pages: &[usize],
+    max_side: u32,
+    layered: bool,
+    part: Option<Arc<AtomicUsize>>,
     mut go: impl FnMut(usize) -> bool,
 ) -> Result<Vec<(usize, Vec<Line>)>, String> {
     let dir =
         Engine::locate().ok_or("Model OCR tidak ditemukan (PDFKILL_OCR_MODEL atau model/ppocr)")?;
     let mut engine = Engine::load(&dir)?;
+    engine.report = part.clone();
     let mut out = Vec::new();
     for &page in pages {
+        if let Some(part) = &part {
+            part.store(0, Ordering::Relaxed);
+        }
         if !go(page) {
             return Err("Dibatalkan".into());
         }

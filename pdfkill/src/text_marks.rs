@@ -119,7 +119,7 @@ impl Viewer {
         egui::Area::new(egui::Id::unique("pil-tanda-teks"))
             .order(egui::Order::Foreground)
             .pivot(Align2::CENTER_TOP)
-            .fixed_pos(pos2(canvas.center().x, canvas.top() + 16.0))
+            .fixed_pos(pos2(self.focus_point(canvas).x, canvas.top() + 16.0))
             .show(ui.ctx(), |ui| {
                 shell::floating(ui).show(ui, |ui| {
                     ui.horizontal(|ui| {

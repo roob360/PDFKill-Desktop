@@ -565,7 +565,7 @@ impl Viewer {
         if self.overlay.is_none() {
             return;
         }
-        let at = pos2(canvas.center().x, canvas.top() + 10.0);
+        let at = pos2(self.focus_point(canvas).x, canvas.top() + 10.0);
         let (mut close, mut take, mut align) = (false, false, false);
         let mut nudge = (0, 0);
         let mut turn = 0_i64;
