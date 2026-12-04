@@ -546,27 +546,29 @@ pub fn set_name_pattern(pattern: &str) {
     PATTERN.with_borrow_mut(|p| pattern.clone_into(p));
 }
 
-/// Nama bawaan berkas ekspor: "<nama>-<jenis>", tanpa mengulang jenis yang sudah ada di ujung.
+/// Nama bawaan berkas ekspor: "<nama>-<jenis>-<tanggal>", tanpa mengulang jenis yang sudah
+/// ada di ujung nama.
 pub fn export_name(document: &str, kind: &str, extension: &str) -> String {
     let stem = Path::new(document)
         .file_stem()
         .unwrap_or_default()
         .to_string_lossy();
+    let today = crate::project::iso_time(std::time::SystemTime::now());
+    let today = &today[..10];
     let pattern = PATTERN.with_borrow(Clone::clone);
     if !pattern.is_empty() {
-        let today = crate::project::iso_time(std::time::SystemTime::now());
         let name = pattern
             .replace("{nama}", &stem)
             .replace("{jenis}", kind)
-            .replace("{tanggal}", &today[..10]);
+            .replace("{tanggal}", today);
         // Tanda yang dilarang Windows di nama berkas.
         let clean = name.replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "-");
         return format!("{clean}.{extension}");
     }
     if stem.to_lowercase().ends_with(kind) {
-        format!("{stem}.{extension}")
+        format!("{stem}-{today}.{extension}")
     } else {
-        format!("{stem}-{kind}.{extension}")
+        format!("{stem}-{kind}-{today}.{extension}")
     }
 }
 
@@ -619,13 +621,15 @@ mod tests {
         set_name_pattern("{jenis}: {nama}");
         assert_eq!(export_name("denah.pkp", "rab", "xlsx"), "rab- denah.xlsx");
         set_name_pattern("");
+        let today = crate::project::iso_time(std::time::SystemTime::now());
+        let today = &today[..10];
         assert_eq!(
             export_name("denah.pkp", "progres", "xlsx"),
-            "denah-progres.xlsx"
+            format!("denah-progres-{today}.xlsx")
         );
         assert_eq!(
             export_name("coba-Progres.pkp", "progres", "pdf"),
-            "coba-Progres.pdf"
+            format!("coba-Progres-{today}.pdf")
         );
     }
 
