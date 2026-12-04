@@ -253,6 +253,14 @@ pub struct Viewer {
     pub(crate) find: Find,
 }
 
+/// Pesan buka berkas yang bisa dimengerti; galat teknis pustaka PDF ("Invalid") bukan untuk pengguna.
+fn open_error(error: &str) -> String {
+    match error.trim() {
+        "Invalid" | "" => "Gagal membuka: berkas ini bukan PDF yang sah atau rusak.".into(),
+        other => format!("Gagal membuka: {other}"),
+    }
+}
+
 impl Viewer {
     pub fn new(ctx: egui::Context, file: Option<PathBuf>) -> Self {
         let mut ribbon = Ribbon::load();
@@ -445,7 +453,7 @@ impl Viewer {
         let opened = match Opened::load(&path) {
             Ok(opened) => opened,
             Err(error) => {
-                self.error = Some(format!("Gagal membuka: {error}"));
+                self.error = Some(open_error(&error.to_string()));
                 return;
             }
         };
@@ -806,7 +814,7 @@ impl Viewer {
                     {
                         continue;
                     }
-                    self.error = Some(format!("Gagal membuka: {error}"));
+                    self.error = Some(open_error(&error.to_string()));
                 }
                 Reply::GrabbedLines(page, boxes) => self.add_text_mark(page, boxes),
                 Reply::GrabbedText(text) => {
