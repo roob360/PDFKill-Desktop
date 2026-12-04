@@ -2984,3 +2984,37 @@ fn flatten_bakes_app_markup_and_hides_it() {
     assert!(!project.markup.data.show, "markup aplikasi disembunyikan");
     assert_eq!(project.markup.data.items.len(), 1, "datanya tetap ada");
 }
+
+/// Foto fitur 2.0.1: bilah markup, penempatan, dialog Kelola halaman, spanduk skala.
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_rilis() {
+    use crate::doc_tools::Insert;
+    use crate::markup_view::MarkupTool;
+    use crate::pages::PageOp;
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let shot = |app: &mut App, name: &str| {
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        app.render()
+            .expect("render")
+            .save(folder.join(format!("{name}.png")))
+            .unwrap();
+    };
+    let mut app = app();
+    press(&mut app, Modifiers::COMMAND, Key::Num2);
+    shot(&mut app, "edit");
+    viewer_mut(&mut app).set_markup_tool(MarkupTool::Pen);
+    shot(&mut app, "bilah-markup");
+    viewer_mut(&mut app).set_markup_tool(MarkupTool::Pen);
+    viewer_mut(&mut app).start_placement(Insert::Text, "DISETUJUI".into());
+    shot(&mut app, "penempatan");
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    viewer_mut(&mut app).open_page_tool(PageOp::Delete);
+    shot(&mut app, "kelola-halaman");
+    let mut app = engineering();
+    shot(&mut app, "spanduk-skala");
+}

@@ -141,10 +141,6 @@ impl Viewer {
         };
         let mid = [f64::from(w) / 2.0, f64::from(h) / 2.0];
         self.placement = Some(Placement::new(what, value, page, mid, f64::from(w)));
-        self.toast(
-            "Seret untuk memindah, tarik titik untuk ukuran, Enter menempatkan".into(),
-            false,
-        );
     }
 
     fn page_point(&self, view: &Projection, page: usize, at: Pos2) -> [f64; 2] {
@@ -358,7 +354,7 @@ impl Viewer {
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
                             ui.label(egui::RichText::new(name).strong());
-                            ui.label("seret untuk memindah, tarik titik untuk ukuran");
+                            ui.label("Seret memindah, tarik titik untuk ukuran");
                             cancel = dialog::button(ui, Kind::Plain, "Batal").clicked();
                             place = dialog::button(ui, Kind::Primary, "Tempatkan").clicked();
                         },
