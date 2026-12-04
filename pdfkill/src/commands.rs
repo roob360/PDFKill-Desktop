@@ -775,6 +775,15 @@ impl Viewer {
         if id == "app.state" {
             return Ok(self.state_value());
         }
+        if id == "app.check_update" {
+            let current = crate::pdfkill_updater::current();
+            return Ok(match crate::pdfkill_updater::check()? {
+                Some(info) => {
+                    json!({ "current": current, "available": info.version, "notes": info.notes })
+                }
+                None => json!({ "current": current, "available": null }),
+            });
+        }
         if id == "file.open" {
             return self.command_open(PathBuf::from(params.need_text("path")?));
         }
@@ -1396,15 +1405,6 @@ impl Viewer {
                     }
                 });
                 Ok(json!({ "changed": changed }))
-            }
-            "app.check_update" => {
-                let current = crate::pdfkill_updater::current();
-                Ok(match crate::pdfkill_updater::check()? {
-                    Some(info) => {
-                        json!({ "current": current, "available": info.version, "notes": info.notes })
-                    }
-                    None => json!({ "current": current, "available": null }),
-                })
             }
             "ocr.rewrite_line" => {
                 let page = self.page_param(&params)?;
