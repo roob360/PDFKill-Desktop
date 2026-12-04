@@ -3276,6 +3276,7 @@ name = "pdfkill"
 version = "2.0.0"
 dependencies = [
  "ab_glyph",
+ "arboard",
  "base64 0.22.1",
  "eframe",
  "egui_extras",

@@ -177,6 +177,8 @@ pub struct Viewer {
     pub(crate) tag_form: Option<crate::tag_view::TagForm>,
     pub(crate) text_marks: Vec<crate::text_marks::TextMark>,
     /// Pilihan teks mengikuti aliran (halaman, kotak baris); hilang saat klik berikutnya.
+    /// Gambar di titik klik kanan terakhir (halaman, kotak).
+    pub(crate) image_hit: Option<(usize, [f64; 4])>,
     pub(crate) text_pick: Option<(usize, Vec<[f64; 4]>)>,
     /// Berkas lain yang ditumpuk di atas halaman.
     pub(crate) overlay: Option<Box<revision::Stack>>,
@@ -323,6 +325,7 @@ impl Viewer {
             tag_form: None,
             text_marks: Vec::new(),
             text_pick: None,
+            image_hit: None,
             overlay: None,
             mapping_state: MappingState::default(),
             drag_tool: None,
@@ -831,6 +834,7 @@ impl Viewer {
                     self.error = Some(open_error(&error.to_string()));
                 }
                 Reply::GrabbedLines(page, boxes) => self.add_text_mark(page, boxes),
+                Reply::ImageHit(page, rect) => self.image_hit = rect.map(|r| (page, r)),
                 Reply::GrabbedFlow(page, text, boxes) => {
                     let text = text.trim().to_owned();
                     if text.is_empty() {
@@ -1236,6 +1240,7 @@ impl Viewer {
             self.measure_input(ui, &response, &before);
         }
         self.input(ui, &response, view);
+        self.probe_image(ui.ctx(), &response, &before);
         self.canvas_menu(ui.ctx(), &response);
 
         let painter = ui.painter_at(view);

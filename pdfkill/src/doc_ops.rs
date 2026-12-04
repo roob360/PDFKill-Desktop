@@ -342,6 +342,15 @@ fn jpeg_size(data: &[u8]) -> Option<(u32, u32, u8)> {
 }
 
 /// Objek gambar PDF dari berkas JPEG atau PNG. Mengembalikan (id, lebar, tinggi) piksel.
+/// Lebar dan tinggi gambar PNG atau JPEG.
+pub fn image_size(data: &[u8]) -> Option<(u32, u32)> {
+    if data.starts_with(&[0xFF, 0xD8]) {
+        return jpeg_size(data).map(|(w, h, _)| (w, h));
+    }
+    let image = Pixmap::from_png(std::io::Cursor::new(data)).ok()?;
+    Some((u32::from(image.width()), u32::from(image.height())))
+}
+
 fn image_object(doc: &mut Document, data: &[u8]) -> Result<(ObjectId, u32, u32), String> {
     let base = |width: u32, height: u32, space: &str| {
         dictionary! {
@@ -679,6 +688,27 @@ mod tests {
         let again = fields(&out).unwrap();
         assert_eq!(again[0].value, "Budi é");
         assert_eq!(again[1].value, "ya");
+    }
+
+    #[test]
+    fn inserted_image_is_found_at_its_box_for_the_context_menu() {
+        let source = sample();
+        let pdf = Pdf::new(source.clone()).unwrap();
+        let png = page_png(&pdf, 0, 72.0).unwrap();
+        assert_eq!(image_size(&png), Some((200, 200)));
+        assert_eq!(image_size(b"bukan gambar"), None);
+        let with = add_image(&source, 0, [50.0, 50.0, 150.0, 150.0], &png).unwrap();
+        let shown = Pdf::new(Arc::new(with)).unwrap();
+        let content = crate::extract::page_content(
+            &shown.pages()[0],
+            &hayro::hayro_interpret::InterpreterCache::new(),
+            &hayro::hayro_interpret::InterpreterSettings::default(),
+        );
+        assert_eq!(content.images.len(), 1);
+        let b = content.images[0];
+        for (got, want) in b.iter().zip([50.0, 50.0, 150.0, 150.0]) {
+            assert!((got - want).abs() < 0.5, "{b:?}");
+        }
     }
 
     #[test]

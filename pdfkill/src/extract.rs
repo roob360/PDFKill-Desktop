@@ -33,6 +33,8 @@ pub struct Content {
     pub verts: Vec<Point>,
     pub segs: Vec<[Point; 2]>,
     pub chars: Vec<Char>,
+    /// Kotak gambar raster di halaman, urut gambar (yang terakhir paling atas).
+    pub images: Vec<[f64; 4]>,
     /// Awal (sudut, ruas) jalur terakhir.
     last_path: (usize, usize),
 }
@@ -133,7 +135,20 @@ impl<'a> Device<'a> for Content {
         }
     }
 
-    fn draw_image(&mut self, _: Image<'a, '_>, _: ImageDrawProps<'a>) {}
+    fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
+        // Ruang gambar = piksel gambar; kotaknya adalah sudut-sudut yang ditransformasi.
+        let (w, h) = (f64::from(image.width()), f64::from(image.height()));
+        let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)]
+            .map(|(x, y)| props.transform * Point::new(x, y));
+        let b = corners
+            .iter()
+            .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| {
+                [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)]
+            });
+        if matches!(image, Image::Raster(_)) && b[2] - b[0] > 2.0 && b[3] - b[1] > 2.0 {
+            self.images.push(b);
+        }
+    }
     fn push_clip_path(&mut self, _: &ClipPath) {}
     fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode) {}
     fn pop_clip(&mut self) {}

@@ -202,9 +202,18 @@ impl Viewer {
             return;
         }
         let mut chosen: Option<Option<Action>> = None;
+        let mut image_row = None;
+        let on_image = self.image_hit.is_some();
         response.context_menu(|ui| {
+            if on_image {
+                image_row = pick_row(ui, &crate::image_menu::IMAGE_ROWS);
+                show_rows(ui, &[Row::Sep]);
+            }
             chosen = show_rows(ui, entries);
         });
+        if let Some(row) = image_row {
+            self.image_action(row);
+        }
         match chosen {
             Some(Some(action)) => self.run(ctx, action),
             Some(None) => self.set_mode(Mode::Edit),

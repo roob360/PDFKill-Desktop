@@ -26,6 +26,7 @@ mod grid;
 mod grid_view;
 mod history;
 mod icons;
+mod image_menu;
 mod keymap;
 mod labels;
 mod layers;
