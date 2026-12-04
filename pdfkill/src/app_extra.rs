@@ -206,6 +206,7 @@ impl Viewer {
     pub(crate) fn set_drag_tool(&mut self, tool: DragTool) {
         self.drag_tool = (self.drag_tool != Some(tool)).then_some(tool);
         self.drag_from = None;
+        self.text_pick = None;
     }
 
     /// `true` selama alat seret aktif: kanvas tidak digeser dan alat ukur tidak dipakai.
@@ -219,10 +220,16 @@ impl Viewer {
             return false;
         };
         if response.hovered() {
-            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+            let cursor = if tool == DragTool::Text {
+                CursorIcon::Text
+            } else {
+                CursorIcon::Crosshair
+            };
+            ui.ctx().set_cursor_icon(cursor);
         }
         if response.drag_started_by(egui::PointerButton::Primary) {
             self.drag_from = ui.input(|i| i.pointer.press_origin());
+            self.text_pick = None;
         }
         if !response.drag_stopped() {
             return true;
@@ -241,6 +248,11 @@ impl Viewer {
             (x + f64::from(w) / 2.0).clamp(0.0, f64::from(w)),
             (y - self.tops[page]).clamp(0.0, f64::from(h)),
         ];
+        if tool == DragTool::Text {
+            // Mengikuti aliran teks dari titik awal ke titik akhir, bukan kotak.
+            self.send(Request::Grab(page, [a[0], a[1], b[0], b[1]], Grab::Flow));
+            return true;
+        }
         let rect = [
             a[0].min(b[0]),
             a[1].min(b[1]),
@@ -264,7 +276,7 @@ impl Viewer {
                 self.zoom_around(egui::Vec2::ZERO, factor);
                 self.drag_tool = None;
             }
-            DragTool::Text => self.send(Request::Grab(page, rect, Grab::Text)),
+            DragTool::Text => {}
             DragTool::Highlight | DragTool::Underline | DragTool::Strike => {
                 self.send(Request::Grab(page, rect, Grab::Lines));
             }
@@ -274,7 +286,34 @@ impl Viewer {
         true
     }
 
+    /// Sorotan pilihan teks: satu kotak per baris, mengikuti aliran.
+    pub(crate) fn draw_text_pick(
+        &self,
+        painter: &Painter,
+        view: &Projection,
+        pages: &std::ops::RangeInclusive<usize>,
+    ) {
+        let Some((page, boxes)) = &self.text_pick else {
+            return;
+        };
+        let (Some(&(w, _)), true) = (self.sizes.get(*page), pages.contains(page)) else {
+            return;
+        };
+        let tint = theme::selection(painter.ctx()).gamma_multiply(0.35);
+        for [x0, y0, x1, y1] in boxes {
+            let at = |x: f64, y: f64| view.screen(x - f64::from(w) / 2.0, y + self.tops[*page]);
+            painter.rect_filled(
+                Rect::from_two_pos(at(*x0, *y0), at(*x1, *y1)),
+                egui::CornerRadius::ZERO,
+                tint,
+            );
+        }
+    }
+
     pub(crate) fn draw_drag_box(&self, ui: &Ui, painter: &Painter) {
+        if self.drag_tool == Some(DragTool::Text) {
+            return;
+        }
         if let Some(from) = self.drag_from
             && let Some(to) = ui.input(|i| i.pointer.latest_pos())
         {

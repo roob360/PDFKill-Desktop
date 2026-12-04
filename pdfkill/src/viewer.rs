@@ -176,6 +176,8 @@ pub struct Viewer {
     pub(crate) tag_settings: crate::tag_view::TagSettings,
     pub(crate) tag_form: Option<crate::tag_view::TagForm>,
     pub(crate) text_marks: Vec<crate::text_marks::TextMark>,
+    /// Pilihan teks mengikuti aliran (halaman, kotak baris); hilang saat klik berikutnya.
+    pub(crate) text_pick: Option<(usize, Vec<[f64; 4]>)>,
     /// Berkas lain yang ditumpuk di atas halaman.
     pub(crate) overlay: Option<Box<revision::Stack>>,
     pub(crate) mapping_state: MappingState,
@@ -320,6 +322,7 @@ impl Viewer {
             tag_settings: Default::default(),
             tag_form: None,
             text_marks: Vec::new(),
+            text_pick: None,
             overlay: None,
             mapping_state: MappingState::default(),
             drag_tool: None,
@@ -828,13 +831,14 @@ impl Viewer {
                     self.error = Some(open_error(&error.to_string()));
                 }
                 Reply::GrabbedLines(page, boxes) => self.add_text_mark(page, boxes),
-                Reply::GrabbedText(text) => {
+                Reply::GrabbedFlow(page, text, boxes) => {
                     let text = text.trim().to_owned();
                     if text.is_empty() {
-                        self.toast("Tidak ada teks di kotak itu".into(), false);
+                        self.toast("Tidak ada teks di sana".into(), false);
                     } else {
                         let count = text.chars().count();
                         ctx.copy_text(text);
+                        self.text_pick = Some((page, boxes));
                         self.toast(format!("{count} huruf disalin"), false);
                     }
                 }
@@ -1399,6 +1403,7 @@ impl Viewer {
         self.draw_vector(&painter, &projection, &shown);
         self.draw_text_marks(&painter, &projection, &shown);
         self.draw_drag_box(ui, &painter);
+        self.draw_text_pick(&painter, &projection, &shown);
 
         self.snaps.retain(|&page, _| (first..=last).contains(&page));
         self.tiles.retain(|&page, _| (first..=last).contains(&page));

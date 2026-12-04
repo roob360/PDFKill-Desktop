@@ -934,18 +934,27 @@ impl Viewer {
             .fixed_pos(at)
             .show(ui.ctx(), |ui| {
                 floating(ui).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new("Skala halaman ini belum diatur")
-                                .color(color(t.warning_text)),
-                        );
-                        if dialog::button(ui, dialog::Kind::Plain, "Deteksi skala").clicked() {
-                            act = Some(crate::dock::Action::DetectScale);
-                        }
-                        if dialog::button(ui, dialog::Kind::Primary, "Atur skala").clicked() {
-                            act = Some(crate::dock::Action::Calibrate);
-                        }
-                    });
+                    // Satu baris setinggi tombol; teks dan tombol sama-sama di tengah.
+                    ui.spacing_mut().item_spacing.x = tokens::SPACE_2;
+                    ui.spacing_mut().interact_size.y = tokens::CONTROL_MD;
+                    ui.allocate_ui_with_layout(
+                        vec2(0.0, tokens::CONTROL_MD),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.add_space(tokens::SPACE_2);
+                            ui.label(
+                                egui::RichText::new("Skala halaman ini belum diatur")
+                                    .color(color(t.warning_text)),
+                            );
+                            ui.add_space(tokens::SPACE_2);
+                            if dialog::button(ui, dialog::Kind::Plain, "Deteksi skala").clicked() {
+                                act = Some(crate::dock::Action::DetectScale);
+                            }
+                            if dialog::button(ui, dialog::Kind::Primary, "Atur skala").clicked() {
+                                act = Some(crate::dock::Action::Calibrate);
+                            }
+                        },
+                    );
                 });
             });
         if let Some(action) = act {

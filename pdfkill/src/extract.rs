@@ -246,6 +246,33 @@ fn char_box(c: &Char) -> Rect {
 
 /// Kotak tiap baris dari huruf-huruf yang dipilih: [x0, y0, x1, y1], koordinat tampilan.
 /// Huruf sebaris (garis dasar berdekatan) digabung; spasi di ujung baris tidak ikut.
+/// Huruf terdekat dengan titik `p` (titik tengah garis dasar yang dinaikkan setengah huruf).
+fn nearest(chars: &[Char], p: [f64; 2]) -> Option<usize> {
+    chars
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| !c.text.is_empty())
+        .map(|(i, c)| {
+            let x = (c.origin.x + c.end.x) / 2.0;
+            let y = c.origin.y - c.size * 0.3;
+            // Baris lebih menentukan daripada jarak mendatar, seperti penyorotan di pengolah kata.
+            (i, (x - p[0]).powi(2) + ((y - p[1]) * 4.0).powi(2))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// Pilihan mengikuti aliran teks dari titik `a` ke titik `b` (urutan baca di berkas):
+/// teksnya dan kotak baris yang tersorot. Seretan ke belakang sama dengan ke depan.
+pub fn flow_between(chars: &[Char], a: [f64; 2], b: [f64; 2]) -> (String, Vec<[f64; 4]>) {
+    let (Some(i), Some(j)) = (nearest(chars, a), nearest(chars, b)) else {
+        return (String::new(), Vec::new());
+    };
+    let slice = &chars[i.min(j)..=i.max(j)];
+    let (text, _) = plain_text(slice);
+    (text.into_iter().collect(), line_boxes(slice))
+}
+
 pub fn line_boxes(chars: &[Char]) -> Vec<[f64; 4]> {
     let mut letters: Vec<&Char> = chars.iter().filter(|c| !c.text.trim().is_empty()).collect();
     letters.sort_by(|a, b| a.origin.y.total_cmp(&b.origin.y));
@@ -342,5 +369,34 @@ mod tests {
         path.close_path();
         closed.path(path.iter(), Affine::IDENTITY);
         assert_eq!(closed.segs.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod flow_tests {
+    use super::*;
+
+    fn line(text: &str, y: f64) -> Vec<Char> {
+        text.chars()
+            .enumerate()
+            .map(|(i, c)| Char {
+                text: c.to_string(),
+                origin: Point::new(i as f64 * 6.0, y),
+                end: Point::new((i + 1) as f64 * 6.0, y),
+                size: 10.0,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn flow_follows_reading_order_not_a_box() {
+        let chars = [line("abcdef", 10.0), line("ghijkl", 30.0)].concat();
+        // Dari "d" di baris 1 ke "h" di baris 2: sisa baris 1 lalu awal baris 2, bukan kotak.
+        let (text, boxes) = flow_between(&chars, [21.0, 7.0], [9.0, 27.0]);
+        assert_eq!(text, "def\ngh");
+        assert_eq!(boxes.len(), 2);
+        // Ke belakang sama saja.
+        let back = flow_between(&chars, [9.0, 27.0], [21.0, 7.0]);
+        assert_eq!(back.0, "def\ngh");
     }
 }

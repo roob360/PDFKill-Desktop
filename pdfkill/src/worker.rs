@@ -57,7 +57,8 @@ struct Search {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Grab {
-    Text,
+    /// Pilih mengikuti aliran teks dari titik awal ke titik akhir (kotak berisi `[ax, ay, bx, by]`).
+    Flow,
     /// Kotak baris dari teks di dalam kotak (untuk Sorot, Garis bawah, Coret).
     Lines,
     Image,
@@ -68,7 +69,8 @@ pub enum Grab {
 }
 
 pub enum Reply {
-    GrabbedText(String),
+    /// Teks terpilih mengikuti aliran, dan kotak baris yang disorot (halaman, teks, kotak).
+    GrabbedFlow(usize, String, Vec<[f64; 4]>),
     GrabbedLines(usize, Vec<[f64; 4]>),
     GrabbedImage(egui::ColorImage),
     GrabbedPng(Vec<u8>),
@@ -228,20 +230,11 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                 && let Some(page) = pages.get(number)
             {
                 match what {
-                    Grab::Text => {
+                    Grab::Flow => {
                         let content = safe_content(page, &interpreter, &settings);
-                        let inside: Vec<_> = content
-                            .chars
-                            .into_iter()
-                            .filter(|c| {
-                                let x = (c.origin.x + c.end.x) / 2.0;
-                                // Titik acuan di garis dasar; huruf berada di atasnya.
-                                let y = c.origin.y - c.size * 0.3;
-                                (x0..=x1).contains(&x) && (y0..=y1).contains(&y)
-                            })
-                            .collect();
-                        let (text, _) = extract::plain_text(&inside);
-                        send(Reply::GrabbedText(text.into_iter().collect()));
+                        let (text, boxes) =
+                            extract::flow_between(&content.chars, [x0, y0], [x1, y1]);
+                        send(Reply::GrabbedFlow(number, text, boxes));
                     }
                     Grab::Lines => {
                         let content = safe_content(page, &interpreter, &settings);
