@@ -513,13 +513,34 @@ impl Viewer {
             return;
         };
         flow.page = page;
-        flow.add_hits(&outcome.run.found);
+        // Simbol yang sudah dihitung (hasil Terima sebelumnya) tidak diusulkan lagi.
+        let counted = self.project.as_ref().map(|p| &p.takeoff);
+        let fresh: Vec<_> = outcome
+            .run
+            .found
+            .iter()
+            .filter(|f| {
+                let radius = (f.w.min(f.h) * 0.6).max(1.0);
+                !counted.is_some_and(|t| t.counted_near(page, [f.x, f.y], radius))
+            })
+            .cloned()
+            .collect();
+        let skipped = outcome.run.found.len() - fresh.len();
+        flow.add_hits(&fresh);
         if flow.template.is_none() {
             flow.template = outcome.run.template;
         }
         flow.stage = Stage::Review;
         let n = flow.kept();
-        self.toast(format!("{n} simbol ditemukan; periksa lalu Terima"), false);
+        let note = if skipped > 0 {
+            format!("; {skipped} yang sudah dihitung dilewati")
+        } else {
+            String::new()
+        };
+        self.toast(
+            format!("{n} simbol ditemukan{note}; periksa lalu Terima"),
+            false,
+        );
     }
 
     /// Terima: hasil yang tersisa jadi titik hitung; yang dihapus tercatat salah dan dipelajari.

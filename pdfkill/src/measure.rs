@@ -785,7 +785,12 @@ impl Viewer {
             let pts = self.screen_points(view, m);
             let hit = match item.kind {
                 Kind::Count => pts.iter().any(|p| p.distance(pointer) <= GRAB + 3.0),
-                Kind::Area => contains(&pts, pointer),
+                // Tepi area yang terpilih ikut kena, agar klik ganda di tepi bisa menyisipkan titik.
+                Kind::Area => {
+                    contains(&pts, pointer)
+                        || (self.drawing.selected == Some(m.id)
+                            && near(&[pts.as_slice(), &pts[..1]].concat()))
+                }
                 Kind::Circle if pts.len() >= 2 => {
                     pts[0].distance(pointer) <= pts[0].distance(pts[1])
                 }
@@ -794,6 +799,59 @@ impl Viewer {
             };
             hit.then_some(m.id)
         })
+    }
+
+    /// Klik ganda pada ukuran Garis/Luas yang terpilih: di titik sudut menghapusnya,
+    /// di tepi menyisipkan titik baru. `true` bila ada yang berubah.
+    fn edit_vertices(&mut self, view: &Projection, pointer: Pos2) -> bool {
+        let Some(id) = self.drawing.selected else {
+            return false;
+        };
+        let Some(project) = &self.project else {
+            return false;
+        };
+        let Some(m) = project.takeoff.data.measures.iter().find(|m| m.id == id) else {
+            return false;
+        };
+        let Some(kind) = project.takeoff.item(m.item_id).map(|i| i.kind) else {
+            return false;
+        };
+        let pts = self.screen_points(view, m);
+        let page = m.page;
+        if !matches!(kind, Kind::Linear | Kind::Area) || pts.len() < 2 {
+            return false;
+        }
+        let Some(project) = &mut self.project else {
+            return false;
+        };
+        if let Some(index) = pts.iter().position(|p| p.distance(pointer) <= GRAB) {
+            return project.takeoff.remove_point(id, index);
+        }
+        let n = pts.len();
+        let edges = if kind == Kind::Area { n } else { n - 1 };
+        let Some((i, _)) = (0..edges)
+            .map(|i| (i, segment_distance(pointer, pts[i], pts[(i + 1) % n])))
+            .filter(|(_, d)| *d <= GRAB)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+        else {
+            return false;
+        };
+        let (a, b) = (pts[i], pts[(i + 1) % n]);
+        let d = b - a;
+        let t = if d.length_sq() == 0.0 {
+            0.0
+        } else {
+            ((pointer - a).dot(d) / d.length_sq()).clamp(0.0, 1.0)
+        };
+        let Some((on, p)) = self.locate(view, a + d * t) else {
+            return false;
+        };
+        if on != page {
+            return false;
+        }
+        self.project
+            .as_mut()
+            .is_some_and(|pr| pr.takeoff.insert_point(id, i + 1, p))
     }
 
     fn arc_on_screen(&self, view: &Projection, page: usize, pts: &[Point]) -> Vec<Pos2> {
@@ -957,6 +1015,13 @@ impl Viewer {
             {
                 project.takeoff.move_dimension_point(id, index, p);
             }
+            return true;
+        }
+        if response.double_clicked()
+            && self.tab == PanelTab::Takeoff
+            && let Some(pointer) = pointer
+            && self.edit_vertices(view, pointer)
+        {
             return true;
         }
         if response.secondary_clicked()

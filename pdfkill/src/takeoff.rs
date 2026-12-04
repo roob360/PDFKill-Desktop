@@ -529,6 +529,56 @@ impl Takeoff {
         true
     }
 
+    /// Hanya garis dan luas yang jumlah titiknya boleh berubah.
+    fn polyline(&self, measure: &Measure) -> bool {
+        self.item(measure.item_id)
+            .is_some_and(|i| matches!(i.kind, Kind::Linear | Kind::Area))
+    }
+
+    /// Sisipkan titik di urutan `index` (0 sampai jumlah titik; satu langkah urungkan).
+    pub fn insert_point(&mut self, id: u64, index: usize, at: Point) -> bool {
+        let Some(before) = self.data.measures.iter().find(|m| m.id == id).cloned() else {
+            return false;
+        };
+        if self.locked(&before) || !self.polyline(&before) || index > before.pts.len() {
+            return false;
+        }
+        let mut after = before.clone();
+        after.pts.insert(index, at);
+        self.push(Step::EditMeasure { before, after });
+        true
+    }
+
+    /// Hapus satu titik; jumlah titik tidak boleh di bawah syarat jenisnya.
+    pub fn remove_point(&mut self, id: u64, index: usize) -> bool {
+        let Some(before) = self.data.measures.iter().find(|m| m.id == id).cloned() else {
+            return false;
+        };
+        let least = self
+            .item(before.item_id)
+            .map_or(usize::MAX, |i| i.kind.min_points());
+        if self.locked(&before)
+            || !self.polyline(&before)
+            || index >= before.pts.len()
+            || before.pts.len() <= least
+        {
+            return false;
+        }
+        let mut after = before.clone();
+        after.pts.remove(index);
+        self.push(Step::EditMeasure { before, after });
+        true
+    }
+
+    /// Ada titik Hitung (item mana pun) di halaman itu dalam jarak `radius` dari `p`.
+    pub fn counted_near(&self, page: usize, p: Point, radius: f64) -> bool {
+        self.data.measures.iter().any(|m| {
+            m.page == page
+                && self.item(m.item_id).is_some_and(|i| i.kind == Kind::Count)
+                && m.pts.iter().any(|&q| distance(p, q) <= radius)
+        })
+    }
+
     pub fn scale_of(&self, page: usize) -> Option<f64> {
         self.data.scales.get(&page.to_string()).copied()
     }

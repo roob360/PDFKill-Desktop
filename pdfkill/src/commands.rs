@@ -230,6 +230,28 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        id: "takeoff.insert_point",
+        help: "Sisipkan satu titik pada ukuran Garis atau Luas",
+        params: &[
+            ("id", "integer", true, "Id ukuran"),
+            (
+                "index",
+                "integer",
+                true,
+                "Urutan titik baru, mulai 0 (jumlah titik = di akhir)",
+            ),
+            ("point", "array", true, "[x, y] satuan PDF"),
+        ],
+    },
+    Command {
+        id: "takeoff.remove_point",
+        help: "Hapus satu titik pada ukuran Garis atau Luas (Garis min. 2, Luas min. 3)",
+        params: &[
+            ("id", "integer", true, "Id ukuran"),
+            ("index", "integer", true, "Urutan titik, mulai 0"),
+        ],
+    },
+    Command {
         id: "takeoff.add_region",
         help: "Tambah kotak berskala sendiri",
         params: &[
@@ -1349,6 +1371,30 @@ impl Viewer {
                     }
                 });
                 Ok(json!({ "changed": changed }))
+            }
+            "takeoff.insert_point" | "takeoff.remove_point" => {
+                let mid: u64 = params.list("id")?;
+                let index: usize = params.list("index")?;
+                let insert = id == "takeoff.insert_point";
+                let point: Option<Point> = match insert {
+                    true => Some(params.list("point")?),
+                    false => None,
+                };
+                if point.is_some_and(|p| p.iter().any(|v| !v.is_finite())) {
+                    return Err("Parameter point: angka tidak sah".into());
+                }
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                if !project.takeoff.data.measures.iter().any(|m| m.id == mid) {
+                    return Err(format!("Ukuran {mid} tidak ada"));
+                }
+                let changed = match point {
+                    Some(p) => project.takeoff.insert_point(mid, index, p),
+                    None => project.takeoff.remove_point(mid, index),
+                };
+                if !changed {
+                    return Err("Tidak berubah: hanya Garis dan Luas yang tidak dikunci, indeks harus sah, dan titik tidak boleh kurang dari syarat jenisnya".into());
+                }
+                Ok(json!({ "changed": true }))
             }
             "takeoff.add_region" => {
                 let page = self.page_param(&params)?;
