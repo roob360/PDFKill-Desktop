@@ -107,7 +107,7 @@ fn settle(viewer: &mut Viewer, ctx: &egui::Context, id: &str) -> Result<(), Stri
     let start = Instant::now();
     loop {
         viewer.pump(ctx);
-        let opening = id == "file.open" && viewer.sizes.is_empty() && viewer.error.is_none();
+        let opening = id == "file.open" && !viewer.open_replied() && viewer.error.is_none();
         if !opening && viewer.task.is_none() {
             break;
         }
@@ -118,6 +118,9 @@ fn settle(viewer: &mut Viewer, ctx: &egui::Context, id: &str) -> Result<(), Stri
     }
     match (&viewer.error, id) {
         (Some(error), "file.open") => Err(error.clone()),
+        (None, "file.open") if viewer.sizes.is_empty() => {
+            Err("PDF tidak punya halaman yang bisa dibaca (berkas rusak atau terpotong?)".into())
+        }
         _ => Ok(()),
     }
 }

@@ -763,6 +763,11 @@ impl Viewer {
         self.find.focus = true;
     }
 
+    /// `true` bila pekerja sudah membalas pembukaan dokumen (walau tanpa halaman).
+    pub(crate) fn open_replied(&self) -> bool {
+        self.read_ms.is_some()
+    }
+
     /// Satu putaran tanpa jendela: terima balasan pekerja dan selesaikan proses latar.
     pub(crate) fn pump(&mut self, ctx: &egui::Context) {
         self.receive(ctx);
