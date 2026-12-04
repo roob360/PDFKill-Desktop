@@ -781,6 +781,73 @@ impl Viewer {
         self.dialogs.pages = Some(form);
     }
 
+    /// Ganti dokumen yang terbuka dengan `opened` (hasil operasi halaman atau urungkannya),
+    /// tanpa berkas baru. Mode, tab, dan panel samping dipertahankan; posisi dipulihkan
+    /// lewat catatan posisi terakhir.
+    fn replace_document(&mut self, opened: crate::project::Opened) {
+        self.remember_position();
+        let (tab, other) = (self.tab, self.ribbon.other);
+        let (side_tab, side_shown) = (self.sidebar.tab, self.sidebar.shown);
+        let history = std::mem::take(&mut self.page_history);
+        let name = PathBuf::from(&self.name);
+        self.open_bytes(opened, &name);
+        self.page_history = history;
+        self.tab = tab;
+        self.ribbon.other = other;
+        self.sidebar.tab = side_tab;
+        self.sidebar.shown = side_shown;
+    }
+
+    /// Terapkan operasi halaman langsung ke dokumen yang terbuka. Berkas sumber tidak
+    /// disentuh; hasilnya dianggap belum disimpan dan bisa diurungkan (Ctrl+Z).
+    pub(crate) fn apply_in_place(&mut self, form: &PageForm) -> Result<(), String> {
+        let current = self.project.as_ref().ok_or("Belum ada dokumen")?;
+        let (bytes, map) = apply(&current.pdf, form)?;
+        let next = current.replaced(
+            bytes,
+            remap::apply(&current.takeoff.data, &map, &self.sizes)?,
+            remap::apply(&current.progress.data, &map, &self.sizes)?,
+            remap::apply(&current.markup.data, &map, &self.sizes)?,
+            remap::apply(&current.mapping.data, &map, &self.sizes)?,
+            remap::apply(&current.sheets, &map, &self.sizes)?,
+        );
+        // Memori: satu salinan PDF per langkah, jadi riwayat dibatasi.
+        const KEEP: usize = 5;
+        self.remember_position();
+        if let Some(old) = self.project.take() {
+            self.page_history.push(old);
+            if self.page_history.len() > KEEP {
+                self.page_history.remove(0);
+            }
+        }
+        self.replace_document(next);
+        Ok(())
+    }
+
+    /// Operasi halaman dari panel samping pada `pages` (mulai 0), langsung dengan urungkan.
+    pub(crate) fn pages_now(&mut self, op: PageOp, pages: &[usize], degrees: i64) {
+        if pages.is_empty() {
+            return;
+        }
+        let mut form = PageForm::new(op);
+        form.pages = pages
+            .iter()
+            .map(|p| (p + 1).to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        form.degrees = degrees;
+        match self.apply_in_place(&form) {
+            Ok(()) => self.toast(format!("{} selesai", op.title()), true),
+            Err(error) => self.toast(error, false),
+        }
+    }
+
+    /// Kembalikan dokumen sebelum operasi halaman terakhir.
+    pub(crate) fn restore_pages(&mut self, old: crate::project::Opened) {
+        self.replace_document(old);
+        self.toast("Diurungkan: operasi halaman".into(), false);
+    }
+
     /// Dialog Bookmark dari lembar: judul dari nomor dan judul di tab Lembar.
     pub(crate) fn open_bookmarks(&mut self) {
         let Some(project) = &self.project else {

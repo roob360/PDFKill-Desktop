@@ -1471,12 +1471,13 @@ impl Viewer {
         if self.drawing.points.pop().is_some() {
             return;
         }
-        if let Some(project) = &mut self.project
-            && let Some(label) = project.undo()
-        {
+        let undone = self.project.as_mut().and_then(|p| p.undo());
+        if let Some(label) = undone {
             self.drawing.selected = None;
             self.forget_missing_marks();
             self.toast(format!("Diurungkan: {label}"), false);
+        } else if let Some(old) = self.page_history.pop() {
+            self.restore_pages(old);
         }
     }
 

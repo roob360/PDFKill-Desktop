@@ -67,6 +67,8 @@ pub struct Dialogs {
     /// Dialog kalibrasi diisi oleh `Drawing::calibration`.
     pub calibrating: bool,
     pub unsaved: bool,
+    /// Pilihan Timpa berkas asli atau Simpan sebagai (susunan halaman berubah).
+    pub save_choice: bool,
     pub sheet: Option<SheetForm>,
     pub pages: Option<PageForm>,
 }
@@ -79,6 +81,7 @@ impl Dialogs {
             || self.pages.is_some()
             || self.calibrating
             || self.unsaved
+            || self.save_choice
     }
 }
 
@@ -1095,6 +1098,7 @@ impl Viewer {
         self.progress_tool_dialog(ctx);
         self.report_dialog(ctx);
         self.unsaved_dialog(ctx);
+        self.save_choice_dialog(ctx);
         self.recovery_dialog(ctx);
     }
 
@@ -1336,6 +1340,75 @@ impl Viewer {
         }
     }
 
+    /// Susunan halaman berubah pada PDF biasa: timpa berkas asli atau simpan sebagai.
+    fn save_choice_dialog(&mut self, ctx: &egui::Context) {
+        if !self.dialogs.save_choice {
+            return;
+        }
+        let (has_data, decrypted) = (
+            self.has_page_data(),
+            self.project.as_ref().is_some_and(|p| p.decrypted),
+        );
+        let body = format!("Susunan halaman “{}” berubah.", self.name);
+        let can_overwrite = !has_data && !decrypted;
+        let (mut overwrite, mut save_as, mut cancel) = (false, false, false);
+        let response = dialog::show(
+            ctx,
+            "simpan-pilihan",
+            Size::Medium,
+            "Simpan perubahan",
+            |ui| {
+                dialog::text(ui, &body);
+                if has_data {
+                    dialog::text(
+                        ui,
+                        "Takeoff, progres, dan markup hanya ikut bila disimpan sebagai .pkp.",
+                    );
+                } else if decrypted {
+                    dialog::text(ui, "PDF ini bersandi; berkas asli tidak ditimpa.");
+                } else {
+                    dialog::caption(
+                        ui,
+                        "Timpa berkas asli mengganti PDF-nya dan tidak bisa dibatalkan.",
+                    );
+                }
+                dialog::footer(
+                    ui,
+                    |ui| {
+                        ui.add_enabled_ui(can_overwrite, |ui| {
+                            overwrite =
+                                dialog::button(ui, Button::Plain, "Timpa berkas asli").clicked();
+                        });
+                    },
+                    |ui| {
+                        save_as = dialog::button(ui, Button::Primary, "Simpan sebagai…").clicked();
+                        cancel = dialog::button(ui, Button::Text, "Batal").clicked();
+                    },
+                );
+                save_as |= !overwrite && !cancel && dialog::enter(ui);
+            },
+        );
+        let mut done = false;
+        if cancel || response.should_close() {
+            self.dialogs.save_choice = false;
+            self.pending = None;
+        } else if overwrite {
+            let target = self.project.as_ref().map(|p| p.source_path.clone());
+            if let Some(target) = target {
+                match self.write_pdf(&target) {
+                    Ok(()) => done = true,
+                    Err(error) => self.toast(format!("Gagal menyimpan: {error}"), false),
+                }
+            }
+        } else if save_as {
+            done = self.save_as_picker();
+        }
+        if done {
+            self.dialogs.save_choice = false;
+            self.proceed(ctx);
+        }
+    }
+
     fn unsaved_dialog(&mut self, ctx: &egui::Context) {
         if !self.dialogs.unsaved {
             return;
@@ -1367,7 +1440,10 @@ impl Viewer {
             self.proceed(ctx);
         } else if save {
             self.dialogs.unsaved = false;
-            if self.save(false) {
+            if self.needs_save_choice() {
+                // Tindakan yang tertunda (tutup, buka lain) jalan setelah pilihan disimpan.
+                self.dialogs.save_choice = true;
+            } else if self.save(false) {
                 self.proceed(ctx);
             } else {
                 self.pending = None;

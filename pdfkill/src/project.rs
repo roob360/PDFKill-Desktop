@@ -36,6 +36,10 @@ pub struct Opened {
     pub source_path: PathBuf,
     /// Revisi takeoff yang sudah tersimpan.
     saved: u64,
+    /// Susunan halaman berubah dan belum tertulis ke berkas PDF mana pun.
+    pub pdf_changed: bool,
+    /// Isinya sudah dibuka dari PDF bersandi; berkas asalnya tidak boleh ditimpa.
+    pub decrypted: bool,
 }
 
 pub fn is_project(path: &Path) -> bool {
@@ -60,6 +64,8 @@ impl Opened {
                 path: None,
                 source_path: path.to_owned(),
                 saved: 0,
+                pdf_changed: false,
+                decrypted: false,
             });
         }
         let project = pkp::decode(&bytes)?;
@@ -99,6 +105,8 @@ impl Opened {
             path: Some(path.to_owned()),
             source_path: path.to_owned(),
             saved: 0,
+            pdf_changed: false,
+            decrypted: false,
         })
     }
 
@@ -116,6 +124,8 @@ impl Opened {
             path: None,
             source_path: path.to_owned(),
             saved: 0,
+            pdf_changed: false,
+            decrypted: true,
         }
     }
 
@@ -270,6 +280,23 @@ impl Opened {
         pdf_name: &str,
         page_count: usize,
     ) -> Result<Vec<u8>, String> {
+        let mut other = self.replaced(pdf, takeoff, marks, notes, spots, sheets);
+        other.path = None;
+        other.saved = 0;
+        other.encode(pdf_name, page_count)
+    }
+
+    /// Dokumen yang sama dengan PDF dan data yang sudah disesuaikan (nomor halaman berubah).
+    /// Riwayat urungkan kosong dan dianggap belum disimpan.
+    pub fn replaced(
+        &self,
+        pdf: Vec<u8>,
+        takeoff: Data,
+        marks: progress::Data,
+        notes: markup::Data,
+        spots: mapping::Data,
+        sheets: crate::sheets::Data,
+    ) -> Opened {
         let mut markup = Markup::new(notes);
         // Nomor halaman sudah berubah: bagian lama harus ditulis ulang.
         markup.revision = 1;
@@ -282,11 +309,22 @@ impl Opened {
             sheets,
             sheets_rev: 0,
             pdf: Arc::new(pdf),
-            path: None,
+            path: self.path.clone(),
             source_path: self.source_path.clone(),
-            saved: 0,
+            saved: u64::MAX,
+            pdf_changed: true,
+            decrypted: self.decrypted,
         }
-        .encode(pdf_name, page_count)
+    }
+
+    /// PDF sudah tertulis ke `path`. Data takeoff dan sebangsanya baru dianggap tersimpan
+    /// bila `data_saved` (PDF biasa tidak membawanya).
+    pub fn pdf_written(&mut self, path: &Path, data_saved: bool) {
+        self.source_path = path.to_owned();
+        self.pdf_changed = false;
+        if data_saved {
+            self.saved = self.revision();
+        }
     }
 
     /// Tulis ke `path`. Berkas lama baru diganti setelah isi baru tertulis utuh.

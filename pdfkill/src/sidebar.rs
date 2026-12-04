@@ -183,7 +183,66 @@ impl Viewer {
         }
         let order = dragged_order(count, moved, target);
         let list: Vec<String> = order.iter().map(|p| (p + 1).to_string()).collect();
-        self.open_page_tool_with(PageOp::Reorder, list.join(","));
+        let mut form = crate::pages::PageForm::new(PageOp::Reorder);
+        form.pages = list.join(",");
+        match self.apply_in_place(&form) {
+            Ok(()) => self.toast("Halaman dipindah".into(), true),
+            Err(error) => self.toast(error, false),
+        }
+    }
+
+    /// Baris tombol di atas daftar thumbnail: operasi langsung pada halaman terpilih
+    /// (atau halaman yang tampil), bisa diurungkan.
+    fn page_tools(&mut self, ui: &mut Ui, current: usize) {
+        let targets: Vec<usize> = if self.sidebar.selected.is_empty() {
+            vec![current]
+        } else {
+            self.sidebar.selected.iter().copied().collect()
+        };
+        let keep_one = targets.len() < self.sizes.len();
+        let mut run = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = tokens::SPACE_1;
+            let tools = [
+                (
+                    Icon::RotateLeft,
+                    "Putar kiri 90°",
+                    PageOp::Rotate,
+                    -90,
+                    true,
+                ),
+                (
+                    Icon::RotateRight,
+                    "Putar kanan 90°",
+                    PageOp::Rotate,
+                    90,
+                    true,
+                ),
+                (
+                    Icon::Duplicate,
+                    "Duplikat halaman",
+                    PageOp::Duplicate,
+                    0,
+                    true,
+                ),
+                (
+                    Icon::Blank,
+                    "Sisipkan halaman kosong sesudahnya",
+                    PageOp::Blank,
+                    0,
+                    true,
+                ),
+                (Icon::Delete, "Hapus halaman", PageOp::Delete, 0, keep_one),
+            ];
+            for (icon, hint, op, degrees, enabled) in tools {
+                if icons::button(ui, icon, hint, false, enabled).clicked() {
+                    run = Some((op, degrees));
+                }
+            }
+        });
+        if let Some((op, degrees)) = run {
+            self.pages_now(op, &targets, degrees);
+        }
     }
 
     pub(crate) fn sidebar_panel(&mut self, ui: &mut Ui, canvas: Rect) {
@@ -250,6 +309,8 @@ impl Viewer {
         let count = self.sizes.len();
         let current = self.page_at(self.center.1);
         let rows = count.div_ceil(2);
+        self.page_tools(ui, current);
+        ui.add_space(tokens::SPACE_2);
         ui.spacing_mut().item_spacing.y = 0.0;
 
         let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
@@ -328,20 +389,53 @@ impl Viewer {
                             vec![page]
                         };
                         use crate::canvas_menu::{Row, pick_row};
+                        // (operasi, derajat, langsung?, ikon, nama)
                         let ops = [
-                            (PageOp::Rotate, Icon::RotateRight),
-                            (PageOp::Duplicate, Icon::Duplicate),
-                            (PageOp::Extract, Icon::Extract),
-                            (PageOp::Blank, Icon::Blank),
-                            (PageOp::InsertPdf, Icon::InsertPdf),
-                            (PageOp::Delete, Icon::Delete),
+                            (
+                                PageOp::Rotate,
+                                90,
+                                true,
+                                Icon::RotateRight,
+                                "Putar kanan 90°",
+                            ),
+                            (
+                                PageOp::Rotate,
+                                -90,
+                                true,
+                                Icon::RotateLeft,
+                                "Putar kiri 90°",
+                            ),
+                            (PageOp::Duplicate, 0, true, Icon::Duplicate, "Duplikat"),
+                            (
+                                PageOp::Extract,
+                                0,
+                                false,
+                                Icon::Extract,
+                                "Ekstrak ke berkas baru",
+                            ),
+                            (
+                                PageOp::Blank,
+                                0,
+                                true,
+                                Icon::Blank,
+                                "Sisipkan halaman kosong",
+                            ),
+                            (
+                                PageOp::InsertPdf,
+                                0,
+                                false,
+                                Icon::InsertPdf,
+                                "Sisipkan PDF…",
+                            ),
+                            (PageOp::Delete, 0, true, Icon::Delete, "Hapus"),
                         ];
                         let rows: Vec<Row> = ops
                             .iter()
-                            .map(|(op, icon)| Row::Item(*icon, op.title(), "", None))
+                            .map(|(_, _, _, icon, label)| Row::Item(*icon, label, "", None))
                             .collect();
                         if let Some(n) = pick_row(ui, &rows) {
-                            tool = Some((ops[n].0, chosen.clone()));
+                            let (op, degrees, direct, ..) = ops[n];
+                            tool = Some((op, degrees, direct, chosen.clone()));
                         }
                     });
                     if self.sidebar.selected.contains(&page) {
@@ -426,10 +520,14 @@ impl Viewer {
             self.sidebar.followed = Some(page);
         }
         // Dialog alat halaman mengambil halaman yang dipilih, atau yang sedang tampil.
-        if let Some((op, pages)) = tool {
-            self.go_to(pages[0]);
-            let list: Vec<String> = pages.iter().map(|p| (p + 1).to_string()).collect();
-            self.open_page_tool_with(op, list.join(","));
+        if let Some((op, degrees, direct, pages)) = tool {
+            if direct {
+                self.pages_now(op, &pages, degrees);
+            } else {
+                self.go_to(pages[0]);
+                let list: Vec<String> = pages.iter().map(|p| (p + 1).to_string()).collect();
+                self.open_page_tool_with(op, list.join(","));
+            }
         }
         if let Some(from) = self.sidebar.drag_from
             && ui.input(|i| i.pointer.any_released())

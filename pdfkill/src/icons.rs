@@ -103,6 +103,7 @@ icons! {
     Redo = "redo",
     Report = "report",
     RotateRight = "rotr",
+    RotateLeft = "rotl",
     Ruler = "ruler",
     Save = "save",
     SaveAs = "saveas",

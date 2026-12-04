@@ -1485,7 +1485,9 @@ impl Viewer {
     /// `labelled` untuk baris di bawah ribbon.
     pub(crate) fn quick_access(&mut self, ui: &mut Ui, labelled: bool) {
         let project = self.project.as_ref();
-        let undo = project.is_some_and(|p| p.can_undo()) || !self.drawing.points.is_empty();
+        let undo = project.is_some_and(|p| p.can_undo())
+            || !self.drawing.points.is_empty()
+            || !self.page_history.is_empty();
         let redo = project.is_some_and(|p| p.can_redo());
         let can = project.is_some();
         let mut entries = vec![

@@ -189,6 +189,9 @@ pub struct Viewer {
     pub(crate) paged: bool,
     /// Posisi (halaman, zoom) yang dipulihkan sesudah halaman dipaskan.
     pub(crate) resume: Option<(usize, f64)>,
+    /// Dokumen sebelum tiap operasi halaman di panel; Ctrl+Z mengembalikannya sesudah
+    /// langkah takeoff, progres, dan markup habis.
+    pub(crate) page_history: Vec<crate::project::Opened>,
     /// Server kendali luar; `None` bila tidak diminta.
     pub(crate) control: Option<control::Server>,
     pub(crate) toast: Option<Toast>,
@@ -315,6 +318,7 @@ impl Viewer {
             band: 255,
             paged: false,
             resume: None,
+            page_history: Vec::new(),
             control: None,
             toast: None,
             right_panel: true,
@@ -406,6 +410,7 @@ impl Viewer {
         self.drag_tool = None;
         self.drag_from = None;
         self.resume = None;
+        self.page_history.clear();
         self.toast = None;
         self.layers = None;
         self.layer_hidden = None;
@@ -613,8 +618,24 @@ impl Viewer {
         }
     }
 
-    /// Simpan ke `.pkp`. `ask` memaksa memilih berkas. `false` bila batal atau gagal.
+    /// Susunan halaman berubah pada PDF biasa yang belum punya proyek `.pkp`: pengguna
+    /// memilih menimpa berkas asli atau menyimpan sebagai.
+    pub(crate) fn needs_save_choice(&self) -> bool {
+        self.project
+            .as_ref()
+            .is_some_and(|p| p.path.is_none() && p.pdf_changed)
+    }
+
+    /// Simpan ke `.pkp`. `ask` memaksa memilih berkas. `false` bila batal atau gagal
+    /// (atau menunggu pilihan di dialog "Simpan perubahan").
     pub(crate) fn save(&mut self, ask: bool) -> bool {
+        if self.needs_save_choice() {
+            if ask {
+                return self.save_as_picker();
+            }
+            self.dialogs.save_choice = true;
+            return false;
+        }
         let Some(project) = &self.project else {
             return false;
         };
@@ -636,6 +657,73 @@ impl Viewer {
                 false
             }
         }
+    }
+
+    /// Pilih tempat simpan: `.pkp` (membawa takeoff, progres, markup) atau PDF biasa.
+    /// Yang pertama ditawarkan mengikuti isi dokumen.
+    pub(crate) fn save_as_picker(&mut self) -> bool {
+        let has_data = self.has_page_data();
+        let stem = Path::new(&self.name).file_stem().unwrap_or_default();
+        let stem = stem.to_string_lossy().into_owned();
+        let picker = if has_data {
+            rfd::FileDialog::new()
+                .add_filter("Proyek PDFKill", &["pkp"])
+                .add_filter("PDF (tanpa takeoff)", &["pdf"])
+                .set_file_name(format!("{stem}.pkp"))
+        } else {
+            rfd::FileDialog::new()
+                .add_filter("PDF", &["pdf"])
+                .add_filter("Proyek PDFKill", &["pkp"])
+                .set_file_name(format!("{stem}.pdf"))
+        };
+        let Some(path) = picker.save_file() else {
+            return false;
+        };
+        let written = if crate::project::is_project(&path) {
+            self.write_project(&path)
+        } else if self.project.as_ref().is_some_and(|p| {
+            path.exists() && path.canonicalize().ok() == p.source_path.canonicalize().ok()
+        }) {
+            Err("Pilih nama lain, atau pakai “Timpa berkas asli”".to_owned())
+        } else {
+            self.write_pdf(&path)
+        };
+        match written {
+            Ok(()) => true,
+            Err(error) => {
+                self.toast(format!("Gagal menyimpan: {error}"), false);
+                false
+            }
+        }
+    }
+
+    /// Tulis PDF dokumen ini (tanpa takeoff dan sebangsanya) ke `path`; berkas lama baru
+    /// diganti setelah isi baru tertulis utuh.
+    pub(crate) fn write_pdf(&mut self, path: &Path) -> Result<(), String> {
+        let has_data = self.has_page_data();
+        let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+        let mut temporary = path.as_os_str().to_owned();
+        temporary.push(".sementara");
+        let temporary = PathBuf::from(temporary);
+        std::fs::write(&temporary, project.pdf.as_slice()).map_err(|e| e.to_string())?;
+        std::fs::rename(&temporary, path).map_err(|e| {
+            let _ = std::fs::remove_file(&temporary);
+            format!("{e} (mungkin sedang terbuka di pembaca PDF)")
+        })?;
+        project.pdf_written(path, !has_data);
+        if !has_data {
+            self.forget_recovery();
+        }
+        self.name = file_name(path);
+        self.toast(
+            if has_data {
+                "PDF disimpan; takeoff dan progres belum, simpan juga sebagai .pkp".into()
+            } else {
+                "PDF disimpan".into()
+            },
+            false,
+        );
+        Ok(())
     }
 
     /// Tulis proyek ke `path` yang sudah dipastikan.

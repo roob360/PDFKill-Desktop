@@ -701,7 +701,7 @@ const GUIDE: [(&str, &[&str]); 4] = [
         "Edit",
         &[
             "Susun halaman lewat panel kiri atau tab Halaman; hasilnya berkas baru.",
-            "Berkas asli tidak pernah ditimpa; simpan sebagai .pkp agar takeoff ikut.",
+            "Operasi halaman di panel Halaman langsung berlaku dan bisa diurungkan (Ctrl Z); saat Simpan Anda memilih menimpa berkas asli atau simpan sebagai.",
         ],
     ),
 ];
