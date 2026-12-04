@@ -114,7 +114,7 @@ pub fn spawn(ctx: egui::Context) -> (Sender<Request>, Receiver<Reply>) {
 
 /// `page_content` yang tahan panic `hayro` pada PDF rusak: halaman itu dianggap kosong,
 /// thread kerja tetap hidup dan penampil terus menggambar.
-fn safe_content<'a>(
+pub(crate) fn safe_content<'a>(
     page: &'a Page<'a>,
     cache: &InterpreterCache<'a>,
     settings: &InterpreterSettings,

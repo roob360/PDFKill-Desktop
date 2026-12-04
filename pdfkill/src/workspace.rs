@@ -123,6 +123,27 @@ impl eframe::App for Workspace {
                 i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab),
             )
         });
+        // Berkas pertama yang diseret dibuka `Viewer` aktif; sisanya jadi tab baru.
+        let extra: Vec<_> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| {
+                    p.extension().is_some_and(|e| {
+                        e.eq_ignore_ascii_case("pdf") || e.eq_ignore_ascii_case("pkp")
+                    })
+                })
+                .skip(1)
+                .collect()
+        });
+        for path in extra {
+            let mut viewer = Viewer::new(ctx.clone(), None);
+            viewer.open(path);
+            if !viewer.name.is_empty() {
+                self.tabs.push(viewer);
+            }
+        }
         let viewer = &mut self.tabs[active];
         viewer.tab_strip = strip;
         viewer.tab_active = active;

@@ -44,7 +44,7 @@ impl Viewer {
         let project = self.project.as_ref()?;
         let pdf = hayro::hayro_syntax::Pdf::new(project.pdf.clone()).ok()?;
         let pages = pdf.pages();
-        let content = crate::extract::page_content(
+        let content = crate::worker::safe_content(
             pages.get(page)?,
             &hayro::hayro_interpret::InterpreterCache::new(),
             &hayro::hayro_interpret::InterpreterSettings::default(),
