@@ -46,6 +46,11 @@ impl Annot {
         self.color.as_deref().unwrap_or(DEFAULT_COLOR)
     }
 
+    /// Tebal garis dalam poin; 2 bila tidak diisi.
+    pub fn line_width(&self) -> f64 {
+        self.extra.get("lw").and_then(Value::as_f64).unwrap_or(2.0)
+    }
+
     pub fn label(&self) -> &'static str {
         match self.kind.as_str() {
             "pen" => "Pena",
@@ -254,6 +259,19 @@ impl Markup {
         color: &str,
         text: Option<String>,
     ) -> Option<u64> {
+        self.add_styled(kind, page, pts, color, text, None)
+    }
+
+    /// Seperti `add`, dengan tebal garis `width` (poin) bila diberikan.
+    pub fn add_styled(
+        &mut self,
+        kind: &str,
+        page: usize,
+        pts: Vec<Point>,
+        color: &str,
+        text: Option<String>,
+        width: Option<f64>,
+    ) -> Option<u64> {
         let needed = match kind {
             "pen" | "cloud" => 2,
             "stamp" | "note" => 1,
@@ -270,6 +288,11 @@ impl Markup {
         }
         let id = self.data.next_id;
         self.data.next_id += 1;
+        let mut extra = Map::new();
+        // Isian tambahan: aplikasi lama mengabaikannya dan memakai tebal bawaan.
+        if let Some(w) = width.filter(|w| (0.5..=40.0).contains(w)) {
+            extra.insert("lw".into(), w.into());
+        }
         let annot = Annot {
             id,
             kind: kind.to_owned(),
@@ -279,7 +302,7 @@ impl Markup {
             text,
             size: (kind == "stamp").then_some(STAMP_SIZE),
             hidden: false,
-            extra: Map::new(),
+            extra,
         };
         self.change("tambah markup", |items| items.push(annot));
         Some(id)

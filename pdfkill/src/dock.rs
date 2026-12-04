@@ -101,7 +101,6 @@ pub enum Action {
     SaveArea,
     ZoomArea,
     FocusMode,
-    MarkSelect,
     MarkPen,
     MarkCloud,
     MarkStamp,
@@ -390,7 +389,6 @@ impl Viewer {
             Some(Action::Verify) => tool == Active::Verify,
             Some(Action::Region) => tool == Active::Region,
             Some(Action::Coordinate) => tool == Active::Coordinate,
-            Some(Action::MarkSelect) => self.markup_state.tool == Some(MarkupTool::Select),
             Some(Action::MarkPen) => self.markup_state.tool == Some(MarkupTool::Pen),
             Some(Action::MarkCloud) => self.markup_state.tool == Some(MarkupTool::Cloud),
             Some(Action::MarkStamp) => self.markup_state.tool == Some(MarkupTool::Stamp),
@@ -424,7 +422,16 @@ impl Viewer {
                 self.toggle_brush();
             }
             Action::Radius => self.set_tool(Active::Dimension(DimKind::Radius)),
-            Action::Select => self.set_tool(Active::Select),
+            Action::Select => {
+                self.set_tool(Active::Select);
+                // Satu alat Pilih: di Edit dan tab Markup, klik tanda juga memilihnya.
+                let markup_tab = self.ribbon.other == Some(crate::ribbon::Tab::Markup);
+                if (markup_tab || self.mode == Mode::Edit)
+                    && self.markup_state.tool != Some(MarkupTool::Select)
+                {
+                    self.set_markup_tool(MarkupTool::Select);
+                }
+            }
             Action::Hand => self.set_tool(Active::Hand),
             Action::Count => self.set_tool(Active::Count),
             Action::Linear => self.set_tool(Active::Linear),
@@ -545,7 +552,6 @@ impl Viewer {
             Action::Compare => self.ask_overlay(Overlay::Compare),
             Action::ReplaceSheet => self.open_page_tool(PageOp::Replace),
             Action::Discipline => self.ask_overlay(Overlay::Discipline),
-            Action::MarkSelect => self.set_markup_tool(MarkupTool::Select),
             Action::MarkPen => self.set_markup_tool(MarkupTool::Pen),
             Action::MarkCloud => self.set_markup_tool(MarkupTool::Cloud),
             Action::MarkStamp => self.set_markup_tool(MarkupTool::Stamp),

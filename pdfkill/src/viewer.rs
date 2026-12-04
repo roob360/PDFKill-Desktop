@@ -1537,6 +1537,7 @@ impl Viewer {
                     self.tag_panel(ui, area);
                     self.layers_panel(ui, area);
                     self.text_marks_pill(ui, area);
+                    self.markup_bar(ui, area);
                 }
                 self.tool_pill(ui, area);
                 self.brush_bar(ui, area);

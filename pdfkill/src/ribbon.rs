@@ -291,7 +291,6 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
                     item(Icon::Note, "Catatan", Action::MarkNote),
                     item(Icon::Cloud, "Awan revisi", Action::MarkCloud),
                     item(Icon::Stamp, "Stempel", Action::MarkStamp),
-                    item(Icon::Select, "Pilih markup", Action::MarkSelect),
                 ],
                 Vec::new(),
             ),
@@ -553,11 +552,8 @@ fn groups(tab: Tab) -> Vec<Group> {
             group(
                 "Atur",
                 Icon::Select,
-                vec![item(Icon::Select, "Pilih markup", Action::MarkSelect)],
-                vec![
-                    item(Icon::Swatch, "Warna", Action::MarkColor),
-                    item(Icon::EyeOff, "Sembunyikan", Action::MarkShown),
-                ],
+                vec![item(Icon::Swatch, "Warna", Action::MarkColor)],
+                vec![item(Icon::EyeOff, "Sembunyikan", Action::MarkShown)],
             ),
         ],
         // desain "Laporan": Pilih | Biaya | Ekspor takeoff | Berkas

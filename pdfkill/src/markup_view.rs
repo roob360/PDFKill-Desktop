@@ -12,12 +12,19 @@ use crate::takeoff::Point;
 use crate::theme;
 use crate::viewer::{Mode, Viewer};
 
-pub const COLORS: [(&str, &str); 4] = [
+pub const COLORS: [(&str, &str); 8] = [
     ("Merah", "#ff3b30"),
-    ("Biru", "#0a84ff"),
+    ("Oranye", "#ff9500"),
+    ("Kuning", "#facc15"),
     ("Hijau", "#2fa84f"),
+    ("Biru", "#0a84ff"),
+    ("Ungu", "#8b5cf6"),
     ("Hitam", "#111111"),
+    ("Putih", "#ffffff"),
 ];
+
+/// Tebal garis (poin) untuk Tipis, Sedang, Tebal; yang pertama sama dengan bawaan lama.
+pub const WIDTHS: [(&str, f64); 3] = [("Tipis", 2.0), ("Sedang", 4.0), ("Tebal", 8.0)];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum MarkupTool {
@@ -33,6 +40,8 @@ pub enum MarkupTool {
 pub struct MarkupState {
     pub tool: Option<MarkupTool>,
     pub color: usize,
+    /// Indeks di `WIDTHS`.
+    pub width: usize,
     pub selected: Option<u64>,
     /// Gambar yang sedang dibuat: halaman dan titiknya.
     draft: Option<(usize, Vec<Point>)>,
@@ -113,6 +122,10 @@ impl MarkupState {
 
     pub fn busy(&self) -> bool {
         self.tool.is_some()
+    }
+
+    fn line_width(&self) -> f64 {
+        WIDTHS[self.width.min(WIDTHS.len() - 1)].1
     }
 
     fn color(&self) -> &'static str {
@@ -261,8 +274,11 @@ impl Viewer {
                         "cloud"
                     };
                     let color = self.markup_state.color();
+                    let width = Some(self.markup_state.line_width());
                     if let Some(project) = &mut self.project {
-                        project.markup.add(kind, page, points, color, None);
+                        project
+                            .markup
+                            .add_styled(kind, page, points, color, None, width);
                     }
                 }
             }
@@ -337,6 +353,89 @@ impl Viewer {
             }
         }
         true
+    }
+
+    /// Bilah warna dan tebal garis yang mengambang saat alat gambar markup aktif.
+    pub(crate) fn markup_bar(&mut self, ui: &mut Ui, canvas: Rect) {
+        let drawing = matches!(
+            self.markup_state.tool,
+            Some(MarkupTool::Pen | MarkupTool::Cloud | MarkupTool::Stamp | MarkupTool::Note)
+        );
+        if !drawing || self.mode == Mode::Read || self.dialogs.any_open() {
+            return;
+        }
+        let t = theme::palette(ui.ctx());
+        let (mut color_now, mut width_now) = (self.markup_state.color, self.markup_state.width);
+        let lines = matches!(
+            self.markup_state.tool,
+            Some(MarkupTool::Pen | MarkupTool::Cloud)
+        );
+        egui::Area::new(egui::Id::unique("bilah-markup"))
+            .order(egui::Order::Middle)
+            .pivot(egui::Align2::CENTER_TOP)
+            .fixed_pos(egui::pos2(self.focus_point(canvas).x, canvas.top() + 16.0))
+            .show(ui.ctx(), |ui| {
+                crate::shell::floating(ui).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.allocate_ui_with_layout(
+                        vec2(0.0, 32.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            for (i, (name, hex)) in COLORS.iter().enumerate() {
+                                let (rect, response) =
+                                    ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::click());
+                                let on = i == color_now;
+                                if on {
+                                    ui.painter().circle_stroke(
+                                        rect.center(),
+                                        11.5,
+                                        Stroke::new(2.0, theme::color(t.accent)),
+                                    );
+                                }
+                                ui.painter().circle(
+                                    rect.center(),
+                                    8.5,
+                                    swatch(hex),
+                                    Stroke::new(1.0, theme::color(t.line)),
+                                );
+                                if response.on_hover_text(*name).clicked() {
+                                    color_now = i;
+                                }
+                            }
+                            if lines {
+                                ui.add_space(4.0);
+                                for (i, (name, w)) in WIDTHS.iter().enumerate() {
+                                    let (rect, response) = ui.allocate_exact_size(
+                                        vec2(40.0, 28.0),
+                                        egui::Sense::click(),
+                                    );
+                                    let on = i == width_now;
+                                    if on {
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            8.0,
+                                            theme::color(t.accent_soft),
+                                        );
+                                    }
+                                    let ink = if on { t.accent } else { t.text };
+                                    ui.painter().line_segment(
+                                        [
+                                            rect.center() - vec2(12.0, 0.0),
+                                            rect.center() + vec2(12.0, 0.0),
+                                        ],
+                                        Stroke::new(*w as f32, theme::color(ink)),
+                                    );
+                                    if response.on_hover_text(*name).clicked() {
+                                        width_now = i;
+                                    }
+                                }
+                            }
+                        },
+                    );
+                });
+            });
+        self.markup_state.color = color_now;
+        self.markup_state.width = width_now;
     }
 
     /// Sudut tanda tangan terpilih yang berada di bawah titik layar `at`.
@@ -455,7 +554,8 @@ impl Viewer {
                 .iter()
                 .map(|&p| self.to_screen(view, *page, p))
                 .collect();
-            painter.add(Shape::line(line, Stroke::new(2.0, swatch(state.color()))));
+            let width = (state.line_width() as f32 * self.zoom as f32).clamp(1.0, 40.0);
+            painter.add(Shape::line(line, Stroke::new(width, swatch(state.color()))));
         }
     }
 
@@ -463,7 +563,7 @@ impl Viewer {
         let tint = swatch(a.color());
         let to = |p: Point| self.to_screen(view, a.page, p);
         let zoom = self.zoom as f32;
-        let width = (2.0 * zoom).clamp(1.5, 8.0);
+        let width = (a.line_width() as f32 * zoom).clamp(1.0, 40.0);
         let [x0, y0, x1, y1] = a.bounds();
         match (a.kind.as_str(), a.pts.as_slice()) {
             ("pen", points) => {
@@ -653,7 +753,7 @@ pub fn drawings(data: &markup::Data) -> Vec<(usize, Vec<Item>)> {
             points,
             closed: false,
             color,
-            width: 2.0,
+            width: a.line_width(),
             fill: false,
         };
         let [x0, y0, x1, y1] = a.bounds();
@@ -725,5 +825,28 @@ mod resize_tests {
         assert!(!markup.set_sign_rect(id, [20.0, 20.0, 20.0, 50.0]));
         markup.undo();
         assert_eq!(markup.item(id).unwrap().bounds(), [10.0, 10.0, 110.0, 60.0]);
+    }
+
+    #[test]
+    fn line_width_survives_save_and_old_items_keep_default() {
+        let mut markup = crate::markup::Markup::default();
+        let thick = markup
+            .add_styled(
+                "pen",
+                0,
+                vec![[0.0, 0.0], [5.0, 5.0]],
+                "#0a84ff",
+                None,
+                Some(8.0),
+            )
+            .unwrap();
+        let plain = markup
+            .add("pen", 0, vec![[0.0, 0.0], [5.0, 5.0]], "#ff3b30", None)
+            .unwrap();
+        let back = crate::markup::Data::from_project(&markup.data.to_project());
+        let width = |id| back.items.iter().find(|a| a.id == id).unwrap().line_width();
+        assert_eq!(width(thick), 8.0);
+        assert_eq!(width(plain), 2.0);
+        assert_eq!(COLORS.len(), 8);
     }
 }
