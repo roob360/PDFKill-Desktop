@@ -113,18 +113,73 @@ impl Viewer {
         Ok(true)
     }
 
-    /// Ratakan anotasi dan isian formulir; bekerja di memori dan bisa diurungkan.
+    /// Ratakan anotasi PDF, isian formulir, serta markup dan tanda tangan buatan aplikasi
+    /// ke isi halaman. Bekerja di memori dan bisa diurungkan. Markup aplikasi lalu
+    /// disembunyikan (datanya tetap) agar tidak tergambar dua kali.
     pub(crate) fn flatten_document(&mut self) {
         let Some(project) = &self.project else {
             return;
         };
-        match doc_ops::flatten(&project.pdf).and_then(|(bytes, n)| {
-            self.apply_bytes(bytes)?;
-            Ok(n)
-        }) {
-            Ok(n) => self.toast(format!("{n} anotasi diratakan"), true),
+        let mut pdf = (*project.pdf).clone();
+        let mut count = 0;
+        if let Ok((bytes, n)) = doc_ops::flatten(&pdf) {
+            pdf = bytes;
+            count += n;
+        }
+        let data = &project.markup.data;
+        let burned = data.show && data.items.iter().any(|a| !a.hidden);
+        let result = if burned {
+            self.bake_markup(pdf)
+        } else {
+            Ok(pdf)
+        };
+        let pdf = match result {
+            Ok(pdf) => pdf,
+            Err(error) => return self.toast(error, false),
+        };
+        if burned {
+            count += self.project.as_ref().map_or(0, |p| {
+                p.markup.data.items.iter().filter(|a| !a.hidden).count()
+            });
+        }
+        if count == 0 {
+            return self.toast(
+                "Tidak ada anotasi, isian, atau markup yang bisa diratakan".into(),
+                false,
+            );
+        }
+        match self.apply_bytes(pdf) {
+            Ok(()) => {
+                if burned && let Some(project) = &mut self.project {
+                    project.markup.set_show(false);
+                }
+                self.toast(format!("{count} elemen diratakan"), true);
+            }
             Err(error) => self.toast(error, false),
         }
+    }
+
+    /// Gambar markup (garis, awan, stempel) dan tanda tangan ke salinan `pdf`.
+    fn bake_markup(&self, pdf: Vec<u8>) -> Result<Vec<u8>, String> {
+        use base64::Engine as _;
+        let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+        let data = &project.markup.data;
+        let mut out = pdf;
+        let pages = crate::markup_view::drawings(data);
+        if !pages.is_empty() {
+            out = crate::pdf_export::burn(&std::sync::Arc::new(out), &pages)?;
+        }
+        for a in data.items.iter().filter(|a| a.kind == "sign" && !a.hidden) {
+            let png = a
+                .extra
+                .get("img")
+                .and_then(|v| v.as_str())
+                .and_then(|url| url.split_once(',').map(|(_, b64)| b64))
+                .and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok())
+                .ok_or("Tanda tangan tidak terbaca")?;
+            out = doc_ops::add_image(&std::sync::Arc::new(out), a.page, a.bounds(), &png)?;
+        }
+        Ok(out)
     }
 
     pub(crate) fn compress_document(&mut self) {

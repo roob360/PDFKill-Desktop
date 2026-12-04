@@ -231,9 +231,24 @@ impl Viewer {
             self.drag_from = ui.input(|i| i.pointer.press_origin());
             self.text_pick = None;
         }
+        if tool == DragTool::Text
+            && response.dragged()
+            && let (Some(from), Some(now)) = (self.drag_from, response.interact_pointer_pos())
+            && self.flow_asked.is_none_or(|p| p.distance(now) >= 4.0)
+        {
+            self.flow_asked = Some(now);
+            if let Some((page, a, b)) = self.flow_ends(view, from, now) {
+                self.send(Request::Grab(
+                    page,
+                    [a[0], a[1], b[0], b[1]],
+                    Grab::FlowLive,
+                ));
+            }
+        }
         if !response.drag_stopped() {
             return true;
         }
+        self.flow_asked = None;
         let (Some(from), Some(to)) = (self.drag_from.take(), response.interact_pointer_pos())
         else {
             return true;
@@ -308,6 +323,23 @@ impl Viewer {
                 tint,
             );
         }
+    }
+
+    /// Titik awal dan akhir seretan di halaman tempat seretan dimulai (akhir dibatasi ke halaman).
+    fn flow_ends(
+        &self,
+        view: &Projection,
+        from: egui::Pos2,
+        to: egui::Pos2,
+    ) -> Option<(usize, [f64; 2], [f64; 2])> {
+        let (page, a) = self.locate(view, from)?;
+        let (x, y) = view.document(to);
+        let &(w, h) = self.sizes.get(page)?;
+        let b = [
+            (x + f64::from(w) / 2.0).clamp(0.0, f64::from(w)),
+            (y - self.tops[page]).clamp(0.0, f64::from(h)),
+        ];
+        Some((page, a, b))
     }
 
     pub(crate) fn draw_drag_box(&self, ui: &Ui, painter: &Painter) {

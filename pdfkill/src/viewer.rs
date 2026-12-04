@@ -187,6 +187,8 @@ pub struct Viewer {
     pub(crate) mapping_state: MappingState,
     pub(crate) drag_tool: Option<DragTool>,
     pub(crate) drag_from: Option<Pos2>,
+    /// Titik terakhir yang sorotan pilih teksnya diminta, agar tidak membanjiri pekerja.
+    pub(crate) flow_asked: Option<Pos2>,
     /// Ribbon dan panel disembunyikan.
     pub(crate) focus_mode: bool,
     /// Golongan lebar jendela: 2 = >= 1366, 1 = >= 1100, 0 = lebih sempit; 255 = belum diukur.
@@ -333,6 +335,7 @@ impl Viewer {
             mapping_state: MappingState::default(),
             drag_tool: None,
             drag_from: None,
+            flow_asked: None,
             focus_mode: false,
             band: 255,
             paged: false,
@@ -837,6 +840,11 @@ impl Viewer {
                     self.error = Some(open_error(&error.to_string()));
                 }
                 Reply::GrabbedLines(page, boxes) => self.add_text_mark(page, boxes),
+                Reply::FlowLive(page, boxes) => {
+                    if self.drag_from.is_some() {
+                        self.text_pick = Some((page, boxes));
+                    }
+                }
                 Reply::ImageHit(page, rect) => self.image_hit = rect.map(|r| (page, r)),
                 Reply::GrabbedFlow(page, text, boxes) => {
                     let text = text.trim().to_owned();

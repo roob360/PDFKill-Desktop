@@ -329,7 +329,20 @@ impl Viewer {
                     && let Some(grab) = self.markup_state.resize.take()
                     && let Some(project) = &mut self.project
                 {
-                    project.markup.set_sign_rect(grab.id, grab.now);
+                    match project
+                        .markup
+                        .item(grab.id)
+                        .map(|a| (a.kind.clone(), a.size))
+                    {
+                        Some((kind, size)) if kind == "stamp" => {
+                            let size = size.unwrap_or(STAMP_SIZE);
+                            let k = stamp_scale(grab.from, grab.now);
+                            project.markup.set_stamp_size(grab.id, size * k);
+                        }
+                        _ => {
+                            project.markup.set_sign_rect(grab.id, grab.now);
+                        }
+                    }
                 }
                 if let Some(pointer) = pointer
                     && let Some((on, p)) = self.locate(view, pointer)
@@ -442,7 +455,7 @@ impl Viewer {
     fn sign_handle(&self, view: &Projection, at: Pos2) -> Option<Resize> {
         let id = self.markup_state.selected?;
         let a = self.project.as_ref()?.markup.item(id)?;
-        if a.kind != "sign" || a.page >= self.sizes.len() {
+        if !matches!(a.kind.as_str(), "sign" | "stamp") || a.page >= self.sizes.len() {
             return None;
         }
         let from = a.bounds();
@@ -495,7 +508,10 @@ impl Viewer {
         if arrow != (0.0, 0.0)
             && let Some(id) = self.markup_state.selected
             && let Some(project) = &mut self.project
-            && project.markup.item(id).is_some_and(|a| a.kind == "sign")
+            && project
+                .markup
+                .item(id)
+                .is_some_and(|a| matches!(a.kind.as_str(), "sign" | "stamp"))
         {
             project.markup.shift(id, arrow.0, arrow.1);
             return true;
@@ -534,6 +550,12 @@ impl Viewer {
                     }
                 }
                 if let Some(grab) = state.resize
+                    && grab.id == a.id
+                    && a.kind == "stamp"
+                {
+                    a.pts = vec![[grab.now[0], grab.now[1]]];
+                    a.size = Some(a.size.unwrap_or(STAMP_SIZE) * stamp_scale(grab.from, grab.now));
+                } else if let Some(grab) = state.resize
                     && grab.id == a.id
                 {
                     a.pts = vec![[grab.now[0], grab.now[1]]];
@@ -659,7 +681,7 @@ impl Viewer {
                 Stroke::new(1.0, theme::selection(painter.ctx())),
                 StrokeKind::Outside,
             );
-            if a.kind == "sign" {
+            if matches!(a.kind.as_str(), "sign" | "stamp") {
                 let accent = theme::selection(painter.ctx());
                 for c in corners([x0, y0, x1, y1]) {
                     let at = to(c);
@@ -731,14 +753,25 @@ impl Viewer {
             let color = self.markup_state.color();
             if let Some(project) = &mut self.project {
                 let text = Some(form.text.trim().to_owned());
-                project
+                let id = project
                     .markup
                     .add(kind, form.page, vec![form.at], color, text);
+                // Stempel langsung terpilih: seret untuk memindah, tarik sudut untuk ukuran.
+                if stamp && id.is_some() {
+                    self.markup_state.tool = Some(MarkupTool::Select);
+                    self.markup_state.selected = id;
+                }
             }
             return;
         }
         self.markup_state.form = Some(form);
     }
+}
+
+/// Perbesaran huruf stempel bila kotaknya ditarik dari `from` ke `now` (tanpa bantalan 16 pt).
+fn stamp_scale(from: [f64; 4], now: [f64; 4]) -> f64 {
+    let pad = 16.0;
+    ((now[2] - now[0] - pad) / (from[2] - from[0] - pad).max(1.0)).max(0.05)
 }
 
 /// Bentuk markup yang tampil, untuk digambar ke salinan PDF.

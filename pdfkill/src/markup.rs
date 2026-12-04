@@ -348,6 +348,18 @@ impl Markup {
         })
     }
 
+    /// Ubah ukuran huruf stempel (poin).
+    pub fn set_stamp_size(&mut self, id: u64, size: f64) -> bool {
+        if !(4.0..=200.0).contains(&size) {
+            return false;
+        }
+        self.change("ubah ukuran stempel", |items| {
+            if let Some(a) = items.iter_mut().find(|a| a.id == id && a.kind == "stamp") {
+                a.size = Some(size);
+            }
+        })
+    }
+
     /// Pindah dan ubah ukuran tanda tangan ke kotak `[x0, y0, x1, y1]`.
     pub fn set_sign_rect(&mut self, id: u64, rect: [f64; 4]) -> bool {
         let (w, h) = (rect[2] - rect[0], rect[3] - rect[1]);

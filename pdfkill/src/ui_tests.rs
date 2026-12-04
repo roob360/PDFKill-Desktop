@@ -2955,3 +2955,32 @@ fn placement_is_visual_and_enter_inserts_undoably() {
         "Esc membatalkan tanpa mengubah"
     );
 }
+
+#[test]
+fn flatten_bakes_app_markup_and_hides_it() {
+    let mut app = app();
+    for _ in 0..50 {
+        app.run_steps(2);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        if !viewer(&app).sizes.is_empty() {
+            break;
+        }
+    }
+    let viewer = viewer_mut(&mut app);
+    viewer.flatten_document();
+    assert!(
+        !viewer.dirty(),
+        "tanpa apa pun untuk diratakan tidak ada perubahan"
+    );
+    let project = viewer.project.as_mut().unwrap();
+    project
+        .markup
+        .add("pen", 0, vec![[10.0, 10.0], [80.0, 40.0]], "#ff3b30", None)
+        .unwrap();
+    let before = project.pdf.len();
+    viewer.flatten_document();
+    let project = viewer.project.as_ref().unwrap();
+    assert!(project.pdf.len() > before, "garis dilukis ke isi halaman");
+    assert!(!project.markup.data.show, "markup aplikasi disembunyikan");
+    assert_eq!(project.markup.data.items.len(), 1, "datanya tetap ada");
+}

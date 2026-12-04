@@ -59,6 +59,8 @@ struct Search {
 pub enum Grab {
     /// Gambar raster paling atas di titik `[x, y, x, y]` (untuk menu klik kanan).
     ImageAt,
+    /// Sama dengan `Flow`, hanya untuk sorotan sementara selama menyeret (tanpa menyalin).
+    FlowLive,
     /// Pilih mengikuti aliran teks dari titik awal ke titik akhir (kotak berisi `[ax, ay, bx, by]`).
     Flow,
     /// Kotak baris dari teks di dalam kotak (untuk Sorot, Garis bawah, Coret).
@@ -73,6 +75,8 @@ pub enum Grab {
 pub enum Reply {
     /// Teks terpilih mengikuti aliran, dan kotak baris yang disorot (halaman, teks, kotak).
     GrabbedFlow(usize, String, Vec<[f64; 4]>),
+    /// Sorotan sementara pilihan teks selama menyeret.
+    FlowLive(usize, Vec<[f64; 4]>),
     /// Kotak gambar di titik klik kanan (halaman, kotak) atau tidak ada.
     ImageHit(usize, Option<[f64; 4]>),
     GrabbedLines(usize, Vec<[f64; 4]>),
@@ -243,6 +247,11 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                             .find(|b| (b[0]..=b[2]).contains(&x0) && (b[1]..=b[3]).contains(&y0))
                             .copied();
                         send(Reply::ImageHit(number, hit));
+                    }
+                    Grab::FlowLive => {
+                        let content = safe_content(page, &interpreter, &settings);
+                        let (_, boxes) = extract::flow_between(&content.chars, [x0, y0], [x1, y1]);
+                        send(Reply::FlowLive(number, boxes));
                     }
                     Grab::Flow => {
                         let content = safe_content(page, &interpreter, &settings);
