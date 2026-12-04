@@ -782,7 +782,37 @@ impl Viewer {
                                 page > 1,
                             )
                             .clicked();
-                        ui.label(format!("{page} / {count}"));
+                        // Sama seperti persen zoom: tombol tanpa bingkai yang membuka menu kecil.
+                        let label = egui::Button::new(format!("{page} / {count}"))
+                            .frame(false)
+                            .min_size(vec2(56.0, 0.0));
+                        let label = ui
+                            .add(label)
+                            .on_hover_text("Ke halaman (ketik nomor, Enter)");
+                        let mut jump = None;
+                        egui::Popup::menu(&label).show(|ui| {
+                            let id = egui::Id::unique("ke-halaman");
+                            let mut text = ui
+                                .data_mut(|d| d.get_temp::<String>(id))
+                                .unwrap_or_default();
+                            text.retain(|c| c.is_ascii_digit());
+                            let edit = ui.add(
+                                egui::TextEdit::singleline(&mut text)
+                                    .desired_width(64.0)
+                                    .hint_text(format!("1-{count}")),
+                            );
+                            edit.request_focus();
+                            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            if let (true, Ok(n)) = (enter, text.parse::<usize>()) {
+                                jump = Some(n.clamp(1, count) - 1);
+                                text.clear();
+                                ui.close();
+                            }
+                            ui.data_mut(|d| d.insert_temp(id, text));
+                        });
+                        if let Some(target) = jump {
+                            self.go_to(target);
+                        }
                         let forward = arrows
                             && icons::button(
                                 ui,
