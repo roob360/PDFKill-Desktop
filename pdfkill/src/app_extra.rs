@@ -418,6 +418,7 @@ impl Viewer {
             Some(false) => 2,
         };
         let (mut done, mut naming, mut help) = (false, false, false);
+        let mut files: Option<bool> = None;
         let has_document = self.project.is_some();
         let tab_key = egui::Id::NULL.with("pengaturan-tab");
         let mut tab: usize = ctx.data(|d| d.get_temp(tab_key)).unwrap_or(0);
@@ -478,6 +479,33 @@ impl Viewer {
                             if !has_document {
                                 dialog::caption(ui, "Nama ekspor aktif setelah dokumen dibuka.");
                             }
+                            ui.add_space(tokens::SPACE_2);
+                            dialog::text(ui, "Tipe berkas");
+                            let width = ui.available_width();
+                            if dialog::wide_button(
+                                ui,
+                                Button::Plain,
+                                "Daftarkan ikon dan Buka dengan",
+                                width,
+                            )
+                            .clicked()
+                            {
+                                files = Some(true);
+                            }
+                            if dialog::wide_button(
+                                ui,
+                                Button::Plain,
+                                "Pilih aplikasi bawaan PDF…",
+                                width,
+                            )
+                            .clicked()
+                            {
+                                files = Some(false);
+                            }
+                            dialog::caption(
+                                ui,
+                                "Windows menyerahkan pilihan aplikasi bawaan PDF kepada Anda.",
+                            );
                         }
                         1 => {
                             dialog::text(ui, "Tema");
@@ -510,6 +538,22 @@ impl Viewer {
             );
         });
         ctx.data_mut(|d| d.insert_temp(tab_key, tab));
+        match files {
+            Some(true) => {
+                let result = std::env::current_exe()
+                    .map_err(|e| e.to_string())
+                    .and_then(|exe| crate::file_types::register(&exe));
+                self.toast(
+                    match result {
+                        Ok(()) => "Ikon dan Buka dengan PDFKill terdaftar".into(),
+                        Err(error) => error,
+                    },
+                    false,
+                );
+            }
+            Some(false) => crate::file_types::open_default_apps(),
+            None => {}
+        }
         let chosen = match reduce {
             1 => Some(true),
             2 => Some(false),

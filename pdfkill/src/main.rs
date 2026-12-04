@@ -20,6 +20,7 @@ mod dock;
 mod earthwork;
 mod edit;
 mod extract;
+mod file_types;
 mod find_flow;
 mod grid;
 mod grid_view;
@@ -114,6 +115,12 @@ fn main() -> ExitCode {
     let result = if mode == Some("--perintah") {
         let args: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
         control::run_command(&args)
+    } else if mode == Some("--daftar-berkas") {
+        std::env::current_exe()
+            .map_err(|e| e.to_string())
+            .and_then(|exe| file_types::register(&exe))
+    } else if mode == Some("--lepas-berkas") {
+        file_types::unregister()
     } else if mode == Some("--tanpa-jendela") {
         let rest: Vec<PathBuf> = args.collect();
         headless(&rest)
