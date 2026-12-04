@@ -83,7 +83,6 @@ mod text_marks;
 mod theme;
 mod timing;
 #[cfg(windows)]
-mod tts;
 #[cfg(test)]
 mod ui_tests;
 mod vector_view;

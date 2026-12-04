@@ -64,7 +64,6 @@ pub enum Action {
     DetectScale,
     Vectorize,
     RasterLayer,
-    ReadAloud,
     ZoneRead,
     XrefLinks,
     PageBookmarks,
@@ -167,7 +166,6 @@ const VIEW: Group = Group {
     label: "Tampilan",
     tools: tools![
         Text "Pilih teks" => PickText,
-        Speaker "Baca nyaring" => ReadAloud,
         RotateRight "Putar tampilan" => TurnView,
         Layers "Layer PDF" => Layers,
         Fullscreen "Layar penuh" => Fullscreen,
@@ -462,10 +460,6 @@ impl Viewer {
             Action::PageBookmarks => self.open_bookmarks(),
             Action::XrefLinks => self.toggle_xref(),
             Action::ZoneRead => self.set_tool(Active::Zone),
-            Action::ReadAloud => {
-                #[cfg(windows)]
-                self.toggle_read_aloud();
-            }
             Action::Vectorize => self.vectorize_page(ctx),
             Action::RasterLayer => self.toggle_vector_layer(),
             Action::DetectScale => self.detect_scales(ctx),

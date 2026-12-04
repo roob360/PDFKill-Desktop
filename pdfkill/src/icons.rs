@@ -114,7 +114,6 @@ icons! {
     Sign = "sign",
     Slope = "slope",
     Snap = "snap",
-    Speaker = "speaker",
     SplitTag = "splittag",
     StageTable = "stagetable",
     Stamp = "stamp",

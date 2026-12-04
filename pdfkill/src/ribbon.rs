@@ -167,7 +167,6 @@ fn read_home() -> Vec<Group> {
             vec![
                 item(Icon::Text, "Pilih teks", Action::PickText),
                 item(Icon::Search, "Cari", Action::Find),
-                item(Icon::Speaker, "Baca nyaring", Action::ReadAloud),
             ],
             Vec::new(),
         ),

@@ -114,7 +114,6 @@ const READ: &[Row] = &[
     Row::Icons(ICONS_PAGE),
     Row::Sep,
     Row::Item(Icon::Search, "Cari teks", "Ctrl F", Some(Action::Find)),
-    Row::Item(Icon::Speaker, "Baca nyaring", "", Some(Action::ReadAloud)),
     Row::Sep,
     Row::Item(
         Icon::Bookmark,
@@ -410,7 +409,7 @@ mod tests {
     #[test]
     fn menus_follow_design_lists() {
         let items = |rows: &[Row]| rows.iter().filter(|r| matches!(r, Row::Item(..))).count();
-        assert_eq!(items(READ), 6); // Pilih teks pindah ke baris ikon
+        assert_eq!(items(READ), 5); // Pilih teks pindah ke baris ikon
         assert_eq!(items(EDIT), 6);
     }
 }

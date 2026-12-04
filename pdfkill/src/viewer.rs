@@ -159,7 +159,6 @@ pub struct Viewer {
     pub(crate) zone_slot: crate::zones::Slot,
     pub(crate) zone_form: Option<crate::zones::ZoneForm>,
     #[cfg(windows)]
-    pub(crate) reading: Option<crate::tts::Reading>,
     pub(crate) vector_slot: crate::vector_view::Slot,
     pub(crate) raster_shown: bool,
     pub(crate) tag_slot: crate::tag_view::Slot,
@@ -294,7 +293,6 @@ impl Viewer {
             zone_slot: Default::default(),
             zone_form: None,
             #[cfg(windows)]
-            reading: None,
             vector_slot: Default::default(),
             raster_shown: true,
             tag_slot: Default::default(),
@@ -1360,7 +1358,6 @@ impl Viewer {
         self.take_tag_result();
         self.take_vector_result();
         #[cfg(windows)]
-        self.tick_read_aloud(&ctx);
         self.take_zone_result();
         self.zone_dialog(&ctx);
         self.take_sheet_scan();
