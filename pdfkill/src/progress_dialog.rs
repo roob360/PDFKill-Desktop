@@ -104,6 +104,7 @@ fn blank_stage(index: usize) -> StageInput {
         id: None,
         name: String::new(),
         color: PALETTE[index % PALETTE.len()].to_owned(),
+        weight: 1.0,
     }
 }
 
@@ -117,6 +118,7 @@ impl SheetForm {
                     id: Some(s.id.clone()),
                     name: s.name.clone(),
                     color: s.color.clone(),
+                    weight: s.weight(),
                 })
                 .collect(),
             None => vec![blank_stage(0)],
@@ -144,6 +146,7 @@ impl SheetForm {
                     .and_then(|s| s.id.clone()),
                 name: (*name).to_owned(),
                 color: PALETTE[i % PALETTE.len()].to_owned(),
+                weight: 1.0,
             })
             .collect();
         self.error.clear();
@@ -198,6 +201,7 @@ impl Viewer {
             dialog::wide_field(ui, &mut form.work, "Nama pekerjaan, mis. Dinding");
 
             let count = form.stages.len();
+            let total: f64 = form.stages.iter().map(|s| s.weight).sum();
             let (mut up, mut gone) = (None, None);
             egui::ScrollArea::vertical()
                 .max_height(260.0)
@@ -216,9 +220,23 @@ impl Viewer {
                             }
                             // Sisakan tempat untuk "Naik" dan "Buang".
                             let width = ui.available_width()
-                                - 2.0 * (dialog::ROW_BUTTON_MIN + tokens::SPACE_2);
+                                - 2.0 * (dialog::ROW_BUTTON_MIN + tokens::SPACE_2)
+                                - 118.0;
                             let hint = format!("Tahap {}", i + 1);
                             dialog::field(ui, &mut stage.name, &hint, width);
+                            ui.add(
+                                egui::DragValue::new(&mut stage.weight)
+                                    .range(0.0..=1000.0)
+                                    .speed(0.5)
+                                    .max_decimals(1),
+                            )
+                            .on_hover_text("Bobot tahap; makin besar makin banyak menambah persen");
+                            let share = if total > 0.0 {
+                                stage.weight / total * 100.0
+                            } else {
+                                0.0
+                            };
+                            ui.label(format!("= {share:.0}%"));
                             if dialog::row_button(ui, "Naik", i > 0).clicked() {
                                 up = Some(i);
                             }
@@ -240,6 +258,9 @@ impl Viewer {
             });
             if add.inner.clicked() {
                 form.stages.push(blank_stage(count));
+            }
+            if dialog::wide_button(ui, Button::Plain, "Samakan bobot", width).clicked() {
+                form.stages.iter_mut().for_each(|s| s.weight = 1.0);
             }
 
             dialog::error(ui, &form.error);

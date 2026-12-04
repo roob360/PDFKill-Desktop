@@ -415,6 +415,12 @@ pub const COMMANDS: &[Command] = &[
             PAGE,
             ("work", "string", false, "Nama pekerjaan"),
             ("stages", "array", false, "Nama tahap berurutan"),
+            (
+                "weights",
+                "array",
+                false,
+                "Bobot relatif tiap tahap (sebanyak stages); kosong = rata",
+            ),
         ],
     },
     Command {
@@ -1646,6 +1652,14 @@ impl Viewer {
                 let sheet = match params.text("work") {
                     Some(work) => {
                         let names: Vec<String> = params.list("stages")?;
+                        let weights: Vec<f64> = if params.0.contains_key("weights") {
+                            params.list("weights")?
+                        } else {
+                            Vec::new()
+                        };
+                        if !weights.is_empty() && weights.len() != names.len() {
+                            return Err("Parameter weights harus sebanyak stages".into());
+                        }
                         let old = project.progress.sheet(page).cloned();
                         let rows: Vec<StageInput> = names
                             .iter()
@@ -1659,6 +1673,11 @@ impl Viewer {
                                 });
                                 StageInput {
                                     id: kept.map(|s| s.id.clone()),
+                                    weight: weights
+                                        .get(i)
+                                        .copied()
+                                        .or_else(|| kept.map(|s| s.weight()))
+                                        .unwrap_or(1.0),
                                     name: name.clone(),
                                     color: kept.map_or_else(
                                         || progress::PALETTE[i % progress::PALETTE.len()].into(),

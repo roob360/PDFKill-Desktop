@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::history::Stack;
 use crate::takeoff::Point;
@@ -160,19 +160,49 @@ fn done(st: &BTreeMap<String, String>, id: &str) -> bool {
     st.get(id).is_some_and(|d| is_iso_date(d))
 }
 
+impl Stage {
+    /// Bobot relatif tahap dalam persentase lembar; 1 bila tidak diatur. Disimpan di isian
+    /// tambahan `weight`, jadi aplikasi lama mengabaikannya dan berkas tetap terbaca.
+    pub fn weight(&self) -> f64 {
+        self.extra
+            .get("weight")
+            .and_then(Value::as_f64)
+            .filter(|w| w.is_finite() && *w >= 0.0)
+            .unwrap_or(1.0)
+    }
+}
+
 impl Sheet {
+    /// `true` bila ada tahap dengan bobot yang tidak sama.
+    pub fn weighted(&self) -> bool {
+        self.stages
+            .windows(2)
+            .any(|w| (w[0].weight() - w[1].weight()).abs() > 1e-9)
+    }
+
+    /// Bagian 0..1 yang sudah selesai: jumlah bobot tahap bertanggal dibagi jumlah semua bobot.
+    pub fn share(&self, st: &BTreeMap<String, String>) -> f64 {
+        let total: f64 = self.stages.iter().map(Stage::weight).sum();
+        if total <= 0.0 {
+            return 0.0;
+        }
+        let finished: f64 = self
+            .stages
+            .iter()
+            .filter(|s| done(st, &s.id))
+            .map(Stage::weight)
+            .sum();
+        finished / total
+    }
+
     /// Tahap terakhir menurut urutan yang sudah selesai.
     pub fn last_stage(&self, st: &BTreeMap<String, String>) -> Option<&Stage> {
         self.stages.iter().rev().find(|s| done(st, &s.id))
     }
 
-    /// Tahap bertanggal dibagi jumlah tahap, dalam persen bulat.
+    /// Bobot tahap bertanggal dibagi jumlah bobot, dalam persen bulat.
     pub fn percent(&self, st: &BTreeMap<String, String>) -> u32 {
-        if self.stages.is_empty() {
-            return 0;
-        }
-        let finished = self.stages.iter().filter(|s| done(st, &s.id)).count();
-        (finished as f64 / self.stages.len() as f64 * 100.0).round() as u32
+        (self.share(st) * 100.0).round() as u32
     }
 }
 
@@ -289,6 +319,8 @@ pub struct StageInput {
     pub id: Option<String>,
     pub name: String,
     pub color: String,
+    /// Bobot relatif; semua sama = persentase rata.
+    pub weight: f64,
 }
 
 /// Susun pengaturan lembar dari isian dialog (aturan `buildConf` aplikasi lama).
@@ -329,12 +361,28 @@ pub fn build_sheet(work: &str, rows: &[StageInput]) -> Result<Sheet, String> {
             used.insert(id.clone());
             id
         });
+        if !row.weight.is_finite() || !(0.0..=1000.0).contains(&row.weight) {
+            return Err(format!("Bobot tahap \"{name}\" harus 0 sampai 1000."));
+        }
         stages.push(Stage {
             id,
             name: name.to_owned(),
             color: row.color.to_lowercase(),
             extra: Map::new(),
         });
+    }
+    let total: f64 = rows.iter().map(|r| r.weight).sum();
+    if total <= 0.0 {
+        return Err("Jumlah bobot tahap harus lebih dari 0.".into());
+    }
+    // Bobot disimpan hanya bila tidak sama; yang rata tetap seperti berkas lama.
+    let unequal = rows
+        .windows(2)
+        .any(|w| (w[0].weight - w[1].weight).abs() > 1e-9);
+    if unequal {
+        for (stage, row) in stages.iter_mut().zip(rows) {
+            stage.extra.insert("weight".into(), json!(row.weight));
+        }
     }
     Ok(Sheet {
         work: work.to_owned(),
@@ -1009,7 +1057,35 @@ mod tests {
             id: id.map(str::to_owned),
             name: name.into(),
             color: "#AABBCC".into(),
+            weight: 1.0,
         }
+    }
+
+    #[test]
+    fn stage_weights_change_the_percent() {
+        let mut rows = [row(None, "Bata"), row(None, "Plester"), row(None, "Cat")];
+        let equal = build_sheet("W", &rows).unwrap();
+        assert!(!equal.weighted());
+        assert!(equal.stages[0].extra.get("weight").is_none());
+        rows[0].weight = 50.0;
+        rows[1].weight = 30.0;
+        rows[2].weight = 20.0;
+        let sheet = build_sheet("W", &rows).unwrap();
+        assert!(sheet.weighted());
+        let mut st = BTreeMap::new();
+        assert_eq!(sheet.percent(&st), 0);
+        st.insert(sheet.stages[0].id.clone(), "2026-11-02".into());
+        assert_eq!(sheet.percent(&st), 50);
+        st.insert(sheet.stages[2].id.clone(), "2026-11-03".into());
+        assert_eq!(sheet.percent(&st), 70);
+        // Rata: sepertiga per tahap.
+        assert_eq!(equal.percent(&st), 67);
+        rows[2].weight = -1.0;
+        assert!(build_sheet("W", &rows).is_err());
+        rows[2].weight = 0.0;
+        rows[0].weight = 0.0;
+        rows[1].weight = 0.0;
+        assert!(build_sheet("W", &rows).is_err());
     }
 
     #[test]

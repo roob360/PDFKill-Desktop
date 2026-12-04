@@ -91,7 +91,20 @@ fn staged_sheet(
     let done = |m: &Marker, id: &str| m.st.get(id).filter(|d| is_iso_date(d)).cloned();
 
     let mut titles = vec!["No", "Elemen", "Bentuk"];
-    titles.extend(sheet.stages.iter().map(|s| s.name.as_str()));
+    let weighted = sheet.weighted();
+    let total_weight: f64 = sheet.stages.iter().map(|s| s.weight()).sum();
+    let heads: Vec<String> = sheet
+        .stages
+        .iter()
+        .map(|s| {
+            if weighted {
+                format!("{} ({:.0}%)", s.name, s.weight() / total_weight * 100.0)
+            } else {
+                s.name.clone()
+            }
+        })
+        .collect();
+    titles.extend(heads.iter().map(String::as_str));
     titles.extend(["Tahap selesai", "Progres"]);
     let mut rows = vec![head(&titles)];
     let mut sum = 0.0;
@@ -102,7 +115,7 @@ fn staged_sheet(
             .iter()
             .filter(|s| done(m, &s.id).is_some())
             .count();
-        let share = finished as f64 / stages as f64;
+        let share = sheet.share(&m.st);
         sum += share;
         let mut row = vec![
             number(i + 1, r),
@@ -114,10 +127,19 @@ fn staged_sheet(
             None => Cell::text("", Style::Date),
         }));
         row.push(int(finished).formula(format!("COUNT(D{r}:{last_stage}{r})")));
-        row.push(
-            Cell::number(share, Style::Pct)
-                .formula(format!("{done_column}{r}/COLUMNS($D{r}:${last_stage}{r})")),
-        );
+        // Bobot tak sama: jumlah bobot sel bertanggal dibagi jumlah bobot, tetap rumus hidup.
+        let formula = if weighted {
+            let parts: Vec<String> = sheet
+                .stages
+                .iter()
+                .enumerate()
+                .map(|(j, s)| format!("IF(ISNUMBER({}{r}),{},0)", column(3 + j), s.weight()))
+                .collect();
+            format!("({})/{}", parts.join("+"), total_weight)
+        } else {
+            format!("{done_column}{r}/COLUMNS($D{r}:${last_stage}{r})")
+        };
+        row.push(Cell::number(share, Style::Pct).formula(formula));
         rows.push(row);
     }
 
