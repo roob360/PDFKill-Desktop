@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::dialog::{self, Kind as Button, Size};
 use crate::markup_view::MarkupTool;
 use crate::takeoff::Point;
-use crate::theme::tokens;
+use crate::theme::{self, color, palette, tokens};
 use crate::viewer::Viewer;
 
 const PREFIX: &str = "data:image/png;base64,";
@@ -281,6 +281,8 @@ pub struct SignForm {
     typed: String,
     imported: Option<Raster>,
     library: Vec<Sig>,
+    /// Tekstur thumbnail pustaka, sejajar dengan `library`.
+    thumbs: Vec<Option<egui::TextureHandle>>,
     message: String,
 }
 
@@ -302,12 +304,17 @@ impl SignForm {
 
 impl Viewer {
     pub(crate) fn open_sign(&mut self) {
+        self.open_sign_with(load_library());
+    }
+
+    fn open_sign_with(&mut self, library: Vec<Sig>) {
         self.open_app_form(crate::app_extra::AppForm::Sign(Box::new(SignForm {
             tab: Tab::Draw,
             strokes: Vec::new(),
             typed: String::new(),
             imported: None,
-            library: load_library(),
+            library,
+            thumbs: Vec::new(),
             message: String::new(),
         })));
     }
@@ -416,38 +423,95 @@ impl Viewer {
                 dialog::error(ui, &form.message);
             }
             if !form.library.is_empty() {
-                dialog::caption(ui, "Pustaka");
+                dialog::caption(ui, "Pustaka: klik untuk memakai, × untuk menghapus");
+                form.thumbs.resize_with(form.library.len(), || None);
                 for (i, s) in form.library.iter().enumerate() {
-                    let row = ui.horizontal(|ui| {
-                        ui.set_min_height(tokens::CONTROL_MD);
-                        ui.label(&s.name);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if dialog::button(ui, Button::Text, "Pakai").clicked() {
+                    if form.thumbs[i].is_none()
+                        && let Some(img) = decode_url(&s.png)
+                    {
+                        form.thumbs[i] = Some(ctx.load_texture(
+                            format!("pustaka-{i}-{}", s.png.len()),
+                            img,
+                            egui::TextureOptions::LINEAR,
+                        ));
+                    }
+                }
+                let t = palette(ui.ctx());
+                let row = egui::Layout::left_to_right(egui::Align::TOP).with_main_wrap(true);
+                ui.with_layout(row, |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(tokens::SPACE_2);
+                    for (i, s) in form.library.iter().enumerate() {
+                        let (rect, card) =
+                            ui.allocate_exact_size(Vec2::new(116.0, 84.0), Sense::click());
+                        let hover = card.hovered();
+                        ui.painter().rect(
+                            rect,
+                            10.0,
+                            color(t.surface_2),
+                            Stroke::new(1.0, color(if hover { t.accent } else { t.line })),
+                            egui::StrokeKind::Inside,
+                        );
+                        let area = rect
+                            .shrink2(Vec2::new(10.0, 8.0))
+                            .with_max_y(rect.bottom() - 22.0);
+                        if let Some(tex) = &form.thumbs[i] {
+                            let size = fit(s.w as f32, s.h as f32, area.width(), area.height());
+                            let uv = egui::Rect::from_min_max(
+                                egui::pos2(0.0, 0.0),
+                                egui::pos2(1.0, 1.0),
+                            );
+                            ui.painter().image(
+                                tex.id(),
+                                egui::Rect::from_center_size(area.center(), size),
+                                uv,
+                                color(t.text),
+                            );
+                        }
+                        let name = theme::ellipsize(ui.ctx(), &s.name, theme::body(12.0), 100.0);
+                        ui.painter().text(
+                            egui::pos2(rect.center().x, rect.bottom() - 11.0),
+                            egui::Align2::CENTER_CENTER,
+                            name,
+                            theme::body(12.0),
+                            color(t.text_2),
+                        );
+                        let cross = egui::Rect::from_center_size(
+                            rect.right_top() + Vec2::new(-14.0, 14.0),
+                            Vec2::splat(22.0),
+                        );
+                        let over_cross = ui
+                            .input(|i| i.pointer.hover_pos())
+                            .is_some_and(|p| cross.contains(p));
+                        if hover {
+                            let fill = if over_cross { t.danger } else { t.text_2 };
+                            ui.painter().circle_filled(cross.center(), 9.0, color(fill));
+                            let k = 3.5;
+                            let c = cross.center();
+                            let stroke = Stroke::new(1.6, egui::Color32::WHITE);
+                            ui.painter()
+                                .line_segment([c + Vec2::new(-k, -k), c + Vec2::new(k, k)], stroke);
+                            ui.painter()
+                                .line_segment([c + Vec2::new(-k, k), c + Vec2::new(k, -k)], stroke);
+                        }
+                        if card.clicked() {
+                            if over_cross {
+                                removed = Some(i);
+                            } else {
                                 picked = Some(i);
                             }
-                        });
-                    });
-                    row.response.context_menu(|ui| {
-                        if crate::dialog::button(
-                            ui,
-                            crate::dialog::Kind::Plain,
-                            "Hapus dari pustaka",
-                        )
-                        .clicked()
-                        {
-                            removed = Some(i);
-                            ui.close();
                         }
-                    });
-                }
+                    }
+                });
             }
             let (no, yes) = dialog::actions(ui, "Batal", ("Tempel di halaman", true));
             close = no;
             place = yes;
         });
         if let Some(i) = removed {
-            form.library.remove(i);
+            let gone = form.library.remove(i);
+            form.thumbs.clear();
             save_library(&form.library);
+            self.toast(format!("\"{}\" dihapus dari pustaka", gone.name), false);
         }
         if let Some(i) = picked {
             let sig = form.library[i].clone();
@@ -516,6 +580,36 @@ fn to_color(r: &Raster) -> Option<egui::ColorImage> {
 fn fit(w: f32, h: f32, max_w: f32, max_h: f32) -> Vec2 {
     let k = (max_w / w).min(max_h / h).min(1.0);
     Vec2::new(w * k, h * k)
+}
+
+/// Untuk foto tampilan: dialog dengan pustaka contoh.
+#[cfg(test)]
+impl Viewer {
+    pub(crate) fn open_sign_demo(&mut self) {
+        let wave = |k: f32| -> Vec<[f32; 2]> {
+            (0..80)
+                .map(|i| {
+                    let x = i as f32 * 4.0;
+                    [x + 8.0, 60.0 + (x * 0.06 * k).sin() * 26.0 - x * 0.05]
+                })
+                .collect()
+        };
+        let library = ["Tanda tangan utama", "Paraf", "Tanda tangan formal"]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let raster = from_strokes(&[wave(1.0 + i as f32)], [392, 130], 2.5).unwrap();
+                let (png, w, h) = to_data_url(&raster).unwrap();
+                Sig {
+                    name: (*name).to_owned(),
+                    png,
+                    w: f64::from(w),
+                    h: f64::from(h),
+                }
+            })
+            .collect();
+        self.open_sign_with(library);
+    }
 }
 
 #[cfg(test)]

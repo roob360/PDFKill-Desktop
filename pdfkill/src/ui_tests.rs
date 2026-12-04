@@ -2904,3 +2904,21 @@ fn ocr_is_in_the_engineering_ribbon() {
     app.run_steps(3);
     app.get_by_label("OCR halaman");
 }
+
+/// Foto dialog tanda tangan dengan pustaka bergambar.
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_tanda_tangan() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut app = app();
+    viewer_mut(&mut app).open_sign_demo();
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(30));
+        app.step();
+    }
+    app.render()
+        .expect("render")
+        .save(folder.join("tanda-tangan.png"))
+        .unwrap();
+}

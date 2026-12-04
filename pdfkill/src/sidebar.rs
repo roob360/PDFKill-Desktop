@@ -309,7 +309,6 @@ impl Viewer {
         let t = palette(ui.ctx());
         let count = self.sizes.len();
         let current = self.page_at(self.center.1);
-        let rows = count.div_ceil(2);
         self.page_tools(ui, current);
         // Alat halaman membongkar dokumen: ukuran halaman kosong sampai yang baru terbaca.
         if self.sizes.len() != count {
@@ -318,12 +317,16 @@ impl Viewer {
         }
         ui.add_space(tokens::SPACE_2);
         ui.spacing_mut().item_spacing.y = 0.0;
+        // Kolom mengikuti lebar panel (sisakan tempat bilah gulir).
+        let cols =
+            (((ui.available_width() - 14.0 + 12.0) / (THUMB.x + 12.0)).floor() as usize).max(1);
+        let rows = count.div_ceil(cols);
 
         let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
         // Ikuti halaman aktif hanya saat berganti, agar panel tetap bisa digulir bebas.
         if self.sidebar.followed != Some(current) {
             self.sidebar.followed = Some(current);
-            let offset = (current / 2) as f32 * THUMB_ROW - ui.available_height() / 2.0;
+            let offset = (current / cols) as f32 * THUMB_ROW - ui.available_height() / 2.0;
             area = area.vertical_scroll_offset((offset + THUMB_ROW / 2.0).max(0.0));
         }
 
@@ -335,16 +338,16 @@ impl Viewer {
         let count_now = count;
         self.sidebar.selected.retain(|&p| p < count_now);
         area.show_rows(ui, THUMB_ROW, rows, |ui, range| {
-            visible = range.start * 2..(range.end * 2).min(count);
+            visible = range.start * cols..(range.end * cols).min(count);
             for row in range {
                 let (line, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), THUMB_ROW), Sense::hover());
-                for column in 0..2 {
-                    let page = row * 2 + column;
+                for column in 0..cols {
+                    let page = row * cols + column;
                     if page >= count {
                         break;
                     }
-                    let pair = 2.0 * THUMB.x + 12.0;
+                    let pair = cols as f32 * THUMB.x + (cols - 1) as f32 * 12.0;
                     let x = line.left()
                         + (line.width() - pair) / 2.0
                         + column as f32 * (THUMB.x + 12.0);
