@@ -328,14 +328,11 @@ impl Viewer {
                 (*page, lines)
             })
             .collect();
-        let Some(path) = self.save_picker("ocr", "pdf") else {
-            return;
-        };
         let result = overlay_text::add_text_layer(&project.pdf, &layers)
-            .and_then(|bytes| self.write_copy(&path, &bytes));
+            .and_then(|bytes| self.apply_bytes(bytes));
         match result {
             Ok(()) => {
-                self.toast_file("PDF dengan lapisan teks disimpan".into(), &path);
+                self.toast("Lapisan teks diterapkan".into(), true);
                 self.ocr_review = None;
             }
             Err(error) => self.toast(error, false),

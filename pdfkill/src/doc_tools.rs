@@ -598,7 +598,7 @@ impl Viewer {
                 ui,
                 |_| {},
                 |ui| {
-                    apply = dialog::button(ui, Button::Primary, "Simpan sebagai…").clicked();
+                    apply = dialog::button(ui, Button::Primary, "Terapkan").clicked();
                     cancel = dialog::button(ui, Button::Text, "Batal").clicked();
                 },
             );
@@ -614,9 +614,12 @@ impl Viewer {
             .as_ref()
             .ok_or_else(|| "Belum ada dokumen".to_owned())
             .and_then(|p| doc_ops::fill(&p.pdf, fields))
-            .and_then(|bytes| self.save_copy_as("terisi", &bytes));
+            .and_then(|bytes| self.apply_bytes(bytes));
         match result {
-            Ok(saved) => !saved,
+            Ok(()) => {
+                self.toast("Formulir terisi".into(), true);
+                false
+            }
             Err(message) => {
                 *error = message;
                 true
@@ -681,7 +684,7 @@ impl Viewer {
                 ui,
                 |_| {},
                 |ui| {
-                    apply = dialog::button(ui, Button::Primary, "Simpan sebagai…").clicked();
+                    apply = dialog::button(ui, Button::Primary, "Terapkan").clicked();
                     cancel = dialog::button(ui, Button::Text, "Batal").clicked();
                 },
             );
@@ -694,9 +697,12 @@ impl Viewer {
         }
         let result = millimetres(place)
             .and_then(|rect| self.inserted(what, page, rect, value))
-            .and_then(|bytes| self.save_copy_as("disisipi", &bytes));
+            .and_then(|bytes| self.apply_bytes(bytes));
         match result {
-            Ok(saved) => !saved,
+            Ok(()) => {
+                self.toast("Disisipkan".into(), true);
+                false
+            }
             Err(message) => {
                 *error = message;
                 true

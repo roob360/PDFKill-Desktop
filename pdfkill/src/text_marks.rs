@@ -124,7 +124,7 @@ impl Viewer {
                 shell::floating(ui).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(format!("{count} baris ditandai"));
-                        save = dialog::button(ui, Kind::Primary, "Simpan sebagai…").clicked();
+                        save = dialog::button(ui, Kind::Primary, "Terapkan").clicked();
                         cancel = dialog::button(ui, Kind::Plain, "Batal").clicked();
                     });
                 });
@@ -140,14 +140,11 @@ impl Viewer {
         let Some(project) = &self.project else {
             return;
         };
-        let Some(path) = self.save_picker("tanda", "pdf") else {
-            return;
-        };
-        let result = add_marks(&project.pdf, &self.text_marks)
-            .and_then(|bytes| self.write_copy(&path, &bytes));
+        let result =
+            add_marks(&project.pdf, &self.text_marks).and_then(|bytes| self.apply_bytes(bytes));
         match result {
             Ok(()) => {
-                self.toast_file("PDF dengan tanda teks disimpan".into(), &path);
+                self.toast("Tanda teks diterapkan".into(), true);
                 self.text_marks.clear();
             }
             Err(error) => self.toast(error, false),

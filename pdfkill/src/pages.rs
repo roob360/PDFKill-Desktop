@@ -17,7 +17,6 @@ use crate::overlay_text::{self, Place};
 use crate::project;
 use crate::rectify;
 use crate::remap::{self, Move, Source};
-use crate::report::export_name;
 use crate::theme::tokens;
 use crate::viewer::Viewer;
 
@@ -91,29 +90,6 @@ impl PageOp {
         }
     }
 
-    /// Akhiran nama berkas hasil.
-    fn suffix(self) -> &'static str {
-        match self {
-            PageOp::Rotate => "diputar",
-            PageOp::Delete => "dikurangi",
-            PageOp::Extract => "ekstrak",
-            PageOp::Duplicate => "duplikat",
-            PageOp::Merge => "gabungan",
-            PageOp::Reorder => "disusun",
-            PageOp::Blank | PageOp::InsertPdf => "disisipi",
-            PageOp::MirrorX | PageOp::MirrorY => "dicermin",
-            PageOp::Crop => "dipangkas",
-            PageOp::Number => "bernomor",
-            PageOp::Header => "berheader",
-            PageOp::Watermark => "berwatermark",
-            PageOp::Replace => "direvisi",
-            PageOp::Level => "diratakan",
-            PageOp::Slice => "dipotong",
-            PageOp::Rectify => "dikoreksi",
-            PageOp::Bookmarks => "berbookmark",
-        }
-    }
-
     fn takes_files(self) -> bool {
         matches!(self, PageOp::Merge | PageOp::InsertPdf | PageOp::Replace)
     }
@@ -135,7 +111,6 @@ pub struct PageForm {
     pub rect: Option<[[f64; 2]; 4]>,
     /// Bookmark yang ditulis: (halaman mulai 0, judul).
     pub bookmarks: Vec<(usize, String)>,
-    open_result: bool,
     error: String,
 }
 
@@ -154,7 +129,6 @@ impl PageForm {
             footer: String::new(),
             rect: None,
             bookmarks: Vec::new(),
-            open_result: false,
             error: String::new(),
         }
     }
@@ -816,6 +790,22 @@ impl Viewer {
         Ok(())
     }
 
+    /// Ganti isi dokumen dengan `bytes` yang jumlah dan urutan halamannya sama (sisipan,
+    /// isian, tanda, lapisan teks). Data per halaman ikut apa adanya; bisa diurungkan.
+    pub(crate) fn apply_bytes(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        let current = self.project.as_ref().ok_or("Belum ada dokumen")?;
+        let next = current.replaced(
+            bytes,
+            current.takeoff.data.clone(),
+            current.progress.data.clone(),
+            current.markup.data.clone(),
+            current.mapping.data.clone(),
+            current.sheets.clone(),
+        );
+        self.commit_document(next);
+        Ok(())
+    }
+
     /// Pasang `next` sebagai dokumen yang terbuka; yang lama masuk riwayat urungkan.
     fn commit_document(&mut self, next: crate::project::Opened) {
         // Memori: satu salinan PDF per langkah, jadi riwayat dibatasi.
@@ -947,14 +937,13 @@ impl Viewer {
             return;
         };
         let count = self.sizes.len();
-        let carries = self.has_page_data();
         let (mut run, mut cancel) = (false, false);
         let title = form.op.title();
         let response = dialog::show(ctx, "alat-halaman", Size::Medium, title, |ui| {
-            dialog::text(ui, "Hasilnya berkas baru; berkas asli tidak diubah.");
-            if carries {
-                dialog::text(ui, "Simpan sebagai .pkp agar takeoff dan progres ikut.");
-            }
+            dialog::text(
+                ui,
+                "Diterapkan di dokumen yang terbuka dan bisa diurungkan. Berkas baru ditulis saat Anda menyimpan.",
+            );
             if matches!(form.op, PageOp::MirrorX | PageOp::MirrorY) {
                 dialog::warning(ui, "Anotasi dan isian formulir tidak ikut dicerminkan.");
             }
@@ -1071,13 +1060,12 @@ impl Viewer {
                     dialog::wide_field(ui, &mut form.margins, "10, 10, 10, 10");
                 }
             }
-            dialog::check(ui, &mut form.open_result, "Buka hasilnya");
             dialog::error(ui, &form.error);
             dialog::footer(
                 ui,
                 |_| {},
                 |ui| {
-                    run = dialog::button(ui, Button::Primary, "Simpan sebagai…").clicked();
+                    run = dialog::button(ui, Button::Primary, "Terapkan").clicked();
                     cancel = dialog::button(ui, Button::Text, "Batal").clicked();
                 },
             );
@@ -1088,38 +1076,12 @@ impl Viewer {
             return;
         }
         if run {
-            // Periksa isian dengan menjalankannya sebelum menanyakan tempat simpan.
-            let valid = self
-                .project
-                .as_ref()
-                .ok_or_else(|| "Belum ada dokumen".to_owned())
-                .and_then(|p| apply(&p.pdf, &form).map(|_| ()));
-            if let Err(error) = valid {
-                form.error = error;
-            } else {
-                let mut picker = rfd::FileDialog::new();
-                let extension = if carries {
-                    picker = picker.add_filter("Proyek PDFKill (data ikut)", &["pkp"]);
-                    "pkp"
-                } else {
-                    "pdf"
-                };
-                let picked = picker
-                    .add_filter("PDF", &["pdf"])
-                    .set_file_name(export_name(&self.name, form.op.suffix(), extension))
-                    .save_file();
-                if let Some(target) = picked {
-                    match self.write_pages(&form, &target) {
-                        Ok(()) => {
-                            self.toast_file("Berkas baru disimpan".into(), &target);
-                            if form.open_result {
-                                self.request_open(target);
-                            }
-                            return;
-                        }
-                        Err(error) => form.error = error,
-                    }
+            match self.apply_in_place(&form) {
+                Ok(()) => {
+                    self.toast(format!("{} selesai", form.op.title()), true);
+                    return;
                 }
+                Err(error) => form.error = error,
             }
         }
         self.dialogs.pages = Some(form);

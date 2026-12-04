@@ -1576,9 +1576,25 @@ fn page_tools_write_new_files_only() {
     let before = std::fs::read(sample()).unwrap();
 
     click(&mut app, "Hapus halaman");
-    app.get_by_label("Hasilnya berkas baru; berkas asli tidak diubah.");
+    app.get_by_label(
+        "Diterapkan di dokumen yang terbuka dan bisa diurungkan. Berkas baru ditulis saat Anda menyimpan.",
+    );
     click(&mut app, "Batal");
     assert!(!viewer(&app).dialogs.any_open());
+
+    // Terapkan bekerja di memori: tanpa dialog simpan, berkas sumber utuh, bisa diurungkan.
+    click(&mut app, "Duplikat");
+    click(&mut app, "Terapkan");
+    assert!(!viewer(&app).dialogs.any_open());
+    assert_eq!(viewer(&app).sizes.len(), 3);
+    assert!(viewer(&app).dirty());
+    assert_eq!(std::fs::read(sample()).unwrap(), before);
+    viewer_mut(&mut app).undo();
+    for _ in 0..50 {
+        app.run_steps(2);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(viewer(&app).sizes.len(), 2);
 
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
     let out = folder.join("uji-halaman.pdf");
