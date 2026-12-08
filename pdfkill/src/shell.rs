@@ -894,6 +894,8 @@ impl Viewer {
                         }
                     });
                 });
+                // Sebaris dengan pil lain agar tidak pernah saling menimpa.
+                self.until_pill(ui);
             });
         });
 
@@ -926,11 +928,13 @@ impl Viewer {
                 .project
                 .as_ref()
                 .is_some_and(|p| p.takeoff.scale_of(page).is_none());
-        if !missing || self.dialogs.any_open() {
+        // Bilah Kuas dan pil alat menempati tepi atas yang sama.
+        let busy = self.marks.strip.is_positive() || self.measuring();
+        if !missing || busy || self.dialogs.any_open() {
             return;
         }
         let t = palette(ui.ctx());
-        let at = canvas.center_top() + vec2(0.0, tokens::SPACE_4);
+        let at = pos2(self.focus_point(canvas).x, canvas.top() + tokens::SPACE_4);
         let mut act = None;
         egui::Area::new(egui::Id::unique("spanduk-skala"))
             .order(egui::Order::Middle)

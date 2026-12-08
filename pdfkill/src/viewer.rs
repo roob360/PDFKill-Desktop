@@ -1627,7 +1627,6 @@ impl Viewer {
                 }
                 self.tool_pill(ui, area);
                 self.brush_bar(ui, area);
-                self.until_pill(ui, area);
                 self.toast_pill(ui, area);
                 self.overlay_bar(ui, area);
                 self.task_pill(ui, area);

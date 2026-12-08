@@ -49,7 +49,7 @@ pub struct MarkDrag {
 }
 
 /// Penanda dengan titik lebih banyak dari ini (lingkaran, coretan) hanya bisa digeser utuh.
-const MAX_HANDLES: usize = 40;
+pub(crate) const MAX_HANDLES: usize = 40;
 
 /// Pilihan tampilan; tidak ikut tersimpan.
 pub struct ProgressView {
@@ -153,7 +153,7 @@ impl ProgressView {
         }
     }
 
-    fn toggle(&mut self, id: u64) {
+    pub(crate) fn toggle(&mut self, id: u64) {
         if !self.selected.remove(&id) {
             self.selected.insert(id);
         }
@@ -1088,7 +1088,7 @@ impl Viewer {
     }
 
     /// "Sampai tanggal": hanya yang sudah dikerjakan pada tanggal itu.
-    pub(crate) fn until_pill(&mut self, ui: &mut Ui, canvas: Rect) {
+    pub(crate) fn until_pill(&mut self, ui: &mut Ui) {
         if self.mode != Mode::Engineering || self.tab != PanelTab::Progress {
             return;
         }
@@ -1100,23 +1100,18 @@ impl Viewer {
             .until
             .as_deref()
             .map_or("semua".to_owned(), field_date);
-        let middle = self.focus_point(canvas).x;
-        egui::Area::new(egui::Id::unique("sampai-tanggal"))
-            .order(egui::Order::Middle)
-            .pivot(Align2::LEFT_BOTTOM)
-            .fixed_pos(pos2(middle + 110.0, canvas.bottom() - tokens::SPACE_4))
-            .show(ui.ctx(), |ui| {
-                crate::shell::floating(ui).show(ui, |ui| {
-                    egui::ComboBox::from_id_salt("sampai")
-                        .selected_text(format!("Sampai: {shown}"))
-                        .width(150.0)
-                        .show_ui(ui, |ui| self.until_menu(ui))
-                        .response
-                        .widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Sampai tanggal")
-                        });
+        crate::shell::floating(ui).show(ui, |ui| {
+            // Setinggi pil di sebelahnya.
+            ui.spacing_mut().interact_size.y = tokens::CONTROL_MD;
+            egui::ComboBox::from_id_salt("sampai")
+                .selected_text(format!("Sampai: {shown}"))
+                .width(150.0)
+                .show_ui(ui, |ui| self.until_menu(ui))
+                .response
+                .widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Sampai tanggal")
                 });
-            });
+        });
     }
 
     /// Salinan PDF dengan penanda bertanggal yang sedang tampil.

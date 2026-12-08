@@ -57,6 +57,30 @@ pub fn offset(points: &[Point], d: f64) -> Vec<Point> {
 const JOIN_GAP: f64 = 8.0;
 
 impl Progress {
+    /// Sisipkan titik di urutan `index`. Hanya garis dan area.
+    pub fn insert_point(&mut self, id: u64, index: usize, at: Point) -> bool {
+        self.change("tambah titik penanda", |data| {
+            if let Some(m) = data.items.iter_mut().find(|m| m.id == id)
+                && m.shape != Shape::Point
+                && index <= m.pts.len()
+            {
+                m.pts.insert(index, at);
+            }
+        })
+    }
+
+    /// Hapus satu titik; ditolak bila sisanya kurang dari syarat bentuknya.
+    pub fn remove_point(&mut self, id: u64, index: usize) -> bool {
+        self.change("hapus titik penanda", |data| {
+            if let Some(m) = data.items.iter_mut().find(|m| m.id == id)
+                && m.pts.len() > m.shape.min_points()
+                && index < m.pts.len()
+            {
+                m.pts.remove(index);
+            }
+        })
+    }
+
     /// Potong garis di titiknya yang terdekat dari `at`; kedua potongan mewarisi tahap,
     /// tanggal, dan tebal. `None` bila bukan garis atau potongannya di ujung.
     pub fn cut(&mut self, id: u64, at: Point) -> Option<[u64; 2]> {
@@ -644,5 +668,27 @@ mod tests {
         assert_eq!(p.copy_marks(&[id], &[0, 1, 2]), 2);
         let copy = p.data.items.iter().find(|m| m.page == 2).unwrap();
         assert!(copy.date.is_none() && copy.st.is_empty() && copy.id != id);
+    }
+}
+
+#[cfg(test)]
+mod vertex_tests {
+    use crate::progress::{Progress, Shape};
+
+    #[test]
+    fn points_can_be_added_and_removed() {
+        let mut p = Progress::default();
+        let square = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]];
+        let id = p
+            .add(0, Shape::Poly, square, Default::default(), None)
+            .unwrap();
+        assert!(p.insert_point(id, 3, [0.0, 10.0]));
+        assert_eq!(p.marker(id).unwrap().pts.len(), 4);
+        assert!(p.remove_point(id, 0));
+        // Area tidak boleh kurang dari tiga titik.
+        assert!(!p.remove_point(id, 0));
+        assert!(!p.insert_point(id, 9, [0.0, 0.0]));
+        p.undo();
+        assert_eq!(p.marker(id).unwrap().pts.len(), 4);
     }
 }

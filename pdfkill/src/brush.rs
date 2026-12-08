@@ -393,14 +393,12 @@ impl Viewer {
             .show(ui.ctx(), |ui| {
                 crate::shell::floating(ui).show(ui, |ui| {
                     ui.set_max_width(room);
+                    // Semua isi bilah setinggi tombol supaya sebaris rata.
+                    ui.spacing_mut().interact_size.y = tokens::CONTROL_MD;
                     ui.horizontal_wrapped(|ui| {
                         ui.label(egui::RichText::new("Kuas").font(theme::strong(13.0)));
                         if let Some(active) = &mut self.marks.active {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut active.date)
-                                    .hint_text("hh-bb-tttt")
-                                    .desired_width(84.0),
-                            );
+                            crate::dialog::field(ui, &mut active.date, "hh-bb-tttt", 108.0);
                         }
                         for (i, (name, tint, done)) in stages.iter().enumerate() {
                             let text = format!("{}  {name}  {done}", i + 1);

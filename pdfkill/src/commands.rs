@@ -517,6 +517,28 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        id: "progress.insert_point",
+        help: "Sisipkan satu titik pada penanda garis atau area",
+        params: &[
+            ("id", "integer", true, "Id penanda"),
+            (
+                "index",
+                "integer",
+                true,
+                "Urutan titik baru, mulai 0 (jumlah titik = di akhir)",
+            ),
+            ("point", "array", true, "[x, y] satuan PDF"),
+        ],
+    },
+    Command {
+        id: "progress.remove_point",
+        help: "Hapus satu titik pada penanda garis atau area (garis min. 2, area min. 3)",
+        params: &[
+            ("id", "integer", true, "Id penanda"),
+            ("index", "integer", true, "Urutan titik, mulai 0"),
+        ],
+    },
+    Command {
         id: "progress.cut",
         help: "Potong penanda garis di titik terdekat menjadi dua elemen bertahap sama",
         params: &[
@@ -1568,6 +1590,26 @@ impl Viewer {
                 let ids: Vec<u64> = params.list("ids")?;
                 let pages = params.need_text("pages")?;
                 Ok(json!({ "created": self.copy_marks_to(&ids, &pages)? }))
+            }
+            "progress.insert_point" | "progress.remove_point" => {
+                let mid: u64 = params.list("id")?;
+                let index: usize = params.list("index")?;
+                let point: Option<Point> = match id == "progress.insert_point" {
+                    true => Some(params.list("point")?),
+                    false => None,
+                };
+                if point.is_some_and(|p| p.iter().any(|v| !v.is_finite())) {
+                    return Err("Parameter point: angka tidak sah".into());
+                }
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                let changed = match point {
+                    Some(p) => project.progress.insert_point(mid, index, p),
+                    None => project.progress.remove_point(mid, index),
+                };
+                if !changed {
+                    return Err("Tidak berubah: hanya garis dan area, indeks harus sah, dan titik tidak boleh kurang dari syarat bentuknya".into());
+                }
+                Ok(json!({ "changed": true }))
             }
             "progress.cut" => {
                 let id: u64 = params.list("id")?;

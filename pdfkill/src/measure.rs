@@ -868,34 +868,62 @@ impl Viewer {
         let Some(project) = &mut self.project else {
             return false;
         };
-        if let Some(index) = pts.iter().position(|p| p.distance(pointer) <= GRAB) {
-            return project.takeoff.remove_point(id, index);
+        match vertex_or_edge(&pts, pointer, kind == Kind::Area) {
+            Some(Spot::Vertex(index)) => project.takeoff.remove_point(id, index),
+            Some(Spot::Edge(index, at)) => {
+                let Some((on, p)) = self.locate(view, at) else {
+                    return false;
+                };
+                on == page
+                    && self
+                        .project
+                        .as_mut()
+                        .is_some_and(|pr| pr.takeoff.insert_point(id, index, p))
+            }
+            None => false,
         }
-        let n = pts.len();
-        let edges = if kind == Kind::Area { n } else { n - 1 };
-        let Some((i, _)) = (0..edges)
-            .map(|i| (i, segment_distance(pointer, pts[i], pts[(i + 1) % n])))
-            .filter(|(_, d)| *d <= GRAB)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-        else {
+    }
+
+    /// Klik ganda pada penanda Progres: sama seperti `edit_vertices`. Dicari di bawah kursor,
+    /// sebab klik pertamanya bisa justru melepas pilihan.
+    fn edit_mark_vertices(&mut self, view: &Projection, pointer: Pos2) -> bool {
+        let Some(id) = self.marker_at(view, pointer) else {
             return false;
         };
-        let (a, b) = (pts[i], pts[(i + 1) % n]);
-        let d = b - a;
-        let t = if d.length_sq() == 0.0 {
-            0.0
-        } else {
-            ((pointer - a).dot(d) / d.length_sq()).clamp(0.0, 1.0)
-        };
-        let Some((on, p)) = self.locate(view, a + d * t) else {
+        self.marks.selected.clear();
+        self.marks.toggle(id);
+        let Some(m) = self.project.as_ref().and_then(|p| p.progress.marker(id)) else {
             return false;
         };
-        if on != page {
+        // Garis bebas dan lingkaran bertitik banyak tidak punya pegangan, jadi dilewati.
+        if m.shape == crate::progress::Shape::Point
+            || m.pts.len() > crate::progress_view::MAX_HANDLES
+        {
             return false;
         }
-        self.project
-            .as_mut()
-            .is_some_and(|pr| pr.takeoff.insert_point(id, i + 1, p))
+        let (page, closed) = (m.page, m.shape == crate::progress::Shape::Poly);
+        let pts: Vec<Pos2> = m
+            .pts
+            .iter()
+            .map(|&p| self.to_screen(view, page, p))
+            .collect();
+        match vertex_or_edge(&pts, pointer, closed) {
+            Some(Spot::Vertex(index)) => self
+                .project
+                .as_mut()
+                .is_some_and(|p| p.progress.remove_point(id, index)),
+            Some(Spot::Edge(index, at)) => {
+                let Some((on, p)) = self.locate(view, at) else {
+                    return false;
+                };
+                on == page
+                    && self
+                        .project
+                        .as_mut()
+                        .is_some_and(|pr| pr.progress.insert_point(id, index, p))
+            }
+            None => false,
+        }
     }
 
     fn arc_on_screen(&self, view: &Projection, page: usize, pts: &[Point]) -> Vec<Pos2> {
@@ -1065,6 +1093,14 @@ impl Viewer {
             && self.tab == PanelTab::Takeoff
             && let Some(pointer) = pointer
             && self.edit_vertices(view, pointer)
+        {
+            return true;
+        }
+        if response.double_clicked()
+            && self.tab == PanelTab::Progress
+            && self.brush().is_none()
+            && let Some(pointer) = pointer
+            && self.edit_mark_vertices(view, pointer)
         {
             return true;
         }
@@ -1573,6 +1609,33 @@ impl Viewer {
             self.toast(format!("{count} penanda dihapus"), true);
         }
     }
+}
+
+enum Spot {
+    Vertex(usize),
+    /// Urutan titik baru dan letaknya di layar.
+    Edge(usize, Pos2),
+}
+
+/// Titik sudut atau tepi yang kena klik (koordinat layar).
+fn vertex_or_edge(pts: &[Pos2], pointer: Pos2, closed: bool) -> Option<Spot> {
+    if let Some(index) = pts.iter().position(|p| p.distance(pointer) <= GRAB) {
+        return Some(Spot::Vertex(index));
+    }
+    let n = pts.len();
+    let edges = if closed { n } else { n.saturating_sub(1) };
+    let (i, _) = (0..edges)
+        .map(|i| (i, segment_distance(pointer, pts[i], pts[(i + 1) % n])))
+        .filter(|(_, d)| *d <= GRAB)
+        .min_by(|a, b| a.1.total_cmp(&b.1))?;
+    let (a, b) = (pts[i], pts[(i + 1) % n]);
+    let d = b - a;
+    let t = if d.length_sq() == 0.0 {
+        0.0
+    } else {
+        ((pointer - a).dot(d) / d.length_sq()).clamp(0.0, 1.0)
+    };
+    Some(Spot::Edge(i + 1, a + d * t))
 }
 
 #[cfg(test)]

@@ -3310,3 +3310,31 @@ fn foto_kisi() {
             .unwrap();
     }
 }
+
+#[test]
+fn double_click_adds_and_removes_a_progress_vertex() {
+    let mut app = app_with(progress_project());
+    let points = |app: &App| {
+        let progress = &viewer(app).project.as_ref().unwrap().progress;
+        progress.marker(2).unwrap().pts.len()
+    };
+    let double = |app: &mut App, p: [f64; 2]| {
+        let pos = at(app, 0, p);
+        app.event(egui::Event::PointerMoved(pos));
+        app.step();
+        for _ in 0..2 {
+            button(app, pos, egui::PointerButton::Primary, true);
+            button(app, pos, egui::PointerButton::Primary, false);
+        }
+        app.run_steps(3);
+    };
+    // Tiap langkah tiruan 0,25 detik, jadi batas klik ganda dilonggarkan.
+    app.ctx
+        .options_mut(|o| o.input_options.max_double_click_delay = 0.8);
+    tap(&mut app, [170.0, 360.0]);
+    // Tengah tepi atas area: titik baru.
+    double(&mut app, [175.0, 300.0]);
+    assert_eq!(points(&app), 5);
+    double(&mut app, [175.0, 300.0]);
+    assert_eq!(points(&app), 4);
+}
