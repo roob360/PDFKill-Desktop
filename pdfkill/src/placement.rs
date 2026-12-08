@@ -45,6 +45,17 @@ const HANDLES: [(f64, f64); 8] = [
     (0.0, 0.5),
 ];
 
+/// Kursor ubah-ukuran sesuai arah titik pegang `i` pada `HANDLES`.
+pub(crate) fn resize_cursor(i: usize) -> egui::CursorIcon {
+    use egui::CursorIcon as C;
+    [
+        C::ResizeNwSe,
+        C::ResizeVertical,
+        C::ResizeNeSw,
+        C::ResizeHorizontal,
+    ][i % 4]
+}
+
 impl Placement {
     pub fn new(what: Insert, value: String, page: usize, center: [f64; 2], page_w: f64) -> Self {
         let (w, h, ratio) = match what {
@@ -171,16 +182,25 @@ impl Viewer {
             self.finish_placement(p);
             return true;
         }
-        if response.hovered() {
+        // Titik pegang di bawah `at`.
+        let handle_at = |p: &Placement, at: Pos2| {
+            (0..8)
+                .filter(|&i| !p.corners_only() || i % 2 == 0)
+                .find(|&i| {
+                    self.to_screen(view, page, p.handle_point(i)).distance(at) <= HANDLE * 1.8
+                })
+        };
+        let held = p.drag.and_then(|d| d.handle);
+        if let Some(i) = held.or_else(|| response.hover_pos().and_then(|at| handle_at(&p, at))) {
+            ctx.set_cursor_icon(resize_cursor(i));
+        } else if response.hovered() {
             ctx.set_cursor_icon(egui::CursorIcon::Move);
         }
         if response.drag_started_by(egui::PointerButton::Primary)
             && let Some(at) = ui.input(|i| i.pointer.press_origin())
         {
             let screen = |pt: [f64; 2]| self.to_screen(view, page, pt);
-            let handle = (0..8)
-                .filter(|&i| !p.corners_only() || i % 2 == 0)
-                .find(|&i| screen(p.handle_point(i)).distance(at) <= HANDLE * 1.8);
+            let handle = handle_at(&p, at);
             let inside = Rect::from_two_pos(
                 screen([p.rect[0], p.rect[1]]),
                 screen([p.rect[2], p.rect[3]]),
@@ -393,6 +413,16 @@ mod tests {
         );
         // Tidak bisa dibalik atau lebih kecil dari batas.
         assert_eq!(p.resized(from, 4, [0.0, 0.0]), [40.0, 88.0, 48.0, 96.0]);
+    }
+
+    #[test]
+    fn resize_cursor_follows_the_handle_direction() {
+        use egui::CursorIcon as C;
+        assert_eq!(resize_cursor(0), resize_cursor(4));
+        assert_eq!(resize_cursor(2), C::ResizeNeSw);
+        assert_eq!(resize_cursor(6), C::ResizeNeSw);
+        assert_eq!(resize_cursor(5), C::ResizeVertical);
+        assert_eq!(resize_cursor(7), C::ResizeHorizontal);
     }
 
     #[test]

@@ -5,8 +5,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
-use eframe::egui::{self, Align2, Rect, Ui, pos2};
+use eframe::egui::{self, Align2, Rect, Ui, pos2, vec2};
 
+use crate::theme::tokens;
 use crate::viewer::Viewer;
 
 /// Dibagi dengan utas pekerja.
@@ -114,28 +115,36 @@ impl Viewer {
             .fixed_pos(at)
             .show(ui.ctx(), |ui| {
                 crate::shell::floating(ui).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Spinner::new().size(14.0));
-                        ui.label(&task.label);
-                        {
-                            let text = if task.total > 1 {
-                                format!("{:.0}%  ({done}/{})", share * 100.0, task.total)
-                            } else {
-                                format!("{:.0}%", share * 100.0)
-                            };
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    // Tinggi dikunci setinggi tombol agar semua isi satu sumbu tengah.
+                    ui.allocate_ui_with_layout(
+                        vec2(0.0, tokens::CONTROL_MD),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.add_space(8.0);
+                            ui.add(egui::Spinner::new().size(14.0));
+                            ui.label(&task.label);
                             ui.add(
                                 egui::ProgressBar::new(share)
                                     .desired_width(140.0)
-                                    .text(text),
+                                    .desired_height(6.0),
                             );
+                            let percent = format!("{:.0}%", share * 100.0);
+                            ui.label(if task.total > 1 {
+                                format!("{percent} ({done}/{})", task.total)
+                            } else {
+                                percent
+                            });
                             // Pembatalan dicek antar unit; satu unit tidak bisa dihentikan.
                             if task.total > 1 {
                                 cancel =
                                     crate::dialog::button(ui, crate::dialog::Kind::Plain, "Batal")
                                         .clicked();
+                            } else {
+                                ui.add_space(8.0);
                             }
-                        }
-                    });
+                        },
+                    );
                 });
             });
         if cancel {

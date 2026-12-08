@@ -208,6 +208,8 @@ fn fitted_page_follows_room_but_manual_zoom_is_kept() {
 fn sidebar_shows_thumbnails_jumps_and_lists_contents() {
     use crate::sidebar::{Contents, Tab};
     let mut app = app();
+    assert!(viewer(&app).sidebar.shown, "bawaan terbuka");
+    click(&mut app, "Panel lembar");
     let without = viewer(&app).left_inset();
     let fitted_zoom = viewer(&app).zoom;
     click(&mut app, "Panel lembar");
@@ -902,6 +904,20 @@ fn foto_progres() {
     app.ctx.set_theme(egui::Theme::Light);
     click_at(&mut app, 0, [170.0, 360.0], egui::PointerButton::Primary);
     shot(&mut app, "progres-contoh");
+    // Ribbon mengikuti panel kanan (tab Progres), bukan Beranda.
+    viewer_mut(&mut app).ribbon.other = None;
+    app.run_steps(3);
+    click(&mut app, "Legenda dan warna");
+    shot(&mut app, "progres-legenda");
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    viewer_mut(&mut app).start_task(|| {
+        crate::background::Task::spawn("Membaca teks (OCR)", 3, egui::Context::default(), |p| {
+            p.step();
+            std::thread::sleep(Duration::from_secs(4));
+            Ok(String::new())
+        })
+    });
+    shot(&mut app, "pil-proses");
     // Tahap aktif, alat titik, dan Sampai tanggal.
     press(&mut app, Modifiers::NONE, Key::Escape);
     click(&mut app, "Kuas");
@@ -1575,7 +1591,12 @@ fn page_tools_write_new_files_only() {
     app.run_steps(3);
     let before = std::fs::read(sample()).unwrap();
 
-    click(&mut app, "Hapus halaman");
+    // Panel samping punya tombol bernama sama; yang diuji tombol pita (paling atas).
+    app.get_all_by_label("Hapus halaman")
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("tombol pita")
+        .click();
+    app.run_steps(3);
     app.get_by_label(
         "Diterapkan di dokumen yang terbuka dan bisa diurungkan. Berkas baru ditulis saat Anda menyimpan.",
     );
@@ -2621,8 +2642,9 @@ fn paged_view_wheel_flips_page_without_scrolling() {
 #[test]
 fn engineering_wheel_zooms_but_touchpad_pans() {
     let mut app = engineering();
-    let center = viewer(&app).canvas_rect.center();
-    app.event(egui::Event::PointerMoved(center));
+    // Di luar titik tengah, agar zoom ke kursor menggeser pusat tampilan.
+    let aside = viewer(&app).canvas_rect.center() + egui::vec2(60.0, 60.0);
+    app.event(egui::Event::PointerMoved(aside));
     app.step();
     let wheel = |app: &mut App, delta: egui::Vec2| {
         app.event(egui::Event::MouseWheel {

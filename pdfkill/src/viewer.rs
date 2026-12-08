@@ -160,7 +160,6 @@ pub struct Viewer {
     pub(crate) zone_form: Option<crate::zones::ZoneForm>,
     #[cfg(windows)]
     pub(crate) vector_slot: crate::vector_view::Slot,
-    pub(crate) raster_shown: bool,
     pub(crate) tag_slot: crate::tag_view::Slot,
     pub(crate) find_slot: crate::detect_log::Slot,
     pub(crate) learn_slot: crate::detect_log::LearnSlot,
@@ -275,12 +274,14 @@ impl Viewer {
     pub fn new(ctx: egui::Context, file: Option<PathBuf>) -> Self {
         let mut ribbon = Ribbon::load();
         ribbon.other = Some(crate::ribbon::Tab::Home);
-        let mut sidebar =
-            Sidebar::new(std::env::var_os("PDFKILL_PANEL").is_some() || ribbon.settings.sidebar);
+        let mut sidebar = Sidebar::new(
+            std::env::var_os("PDFKILL_PANEL").is_some() || !ribbon.settings.sidebar_closed,
+        );
         sidebar.tab = crate::sidebar::Tab::from_index(ribbon.settings.sidebar_tab);
         theme::set_preference(&ctx, ribbon.settings.theme);
         motion::apply(&ctx, ribbon.settings.reduce_motion);
         let (requests, replies) = worker::spawn(ctx);
+        let right_panel = !ribbon.settings.panel_closed;
         let mut viewer = Self {
             requests,
             replies,
@@ -315,7 +316,6 @@ impl Viewer {
             zone_form: None,
             #[cfg(windows)]
             vector_slot: Default::default(),
-            raster_shown: true,
             tag_slot: Default::default(),
             find_slot: Default::default(),
             learn_slot: Default::default(),
@@ -344,7 +344,7 @@ impl Viewer {
             control: None,
             toast: None,
             new_tab_request: None,
-            right_panel: true,
+            right_panel,
             pending: None,
             quitting: false,
             tab_strip: Vec::new(),
@@ -487,10 +487,6 @@ impl Viewer {
                 self.tab = PanelTab::Progress;
             }
         }
-        // Engineering memakai kanvas penuh; panel halaman dibuka sendiri oleh pengguna.
-        if self.mode == Mode::Engineering {
-            self.sidebar.shown = false;
-        }
         self.opened_at = Some(Instant::now());
         self.center = (0.0, 0.0);
         let _ = self
@@ -507,10 +503,6 @@ impl Viewer {
     pub(crate) fn open_bytes(&mut self, opened: Opened, path: &Path) {
         self.reset();
         self.name = file_name(path);
-        // Engineering memakai kanvas penuh; panel halaman dibuka sendiri oleh pengguna.
-        if self.mode == Mode::Engineering {
-            self.sidebar.shown = false;
-        }
         self.opened_at = Some(Instant::now());
         self.center = (0.0, 0.0);
         let _ = self
@@ -1515,8 +1507,7 @@ impl Viewer {
         self.zone_dialog(&ctx);
         self.take_sheet_scan();
         self.lembar_dialog(&ctx);
-        let (shown, tab) = (self.sidebar.shown, self.sidebar.tab.index());
-        self.ribbon.remember_sidebar(shown, tab);
+        self.ribbon.remember_sidebar_tab(self.sidebar.tab.index());
         self.run_find(&ctx);
         self.take_find_result();
         self.tick_find();

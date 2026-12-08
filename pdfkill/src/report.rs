@@ -170,8 +170,8 @@ fn staged_sheet(
     let stage_width = sheet
         .stages
         .iter()
-        .map(|s| ((length(&s.name) * 0.55).round() + 2.0).clamp(12.0, 20.0))
-        .fold(12.0, f64::max);
+        .map(|s| ((length(&s.name) * 0.55).round() + 5.0).clamp(15.0, 23.0))
+        .fold(15.0, f64::max);
     let names: Vec<String> = items.iter().map(|m| m.name()).collect();
     let mut widths = vec![6.0, fit(names.iter().map(String::as_str), 16.0, 40.0), 10.0];
     widths.extend(std::iter::repeat_n(stage_width, stages));
@@ -568,8 +568,55 @@ pub fn set_name_pattern(pattern: &str) {
     PATTERN.with_borrow_mut(|p| pattern.clone_into(p));
 }
 
-/// Nama bawaan berkas ekspor: "<nama>-<jenis>-<tanggal>", tanpa mengulang jenis yang sudah
-/// ada di ujung nama.
+/// Judul dokumen: tanpa akhiran buatan aplikasi, lalu bagian setelah " - " terakhir.
+fn title_of(stem: &str) -> &str {
+    const ADDED: [&str; 9] = [
+        "diratakan",
+        "disisipi",
+        "progres",
+        "takeoff",
+        "titik",
+        "mapping-uji",
+        "mapping uji",
+        "rab",
+        "markup",
+    ];
+    let mut title = stem.trim();
+    loop {
+        let mut cut = title.trim_end_matches([' ', '-', '_']);
+        // Tanggal ISO di ujung.
+        if let Some((rest, date)) = cut.split_at_checked(cut.len().saturating_sub(10))
+            && date.len() == 10
+            && date.bytes().enumerate().all(|(i, b)| match i {
+                4 | 7 => b == b'-',
+                _ => b.is_ascii_digit(),
+            })
+        {
+            cut = rest;
+        }
+        for word in ADDED {
+            let start = cut.len().saturating_sub(word.len());
+            if cut
+                .get(start..)
+                .is_some_and(|end| end.eq_ignore_ascii_case(word))
+                && cut[..start].ends_with([' ', '-', '_'])
+            {
+                cut = &cut[..start];
+                break;
+            }
+        }
+        let cut = cut.trim_end_matches([' ', '-', '_']);
+        if cut.len() == title.len() || cut.is_empty() {
+            break;
+        }
+        title = cut;
+    }
+    title
+        .rsplit_once(" - ")
+        .map_or(title, |(_, last)| last.trim())
+}
+
+/// Nama bawaan berkas ekspor: "<judul> - <Jenis> <tanggal>".
 pub fn export_name(document: &str, kind: &str, extension: &str) -> String {
     let stem = Path::new(document)
         .file_stem()
@@ -587,11 +634,12 @@ pub fn export_name(document: &str, kind: &str, extension: &str) -> String {
         let clean = name.replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "-");
         return format!("{clean}.{extension}");
     }
-    if stem.to_lowercase().ends_with(kind) {
-        format!("{stem}-{today}.{extension}")
-    } else {
-        format!("{stem}-{kind}-{today}.{extension}")
+    let mut label = kind.replace('-', " ");
+    if let Some(first) = label.get_mut(..1) {
+        first.make_ascii_uppercase();
     }
+    let label = if label == "Rab" { "RAB".into() } else { label };
+    format!("{} - {label} {today}.{extension}", title_of(&stem))
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -645,14 +693,15 @@ mod tests {
         set_name_pattern("");
         let today = crate::project::iso_time(std::time::SystemTime::now());
         let today = &today[..10];
+        let long = "Gambar - Proyek - Denah Boredpile Gedung MK-diratakan-2026-12-01.pkp";
         assert_eq!(
-            export_name("denah.pkp", "progres", "xlsx"),
-            format!("denah-progres-{today}.xlsx")
+            export_name(long, "progres", "xlsx"),
+            format!("Denah Boredpile Gedung MK - Progres {today}.xlsx")
         );
-        assert_eq!(
-            export_name("coba-Progres.pkp", "progres", "pdf"),
-            format!("coba-Progres-{today}.pdf")
-        );
+        // Hasil ekspor dibuka lagi: akhiran tidak menumpuk.
+        let again = export_name("denah - Progres 2026-12-07.pdf", "takeoff", "csv");
+        assert_eq!(again, format!("denah - Takeoff {today}.csv"));
+        assert_eq!(title_of("progres"), "progres");
     }
 
     #[test]

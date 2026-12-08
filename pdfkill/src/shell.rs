@@ -231,11 +231,15 @@ impl Viewer {
                 let shown = self.takeoff_shown();
                 if icons::button(ui, Icon::PanelRight, "Panel Takeoff", shown, can).clicked() {
                     self.right_panel = !self.right_panel;
+                    let left = !self.ribbon.settings.sidebar_closed;
+                    self.ribbon.set_panels(left, self.right_panel);
                 }
                 let has_pages = !self.sizes.is_empty();
                 let shown = self.sidebar.shown;
                 if icons::button(ui, Icon::PanelLeft, "Panel lembar", shown, has_pages).clicked() {
                     self.sidebar.shown = !shown;
+                    let right = !self.ribbon.settings.panel_closed;
+                    self.ribbon.set_panels(!shown, right);
                     // Panel yang baru dibuka langsung menuju halaman aktif.
                     self.sidebar.refresh();
                 }

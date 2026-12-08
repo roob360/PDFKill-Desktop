@@ -244,6 +244,18 @@ impl Viewer {
             };
             ui.ctx().set_cursor_icon(icon);
         }
+        if tool == MarkupTool::Select {
+            let grab = self.markup_state.resize.or_else(|| {
+                response
+                    .hover_pos()
+                    .and_then(|at| self.sign_handle(view, at))
+            });
+            if let Some(grab) = grab {
+                // Sudut 0..4 sama dengan titik pegang genap pada penempatan.
+                ui.ctx()
+                    .set_cursor_icon(crate::placement::resize_cursor(grab.corner * 2));
+            }
+        }
         let origin = ui.input(|i| i.pointer.press_origin());
         let pointer = response.interact_pointer_pos();
         let started = response.drag_started_by(egui::PointerButton::Primary);

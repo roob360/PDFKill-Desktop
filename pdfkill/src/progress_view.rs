@@ -974,12 +974,13 @@ impl Viewer {
         ui.horizontal(|ui| {
             ui.label("Warna tunggal");
             for (i, (name, hex)) in progress::SINGLE_COLORS.iter().enumerate() {
-                let dot = egui::RichText::new("⏺").color(swatch(hex));
-                if ui
-                    .selectable_label(single == i, dot)
-                    .on_hover_text(*name)
-                    .clicked()
-                {
+                let (area, dot) = ui.allocate_exact_size(Vec2::splat(20.0), egui::Sense::click());
+                if single == i {
+                    ui.painter()
+                        .rect_filled(area, 4.0, ui.visuals().selection.bg_fill);
+                }
+                ui.painter().rect_filled(area.shrink(4.0), 3.0, swatch(hex));
+                if dot.on_hover_text(*name).clicked() {
                     single = i;
                 }
             }

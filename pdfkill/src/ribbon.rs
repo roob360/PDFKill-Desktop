@@ -656,8 +656,12 @@ pub struct Settings {
     pub window: Option<[f32; 2]>,
     /// Huruf alat Engineering yang diubah pemilik: kunci alat -> nama tombol.
     pub tool_keys: std::collections::BTreeMap<String, String>,
-    /// Panel samping (thumbnail) terbuka, dan tab yang dipilih (0 Halaman, 1 Lembar, 2 Isi).
-    pub sidebar: bool,
+    /// Panel samping (thumbnail) dan panel kanan ditutup pengguna; bawaan terbuka.
+    pub sidebar_closed: bool,
+    pub panel_closed: bool,
+    /// Lapisan vektor disembunyikan.
+    pub vector_hidden: bool,
+    /// Tab panel samping (0 Halaman, 1 Lembar, 2 Isi).
     pub sidebar_tab: u8,
 }
 
@@ -821,12 +825,23 @@ impl Ribbon {
     }
 
     /// Ingat keadaan panel samping untuk dokumen dan sesi berikutnya.
-    pub fn remember_sidebar(&mut self, shown: bool, tab: u8) {
-        if self.settings.sidebar != shown || self.settings.sidebar_tab != tab {
-            self.settings.sidebar = shown;
+    pub fn remember_sidebar_tab(&mut self, tab: u8) {
+        if self.settings.sidebar_tab != tab {
             self.settings.sidebar_tab = tab;
             self.save();
         }
+    }
+
+    /// Hanya dipanggil dari tombol pengguna, bukan saat jendela sempit menutup panel.
+    pub fn set_panels(&mut self, left: bool, right: bool) {
+        self.settings.sidebar_closed = !left;
+        self.settings.panel_closed = !right;
+        self.save();
+    }
+
+    pub fn set_vector_hidden(&mut self, hidden: bool) {
+        self.settings.vector_hidden = hidden;
+        self.save();
     }
 
     fn save(&self) {

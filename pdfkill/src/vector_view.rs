@@ -140,12 +140,13 @@ impl Viewer {
             project.takeoff.set_raster(page, Some(flat));
         }
         self.snaps.remove(&page);
-        self.raster_shown = true;
+        self.ribbon.set_vector_hidden(false);
     }
 
     pub(crate) fn toggle_vector_layer(&mut self) {
-        self.raster_shown = !self.raster_shown;
-        let note = if self.raster_shown {
+        let show = self.ribbon.settings.vector_hidden;
+        self.ribbon.set_vector_hidden(!show);
+        let note = if show {
             "Lapisan vektor ditampilkan"
         } else {
             "Lapisan vektor disembunyikan"
@@ -163,7 +164,7 @@ impl Viewer {
         let Some(project) = &self.project else {
             return;
         };
-        if !self.raster_shown {
+        if self.ribbon.settings.vector_hidden {
             return;
         }
         let stroke = Stroke::new(1.0, egui::Color32::from_rgb(255, 149, 0));

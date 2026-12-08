@@ -1,7 +1,7 @@
 //! Penulis `.xlsx` minimal: ZIP tanpa kompresi berisi XML SpreadsheetML.
 //!
-//! Calibri 11, kepala hijau tua berhuruf putih, data hanya bergaris datar tipis dengan baris
-//! selang-seling, baris total berlatar hijau muda dan garis atas tebal, tanpa warna biru, rumus
+//! Calibri 11, polos: kepala tebal berlatar abu dengan garis hitam, data bergaris abu tipis,
+//! baris total tebal dengan garis atas hitam, rumus
 //! hidup dengan nilai hasil ikut disimpan, baris kepala beku dan berfilter, cetak A4 lanskap
 //! selebar satu halaman. Garis kisi dimatikan.
 
@@ -106,101 +106,62 @@ const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const RELATIONS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const PACKAGE: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 
-/// (format angka, rata, huruf, isi, bingkai) menurut urutan `Style`. Huruf: 0 biasa, 1 tebal,
-/// 2 tebal putih. Isi: 0 tanpa, 2 kepala hijau, 3 baris selang-seling, 4 baris total.
-/// Sepuluh gaya pertama adalah `Style`; sisanya adalah gaya data (`Text` sampai `Pct`)
-/// dengan isi selang-seling, dipakai pada baris data genap.
-const STYLES: [(u32, &str, u8, u8, usize); 16] = [
-    (0, "center", 2, 2, 2),
+/// (format angka, rata, huruf, isi, bingkai). Huruf: 0 biasa, 1 tebal. Isi: 0 tanpa, 2 abu.
+/// Gaya pertama harus polos: Excel memakainya untuk semua sel kosong. Sisanya menurut urutan
+/// `Style`.
+const STYLES: [(u32, &str, u8, u8, usize); 11] = [
+    (0, "general", 0, 0, 0),
+    (0, "center", 1, 2, 2),
     (0, "left", 0, 0, 1),
     (0, "center", 0, 0, 1),
     (164, "center", 0, 0, 1),
     (3, "right", 0, 0, 1),
     (4, "right", 0, 0, 1),
     (10, "right", 0, 0, 1),
-    (0, "left", 1, 4, 3),
-    (3, "right", 1, 4, 3),
-    (10, "right", 1, 4, 3),
-    (0, "left", 0, 3, 1),
-    (0, "center", 0, 3, 1),
-    (164, "center", 0, 3, 1),
-    (3, "right", 0, 3, 1),
-    (4, "right", 0, 3, 1),
-    (10, "right", 0, 3, 1),
+    (0, "left", 1, 0, 3),
+    (3, "right", 1, 0, 3),
+    (10, "right", 1, 0, 3),
 ];
 
-/// Gaya yang dipakai sel: data pada baris genap (dihitung dari kepala) bergaris selang-seling.
-fn style_of(style: Style, row: usize) -> usize {
-    let n = style as usize;
-    if (1..=6).contains(&n) && row >= 2 && row.is_multiple_of(2) {
-        n + 9
-    } else {
-        n
-    }
-}
-
 fn styles_xml() -> String {
-    // Hijau tua untuk kepala dan garis tebal; garis data hanya datar dan sangat tipis.
-    let (green, line) = ("FF1F4E3D", "FFD9D9D9");
-    let side = |name: &str, kind: &str, tint: &str| {
-        format!(r#"<{name} style="{kind}"><color rgb="{tint}"/></{name}>"#)
+    let (black, grey) = ("FF000000", "FFBFBFBF");
+    let side =
+        |name: &str, tint: &str| format!(r#"<{name} style="thin"><color rgb="{tint}"/></{name}>"#);
+    let border = |all: &str, top: &str| {
+        format!(
+            "<border>{}{}{}{}<diagonal/></border>",
+            side("left", all),
+            side("right", all),
+            side("top", top),
+            side("bottom", all)
+        )
     };
-    let bare = |name: &str| format!("<{name}/>");
     let borders = [
         "<border><left/><right/><top/><bottom/><diagonal/></border>".to_owned(),
-        // data: hanya garis bawah tipis
-        format!(
-            "<border>{}{}{}{}<diagonal/></border>",
-            bare("left"),
-            bare("right"),
-            bare("top"),
-            side("bottom", "thin", line)
-        ),
-        // kepala: garis bawah tebal
-        format!(
-            "<border>{}{}{}{}<diagonal/></border>",
-            bare("left"),
-            bare("right"),
-            bare("top"),
-            side("bottom", "medium", green)
-        ),
-        // total: garis atas tebal
-        format!(
-            "<border>{}{}{}{}<diagonal/></border>",
-            bare("left"),
-            bare("right"),
-            side("top", "medium", green),
-            side("bottom", "thin", green)
-        ),
+        border(grey, grey),   // data
+        border(black, black), // kepala
+        border(grey, black),  // total
     ]
     .concat();
     let formats: String = STYLES
         .iter()
         .enumerate()
         .map(|(i, &(number, align, font, fill, edge))| {
-            let wrap = if i == 0 { r#" wrapText="1""# } else { "" };
+            let wrap = if i == 1 { r#" wrapText="1""# } else { "" };
             format!(
                 r#"<xf numFmtId="{number}" fontId="{font}" fillId="{fill}" borderId="{edge}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="{align}" vertical="center"{wrap}/></xf>"#
             )
         })
         .collect();
     let base = r#"<sz val="11"/><color rgb="FF000000"/><name val="Calibri"/><family val="2"/>"#;
-    let white = r#"<sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/>"#;
-    let fill = |tint: &str| {
-        format!(
-            r#"<fill><patternFill patternType="solid"><fgColor rgb="{tint}"/><bgColor indexed="64"/></patternFill></fill>"#
-        )
-    };
     let fills = [
-        r#"<fill><patternFill patternType="none"/></fill>"#.to_owned(),
-        r#"<fill><patternFill patternType="gray125"/></fill>"#.to_owned(),
-        fill(green),
-        fill("FFF3F6F4"),
-        fill("FFE3EDE7"),
+        r#"<fill><patternFill patternType="none"/></fill>"#,
+        r#"<fill><patternFill patternType="gray125"/></fill>"#,
+        r#"<fill><patternFill patternType="solid"><fgColor rgb="FFD9D9D9"/><bgColor indexed="64"/></patternFill></fill>"#,
     ]
     .concat();
     format!(
-        r#"{HEADER}<styleSheet xmlns="{MAIN}"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts><fonts count="3"><font>{base}</font><font><b/>{base}</font><font><b/>{white}</font></fonts><fills count="5">{fills}</fills><borders count="4">{borders}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="{}">{formats}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#,
+        r#"{HEADER}<styleSheet xmlns="{MAIN}"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts><fonts count="2"><font>{base}</font><font><b/>{base}</font></fonts><fills count="3">{fills}</fills><borders count="4">{borders}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="{}">{formats}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#,
         STYLES.len()
     )
 }
@@ -223,7 +184,8 @@ fn sheet_xml(sheet: &Sheet, first: bool) -> String {
         let mut cells = String::new();
         for (c, cell) in row.iter().enumerate() {
             let place = format!("{}{}", column(c), r + 1);
-            let style = style_of(cell.s, r + 1);
+            // Geser satu: indeks 0 adalah gaya polos.
+            let style = cell.s as usize + 1;
             let head = format!(r#"<c r="{place}" s="{style}""#);
             cells += &match (&cell.f, &cell.v) {
                 (Some(f), Value::Number(v)) => {
@@ -394,6 +356,13 @@ pub fn build(sheets: &[Sheet]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blank_cells_are_plain() {
+        assert_eq!(STYLES[0], (0, "general", 0, 0, 0));
+        assert_eq!(STYLES.len(), Style::TotPct as usize + 2);
+        assert!(!styles_xml().contains("1F4E3D"));
+    }
 
     #[test]
     fn columns_crc_and_escape() {
