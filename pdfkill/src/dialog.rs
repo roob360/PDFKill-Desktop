@@ -232,6 +232,11 @@ pub fn pair_plain(ui: &mut Ui, left: (&str, bool), right: (&str, bool)) -> (bool
     pair_of(ui, [Kind::Plain, Kind::Plain], left, right)
 }
 
+/// Pasangan dengan tindakan membuang di kiri.
+pub fn pair_danger(ui: &mut Ui, left: (&str, bool), right: (&str, bool)) -> (bool, bool) {
+    pair_of(ui, [Kind::Danger, Kind::Plain], left, right)
+}
+
 fn pair_of(ui: &mut Ui, kinds: [Kind; 2], left: (&str, bool), right: (&str, bool)) -> (bool, bool) {
     let width = (ui.available_width() - tokens::SPACE_2) / 2.0;
     let mut clicked = (false, false);

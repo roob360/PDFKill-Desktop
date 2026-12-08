@@ -179,7 +179,7 @@ impl Viewer {
     }
 
     /// Gambar markup (garis, awan, stempel) dan tanda tangan ke salinan `pdf`.
-    fn bake_markup(&self, pdf: Vec<u8>) -> Result<Vec<u8>, String> {
+    pub(crate) fn bake_markup(&self, pdf: Vec<u8>) -> Result<Vec<u8>, String> {
         let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
         let data = &project.markup.data;
         let mut out = pdf;

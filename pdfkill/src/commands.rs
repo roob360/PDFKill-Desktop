@@ -423,6 +423,24 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        id: "markup.clear",
+        help: "Hapus semua markup, atau hanya satu halaman, sebagai satu langkah urungkan",
+        params: &[("page", "integer", false, "Hanya halaman ini")],
+    },
+    Command {
+        id: "markup.flatten",
+        help: "Tulis PDF baru dengan markup tampil menyatu ke isi halaman",
+        params: &[
+            ("path", "string", true, "Path lengkap berkas .pdf"),
+            (
+                "overwrite",
+                "boolean",
+                false,
+                "Izinkan menimpa berkas yang sudah ada",
+            ),
+        ],
+    },
+    Command {
         id: "markup.remove",
         help: "Hapus satu markup",
         params: &[("id", "integer", true, "Id markup")],
@@ -1429,6 +1447,37 @@ impl Viewer {
                     id.ok_or("Markup tidak sah: periksa kind, jumlah titik, teks, dan color")?;
                 project.markup.set_show(true);
                 Ok(json!({ "id": id }))
+            }
+            "markup.clear" => {
+                let page = match params.0.contains_key("page") {
+                    true => Some(self.page_param(&params)?),
+                    false => None,
+                };
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                let ids: Vec<u64> = project
+                    .markup
+                    .data
+                    .items
+                    .iter()
+                    .filter(|a| page.is_none_or(|p| p == a.page))
+                    .map(|a| a.id)
+                    .collect();
+                project.markup.remove_many(&ids);
+                Ok(json!({ "removed": ids.len() }))
+            }
+            "markup.flatten" => {
+                let path = std::path::PathBuf::from(params.need_text("path")?);
+                if !path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+                {
+                    return Err("Nama berkas harus berakhiran .pdf".into());
+                }
+                if path.exists() && !params.flag("overwrite") {
+                    return Err("Berkas sudah ada; pakai overwrite=true untuk menimpa".into());
+                }
+                self.write_flat_markup(&path)?;
+                Ok(json!({ "saved": path.display().to_string() }))
             }
             "markup.remove" => {
                 let id = params

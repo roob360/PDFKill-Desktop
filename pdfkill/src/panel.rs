@@ -173,6 +173,7 @@ impl Viewer {
             && self.grid_review.is_none()
             && self.tag_review.is_none()
             && self.layers.is_none()
+            && !self.comments_shown()
     }
 
     /// Ruang di kanan kanvas yang tertutup panel.
@@ -182,6 +183,7 @@ impl Viewer {
             || self.grid_review.is_some()
             || self.tag_review.is_some()
             || self.layers.is_some()
+            || self.comments_shown()
         {
             width() + 2.0 * tokens::SPACE_4
         } else {

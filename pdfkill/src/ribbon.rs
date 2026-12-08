@@ -324,6 +324,12 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
                 vec![item(Icon::Sign, "Tanda tangan", Action::Sign)],
                 Vec::new(),
             ),
+            group(
+                "Tinjau",
+                Icon::Comments,
+                vec![item(Icon::Comments, "Komentar", Action::Comments)],
+                Vec::new(),
+            ),
         ],
         Tab::Document => vec![
             pointer_group(),
@@ -580,7 +586,10 @@ fn groups(tab: Tab) -> Vec<Group> {
                 "Atur",
                 Icon::Select,
                 vec![item(Icon::Swatch, "Warna", Action::MarkColor)],
-                vec![item(Icon::EyeOff, "Sembunyikan", Action::MarkShown)],
+                vec![
+                    item(Icon::EyeOff, "Sembunyikan", Action::MarkShown),
+                    item(Icon::Comments, "Komentar", Action::Comments),
+                ],
             ),
         ],
         // desain "Laporan": Pilih | Biaya | Ekspor takeoff | Berkas

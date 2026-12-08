@@ -74,6 +74,7 @@ icons! {
     Info = "info",
     InsertImage = "insertimage",
     InsertPdf = "insertpdf",
+    Comments = "komentar",
     Layers = "layers",
     Library = "library",
     Line = "line",

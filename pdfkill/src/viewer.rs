@@ -146,6 +146,7 @@ pub struct Viewer {
     pub(crate) ocr_review: Option<crate::ocr_view::Review>,
     pub(crate) grid_review: Option<crate::grid_view::GridReview>,
     pub(crate) layers: Option<crate::layers::Layers>,
+    pub(crate) comments: Option<crate::comments::Comments>,
     /// Layer yang disembunyikan di tampilan (None = bawaan dokumen).
     pub(crate) layer_hidden: Option<Vec<lopdf::ObjectId>>,
     /// Putaran tampilan searah jarum jam, kelipatan 90 derajat (0 sampai 3).
@@ -308,6 +309,7 @@ impl Viewer {
             ocr_review: None,
             grid_review: None,
             layers: None,
+            comments: None,
             layer_hidden: None,
             view_turn: 0,
             keep_view: false,
@@ -442,6 +444,7 @@ impl Viewer {
         self.page_grid = None;
         self.toast = None;
         self.layers = None;
+        self.comments = None;
         self.layer_hidden = None;
         self.view_turn = 0;
         self.recoverable = None;
@@ -1621,6 +1624,7 @@ impl Viewer {
                     self.grid_panel(ui, area);
                     self.tag_panel(ui, area);
                     self.layers_panel(ui, area);
+                    self.comments_panel(ui, area);
                     self.text_marks_pill(ui, area);
                     self.markup_bar(ui, area);
                     self.placement_pill(ui, area);

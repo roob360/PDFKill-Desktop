@@ -8,6 +8,7 @@ mod bench;
 mod brush;
 mod canvas_menu;
 mod commands;
+mod comments;
 mod confine;
 mod control;
 mod coords;

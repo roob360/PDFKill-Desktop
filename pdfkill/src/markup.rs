@@ -519,6 +519,13 @@ impl Markup {
         self.change("hapus markup", |items| items.retain(|a| a.id != id))
     }
 
+    /// Beberapa markup sekaligus sebagai satu langkah urungkan.
+    pub fn remove_many(&mut self, ids: &[u64]) -> bool {
+        self.change("hapus markup", |items| {
+            items.retain(|a| !ids.contains(&a.id))
+        })
+    }
+
     pub fn shift(&mut self, id: u64, dx: f64, dy: f64) -> bool {
         self.change("geser markup", |items| {
             if let Some(a) = items.iter_mut().find(|a| a.id == id) {

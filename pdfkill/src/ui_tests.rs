@@ -1966,6 +1966,51 @@ fn check_stamp_places_one_mark_per_click_in_its_own_colour() {
 }
 
 #[test]
+fn comments_panel_jumps_filters_removes_listed_and_flattens_to_a_copy() {
+    use serde_json::json;
+    let mut app = engineering();
+    for (page, kind) in [(1, "check"), (2, "cross")] {
+        let params = json!({ "kind": kind, "page": page, "points": [[80, 80], [96, 96]] });
+        viewer_mut(&mut app).execute("markup.add", &params).unwrap();
+    }
+    click(&mut app, "Markup");
+    click(&mut app, "Komentar");
+    click(&mut app, "Silang, Hal 2");
+    let view = viewer(&app);
+    assert_eq!(view.page_at(view.center.1), 1, "lompat ke halaman markup");
+    assert!(view.markup_state.selected.is_some());
+
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/uji-rata.pdf");
+    let _ = std::fs::remove_file(&out);
+    let params = json!({ "path": out });
+    viewer_mut(&mut app)
+        .execute("markup.flatten", &params)
+        .unwrap();
+    assert!(std::fs::metadata(&out).unwrap().len() > 0);
+    assert!(
+        viewer_mut(&mut app)
+            .execute("markup.flatten", &params)
+            .is_err()
+    );
+
+    click(&mut app, "Hapus semua");
+    click(&mut app, "Hapus");
+    let left = |app: &App| {
+        viewer(app)
+            .project
+            .as_ref()
+            .unwrap()
+            .markup
+            .data
+            .items
+            .len()
+    };
+    assert_eq!(left(&app), 0);
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(left(&app), 2, "satu langkah urungkan");
+}
+
+#[test]
 fn markup_draw_move_hide_save_and_reload() {
     use crate::markup_view::MarkupTool;
     use serde_json::json;
@@ -2081,6 +2126,11 @@ fn foto_markup() {
         tap(&mut app, [f64::from(x), 580.0]);
     }
     shoot(&mut app, "markup-cap.png");
+    click(&mut app, "Komentar");
+    shoot(&mut app, "komentar.png");
+    app.ctx.set_theme(egui::Theme::Dark);
+    shoot(&mut app, "komentar-gelap.png");
+    app.ctx.set_theme(egui::Theme::Light);
     let out = folder.join("markup.pdf");
     let _ = std::fs::remove_file(&out);
     viewer_mut(&mut app)
