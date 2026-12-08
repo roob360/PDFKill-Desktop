@@ -729,17 +729,9 @@ impl Viewer {
         if self.marks.date.is_empty() {
             self.marks.date = field_date(&today());
         }
-        let (mut give, mut clear) = (false, false);
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.marks.date)
-                    .hint_text("hh-bb-tttt")
-                    .desired_width(84.0),
-            );
-            give = crate::dialog::button(ui, crate::dialog::Kind::Plain, "Beri tanggal").clicked();
-            clear =
-                crate::dialog::button(ui, crate::dialog::Kind::Plain, "Hapus tanggal").clicked();
-        });
+        crate::dialog::wide_field(ui, &mut self.marks.date, "hh-bb-tttt");
+        let (give, clear) =
+            crate::dialog::pair_plain(ui, ("Beri tanggal", true), ("Hapus tanggal", true));
         if !give && !clear {
             return;
         }

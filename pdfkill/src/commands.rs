@@ -407,6 +407,21 @@ pub const COMMANDS: &[Command] = &[
             PAGE,
             ("id", "integer", true, "Id dari text.list"),
             ("text", "string", true, "Isi baru"),
+            ("size", "number", false, "Ukuran huruf dalam poin"),
+            ("color", "string", false, "Warna #RRGGBB"),
+        ],
+    },
+    Command {
+        id: "text.find_replace",
+        help: "Ganti satu istilah di seluruh dokumen dengan fon yang sama; bisa diurungkan",
+        params: &[
+            (
+                "find",
+                "string",
+                true,
+                "Kata yang dicari (huruf besar kecil dibedakan)",
+            ),
+            ("replace", "string", true, "Penggantinya; kosong menghapus"),
         ],
     },
     Command {
@@ -1451,10 +1466,46 @@ impl Viewer {
                     _ => None,
                 };
                 let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+                let color = match params.0.get("color").and_then(Value::as_str) {
+                    Some(c) => {
+                        let hex = c.trim_start_matches('#');
+                        let v = u32::from_str_radix(hex, 16)
+                            .ok()
+                            .filter(|_| hex.len() == 6)
+                            .ok_or("Warna harus #RRGGBB")?;
+                        let [_, r, g, b] = v.to_be_bytes();
+                        Some([r, g, b])
+                    }
+                    None => None,
+                };
+                let size = params.0.get("size").and_then(Value::as_f64);
+                let format = crate::text_edit::Format {
+                    size: size.filter(|v| *v > 0.0),
+                    color,
+                };
                 let text = crate::text_edit::PageText::open(&project.pdf, page)?;
-                let bytes = text.write(run, new.as_deref())?;
-                self.apply_text(bytes)?;
+                let bytes = text.write(run, new.as_deref(), format)?;
+                self.apply_in_view(bytes)?;
                 Ok(json!({ "id": run }))
+            }
+            "text.find_replace" => {
+                let find = params.need_text("find")?;
+                let with = params
+                    .0
+                    .get("replace")
+                    .and_then(Value::as_str)
+                    .ok_or("Parameter replace wajib")?
+                    .to_owned();
+                let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+                let done =
+                    crate::text_edit::replace_all(&project.pdf, &find, &with, &Default::default())?;
+                if done.replaced > 0 {
+                    self.apply_in_view(done.bytes)?;
+                }
+                Ok(json!({
+                    "replaced": done.replaced, "skipped": done.skipped,
+                    "pages": done.pages, "unread": done.unread,
+                }))
             }
             "markup.list" => {
                 let project = self.project.as_ref().ok_or("Belum ada dokumen")?;

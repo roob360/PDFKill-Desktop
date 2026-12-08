@@ -381,15 +381,27 @@ pub fn footer(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut U
 
 /// Isian satu baris setinggi 32. `width` boleh `f32::INFINITY`.
 pub fn field(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> egui::Response {
-    input(ui, value, hint, width, false)
+    input(ui, value, hint, width, false, None)
 }
 
 /// Isian sandi selebar dialog.
 pub fn password_field(ui: &mut Ui, value: &mut String, hint: &str) -> egui::Response {
-    input(ui, value, hint, f32::INFINITY, true)
+    input(ui, value, hint, f32::INFINITY, true, None)
 }
 
-fn input(ui: &mut Ui, value: &mut String, hint: &str, width: f32, secret: bool) -> egui::Response {
+/// Isian selebar panel yang id-nya tetap, agar pemanggil tahu apakah sedang diketik.
+pub fn field_with_id(ui: &mut Ui, id: egui::Id, value: &mut String, hint: &str) -> egui::Response {
+    input(ui, value, hint, f32::INFINITY, false, Some(id))
+}
+
+fn input(
+    ui: &mut Ui,
+    value: &mut String,
+    hint: &str,
+    width: f32,
+    secret: bool,
+    id: Option<egui::Id>,
+) -> egui::Response {
     let t = palette(ui.ctx());
     ui.scope(|ui| {
         let visuals = ui.visuals_mut();
@@ -397,8 +409,12 @@ fn input(ui: &mut Ui, value: &mut String, hint: &str, width: f32, secret: bool) 
         for widget in [&mut visuals.widgets.inactive, &mut visuals.widgets.hovered] {
             widget.bg_stroke = Stroke::new(1.0, color(t.line));
         }
-        TextEdit::singleline(value)
-            .hint_text(hint)
+        let edit = TextEdit::singleline(value);
+        let edit = match id {
+            Some(id) => edit.id(id),
+            None => edit,
+        };
+        edit.hint_text(hint)
             .password(secret)
             .desired_width(width)
             .min_size(vec2(0.0, tokens::CONTROL_MD))

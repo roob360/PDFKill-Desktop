@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_syntax::Pdf;
@@ -11,10 +12,6 @@ use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 
 use crate::edit::err;
-
-// shortcut: huruf fon subset dicari paling jauh di sekian halaman; naikkan bila ada
-// dokumen panjang yang menolak huruf yang sebenarnya ada.
-const SCAN_PAGES: usize = 200;
 
 /// Satu potongan teks, kotaknya dalam koordinat tampilan (asal kiri atas halaman).
 pub struct Run {
@@ -28,6 +25,31 @@ pub struct Run {
     resource: Vec<u8>,
     /// Geseran TJ yang menggantikan lebar potongan ini bila dihapus.
     gap: f64,
+    /// Ukuran di `Tf` (satuan teks) dan operator warna isi yang sedang berlaku.
+    tf: f64,
+    paint: Vec<Operation>,
+}
+
+/// Ubahan tampilan satu potongan; `None` = seperti aslinya.
+#[derive(Clone, Copy, Default)]
+pub struct Format {
+    /// Ukuran huruf dalam poin.
+    pub size: Option<f64>,
+    pub color: Option<[u8; 3]>,
+}
+
+/// Hasil cari dan ganti satu dokumen.
+#[derive(Default)]
+pub struct Replaced {
+    /// PDF baru; kosong bila tidak ada yang diganti.
+    pub bytes: Vec<u8>,
+    pub replaced: usize,
+    /// Ditemukan tetapi hurufnya tidak ada di fon.
+    pub skipped: usize,
+    /// Halaman yang berubah.
+    pub pages: usize,
+    /// Halaman yang isinya tidak bisa diperiksa.
+    pub unread: usize,
 }
 
 struct Font {
@@ -130,6 +152,20 @@ fn array<'a>(doc: &'a Document, dict: &'a Dictionary, key: &[u8]) -> Option<&'a 
     value.as_array().ok()
 }
 
+/// Huruf tunggal ke kode, hanya dari kode yang lolos `keep`.
+fn glyphs_of(codes: &BTreeMap<u32, String>, keep: impl Fn(u32) -> bool) -> BTreeMap<char, u32> {
+    let mut glyphs = BTreeMap::new();
+    for (&code, text) in codes {
+        let mut chars = text.chars();
+        if let (Some(c), None) = (chars.next(), chars.next())
+            && keep(code)
+        {
+            glyphs.entry(c).or_insert(code);
+        }
+    }
+    glyphs
+}
+
 /// `None` untuk fon yang tidak bisa ditulis ulang (Type3, CMap selain `Identity-H`).
 fn font(doc: &Document, dict: &Dictionary) -> Option<Font> {
     let subtype = name_of(dict, b"Subtype");
@@ -193,13 +229,7 @@ fn font(doc: &Document, dict: &Dictionary) -> Option<Font> {
         };
         (false, codes)
     };
-    let mut glyphs = BTreeMap::new();
-    for (&code, text) in &codes {
-        let mut chars = text.chars();
-        if let (Some(c), None) = (chars.next(), chars.next()) {
-            glyphs.entry(c).or_insert(code);
-        }
-    }
+    let glyphs = glyphs_of(&codes, |_| true);
     Some(Font {
         name,
         wide,
@@ -236,6 +266,7 @@ struct State {
     stretch: f64,
     leading: f64,
     rise: f64,
+    paint: Vec<Operation>,
 }
 
 fn matrix(o: &[Object]) -> Option<Affine> {
@@ -253,6 +284,7 @@ fn runs(content: &Content, fonts: &BTreeMap<Vec<u8>, Font>, view: Affine) -> Vec
         stretch: 1.0,
         leading: 0.0,
         rise: 0.0,
+        paint: Vec::new(),
     };
     let mut saved = Vec::new();
     let (mut line, mut at) = (Affine::IDENTITY, Affine::IDENTITY);
@@ -294,6 +326,11 @@ fn runs(content: &Content, fonts: &BTreeMap<Vec<u8>, Font>, view: Affine) -> Vec
             "Tw" => state.word = first,
             "Tz" => state.stretch = first / 100.0,
             "Ts" => state.rise = first,
+            "g" | "rg" | "k" | "cs" => state.paint = vec![op.clone()],
+            "sc" | "scn" => {
+                state.paint.retain(|p| p.operator == "cs");
+                state.paint.push(op.clone());
+            }
             "Tf" => {
                 state.font = op
                     .operands
@@ -361,6 +398,8 @@ fn runs(content: &Content, fonts: &BTreeMap<Vec<u8>, Font>, view: Affine) -> Vec
             rect,
             resource: state.font.clone(),
             gap: -advance * 1000.0 / state.size,
+            tf: state.size,
+            paint: state.paint.clone(),
         });
     }
     out
@@ -381,15 +420,23 @@ fn content_of(doc: &Document, page: ObjectId) -> Result<Content, String> {
     Ok(content)
 }
 
-/// Kode yang terpakai oleh fon bernama `name` di seluruh dokumen.
-fn used_codes(doc: &Document, name: &str) -> BTreeSet<u32> {
-    let mut used = BTreeSet::new();
-    for (_, page) in doc.get_pages().into_iter().take(SCAN_PAGES) {
-        let resources = doc.get_page_fonts(page).unwrap_or_default();
-        let wanted: Vec<&Vec<u8>> = resources
-            .iter()
-            .filter(|(_, f)| name_of(f, b"BaseFont") == name)
-            .map(|(key, _)| key)
+/// Kode yang terpakai per fon subset di seluruh dokumen, sekali lewat. `only` membatasi
+/// ke nama fon tertentu agar halaman lain tidak perlu diurai.
+fn used_codes(doc: &Document, only: Option<&BTreeSet<String>>) -> BTreeMap<String, BTreeSet<u32>> {
+    let mut used: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
+    if only.is_some_and(BTreeSet::is_empty) {
+        return used;
+    }
+    for page in doc.get_pages().into_values() {
+        let wanted: BTreeMap<Vec<u8>, String> = doc
+            .get_page_fonts(page)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(key, font)| (key, name_of(font, b"BaseFont")))
+            .filter(|(_, name)| match only {
+                Some(names) => names.contains(name),
+                None => is_subset(name),
+            })
             .collect();
         if wanted.is_empty() {
             continue;
@@ -397,28 +444,205 @@ fn used_codes(doc: &Document, name: &str) -> BTreeSet<u32> {
         let Ok(content) = Content::decode(&doc.get_page_content(page)) else {
             continue;
         };
-        let mut on = false;
+        let mut current = None;
         for op in &content.operations {
             if op.operator == "Tf" {
-                on = op
+                current = op
                     .operands
                     .first()
                     .and_then(|o| o.as_name().ok())
-                    .is_some_and(|n| wanted.iter().any(|w| w.as_slice() == n));
+                    .and_then(|key| wanted.get(key));
             }
-            if on {
+            if let Some(name) = current {
                 for part in pieces(op) {
-                    used.extend(
-                        part.as_str()
-                            .unwrap_or_default()
-                            .iter()
-                            .map(|&b| u32::from(b)),
-                    );
+                    let bytes = part.as_str().unwrap_or_default();
+                    if !bytes.is_empty() {
+                        let codes = used.entry(name.clone()).or_default();
+                        codes.extend(bytes.iter().map(|&b| u32::from(b)));
+                    }
                 }
             }
         }
     }
     used
+}
+
+fn load(pdf: &[u8]) -> Result<Document, String> {
+    let doc = Document::load_mem(pdf).map_err(err)?;
+    if doc.is_encrypted() {
+        return Err("PDF terkunci sandi belum bisa diedit".into());
+    }
+    Ok(doc)
+}
+
+/// Fon halaman yang bisa ditulis ulang, belum dibatasi ke huruf yang disimpan.
+fn fonts_of(doc: &Document, page: ObjectId) -> Result<BTreeMap<Vec<u8>, Font>, String> {
+    Ok(doc
+        .get_page_fonts(page)
+        .map_err(err)?
+        .into_iter()
+        .filter_map(|(key, dict)| Some((key, font(doc, dict)?)))
+        .collect())
+}
+
+/// Fon subset satu byte hanya menyimpan huruf yang terpakai. Fon dua byte tidak perlu:
+/// `ToUnicode`-nya sudah hanya memuat huruf yang disimpan.
+fn limit(fonts: &mut BTreeMap<Vec<u8>, Font>, used: &BTreeMap<String, BTreeSet<u32>>) {
+    for f in fonts.values_mut() {
+        if !f.wide && is_subset(&f.name) {
+            let codes = used.get(&f.name);
+            f.glyphs = glyphs_of(&f.codes, |c| codes.is_some_and(|u| u.contains(&c)));
+        }
+    }
+}
+
+fn lacking(font: &Font, text: &str) -> Vec<char> {
+    let mut out: Vec<char> = Vec::new();
+    for c in text.chars() {
+        if !font.glyphs.contains_key(&c) && !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Operator pengganti `old` yang menampilkan `text`; hurufnya sudah dipastikan ada.
+fn show(font: &Font, old: &Operation, text: &str) -> Operation {
+    let bytes: Vec<u8> = text
+        .chars()
+        .flat_map(|c| {
+            let all = font.glyphs[&c].to_be_bytes();
+            all[if font.wide { 2 } else { 3 }..].to_vec()
+        })
+        .collect();
+    let string = Object::String(bytes, StringFormat::Hexadecimal);
+    match old.operator.as_str() {
+        "'" => Operation::new("'", vec![string]),
+        "\"" => {
+            let mut operands = old.operands.clone();
+            operands[2] = string;
+            Operation::new("\"", operands)
+        }
+        _ => Operation::new("Tj", vec![string]),
+    }
+}
+
+/// Pengganti `old` tanpa huruf apa pun, tetapi selebar aslinya.
+fn blank(run: &Run, old: &Operation) -> Vec<Operation> {
+    let gap = Object::Array(vec![Object::Real(run.gap as f32)]);
+    let shift = Operation::new("TJ", vec![gap]);
+    match old.operator.as_str() {
+        "'" => vec![Operation::new("T*", vec![]), shift],
+        "\"" => vec![
+            Operation::new("Tw", vec![old.operands[0].clone()]),
+            Operation::new("Tc", vec![old.operands[1].clone()]),
+            Operation::new("T*", vec![]),
+            shift,
+        ],
+        _ => vec![shift],
+    }
+}
+
+/// Ukuran dan warna baru dipasang sebelum teks lalu dikembalikan, agar tetangga tetap.
+fn styled(run: &Run, shown: Operation, format: Format) -> Vec<Operation> {
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    if let Some(size) = format.size {
+        let tf = |v: f64| {
+            let name = Object::Name(run.resource.clone());
+            Operation::new("Tf", vec![name, Object::Real(v as f32)])
+        };
+        before.push(tf(run.tf * size / run.size));
+        after.push(tf(run.tf));
+    }
+    if let Some(color) = format.color {
+        let parts = color.map(|v| Object::Real(f32::from(v) / 255.0)).to_vec();
+        before.push(Operation::new("rg", parts));
+        if run.paint.is_empty() {
+            after.push(Operation::new("g", vec![0.into()]));
+        } else {
+            after.extend(run.paint.iter().cloned());
+        }
+    }
+    before.push(shown);
+    before.extend(after);
+    before
+}
+
+fn set_content(doc: &mut Document, page: ObjectId, content: &Content) -> Result<(), String> {
+    // Aliran baru, bukan mengubah yang lama: aliran isi bisa dipakai bersama halaman lain.
+    let mut stream = Stream::new(Dictionary::new(), content.encode().map_err(err)?);
+    let _ = stream.compress();
+    let stream = doc.add_object(stream);
+    doc.get_object_mut(page)
+        .and_then(Object::as_dict_mut)
+        .map_err(err)?
+        .set("Contents", stream);
+    Ok(())
+}
+
+fn saved(mut doc: Document) -> Result<Vec<u8>, String> {
+    doc.prune_objects();
+    let mut out = Vec::new();
+    doc.save_to(&mut out).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// Ganti `find` dengan `with` di seluruh halaman. Hanya yang utuh di dalam satu potongan.
+pub fn replace_all(
+    pdf: &[u8],
+    find: &str,
+    with: &str,
+    stop: &AtomicBool,
+) -> Result<Replaced, String> {
+    if find.is_empty() {
+        return Err("Isi kata yang dicari".into());
+    }
+    let mut doc = load(pdf)?;
+    let used = used_codes(&doc, None);
+    let mut out = Replaced::default();
+    for page in doc.get_pages().into_values() {
+        if stop.load(Ordering::Relaxed) {
+            return Err("Dibatalkan".into());
+        }
+        let (Ok(mut content), Ok(mut fonts)) = (content_of(&doc, page), fonts_of(&doc, page))
+        else {
+            out.unread += 1;
+            continue;
+        };
+        limit(&mut fonts, &used);
+        let mut changed = false;
+        // Dari belakang, agar nomor operator di depannya tidak bergeser.
+        for run in runs(&content, &fonts, Affine::IDENTITY).into_iter().rev() {
+            let count = run.text.matches(find).count();
+            if count == 0 {
+                continue;
+            }
+            let font = &fonts[&run.resource];
+            let text = run.text.replace(find, with);
+            // Hanya huruf pengganti yang diperiksa; huruf asli pasti punya glif.
+            if !lacking(font, with).is_empty() || !lacking(font, &text).is_empty() {
+                out.skipped += count;
+                continue;
+            }
+            let old = content.operations[run.id].clone();
+            let new = if text.is_empty() {
+                blank(&run, &old)
+            } else {
+                vec![show(font, &old, &text)]
+            };
+            content.operations.splice(run.id..=run.id, new);
+            out.replaced += count;
+            changed = true;
+        }
+        if changed {
+            set_content(&mut doc, page, &content)?;
+            out.pages += 1;
+        }
+    }
+    if out.replaced > 0 {
+        out.bytes = saved(doc)?;
+    }
+    Ok(out)
 }
 
 impl PageText {
@@ -430,28 +654,19 @@ impl PageText {
             .ok_or("Halaman tidak ada")?
             .initial_transform(true)
             .to_kurbo();
-        let doc = Document::load_mem(pdf).map_err(err)?;
-        if doc.is_encrypted() {
-            return Err("PDF terkunci sandi belum bisa diedit".into());
-        }
+        let doc = load(pdf)?;
         let page = *doc
             .get_pages()
             .get(&(index as u32 + 1))
             .ok_or("Halaman tidak ada")?;
         let content = content_of(&doc, page)?;
-        let mut fonts: BTreeMap<Vec<u8>, Font> = doc
-            .get_page_fonts(page)
-            .map_err(err)?
-            .into_iter()
-            .filter_map(|(key, dict)| Some((key, font(&doc, dict)?)))
+        let mut fonts = fonts_of(&doc, page)?;
+        let subsets = fonts
+            .values()
+            .filter(|f| !f.wide && is_subset(&f.name))
+            .map(|f| f.name.clone())
             .collect();
-        for f in fonts.values_mut() {
-            // Fon dua byte: `ToUnicode`-nya sudah hanya memuat huruf yang disimpan.
-            if !f.wide && is_subset(&f.name) {
-                let used = used_codes(&doc, &f.name);
-                f.glyphs.retain(|_, code| used.contains(code));
-            }
-        }
+        limit(&mut fonts, &used_codes(&doc, Some(&subsets)));
         let runs = runs(&content, &fonts, transform);
         Ok(Self {
             doc,
@@ -474,81 +689,46 @@ impl PageText {
         })
     }
 
-    /// Huruf di `text` yang tidak punya glif di fon potongan `id`.
+    /// Huruf di `text` yang tidak punya glif di fon potongan `id`. Teks yang tidak diubah
+    /// dipakai apa adanya, jadi tidak diperiksa.
     pub fn missing(&self, id: usize, text: &str) -> Vec<char> {
-        let Some(font) = self.run(id).and_then(|r| self.fonts.get(&r.resource)) else {
+        let Some(run) = self.run(id).filter(|r| r.text != text) else {
             return Vec::new();
         };
-        let mut out: Vec<char> = Vec::new();
-        for c in text.chars() {
-            if !font.glyphs.contains_key(&c) && !out.contains(&c) {
-                out.push(c);
-            }
-        }
-        out
+        self.fonts
+            .get(&run.resource)
+            .map_or_else(Vec::new, |font| lacking(font, text))
     }
 
-    /// Salinan PDF dengan potongan `id` berisi `text`; `None` menghapusnya tanpa menggeser
-    /// teks sesudahnya.
-    pub fn write(mut self, id: usize, text: Option<&str>) -> Result<Vec<u8>, String> {
+    /// Salinan PDF dengan potongan `id` berisi `text` bergaya `format`; `None` menghapusnya
+    /// tanpa menggeser teks sesudahnya.
+    pub fn write(
+        mut self,
+        id: usize,
+        text: Option<&str>,
+        format: Format,
+    ) -> Result<Vec<u8>, String> {
         let run = self.run(id).ok_or("Teks tidak ditemukan")?;
         let font = self.fonts.get(&run.resource).ok_or("Fon tidak terbaca")?;
         let old = self.content.operations[id].clone();
         let new = match text {
             Some(text) => {
-                let missing = self.missing(id, text);
-                if let Some(c) = missing.first() {
+                if let Some(c) = self.missing(id, text).first() {
                     return Err(format!("Huruf “{c}” tidak ada di fon ini"));
                 }
-                let bytes: Vec<u8> = text
-                    .chars()
-                    .flat_map(|c| {
-                        let code = font.glyphs[&c];
-                        let all = code.to_be_bytes();
-                        all[if font.wide { 2 } else { 3 }..].to_vec()
-                    })
-                    .collect();
-                let string = Object::String(bytes, StringFormat::Hexadecimal);
-                vec![match old.operator.as_str() {
-                    "'" => Operation::new("'", vec![string]),
-                    "\"" => {
-                        let mut operands = old.operands.clone();
-                        operands[2] = string;
-                        Operation::new("\"", operands)
-                    }
-                    _ => Operation::new("Tj", vec![string]),
-                }]
+                // Isi tetap: operator asli dipakai, kerning dan ligaturnya ikut.
+                let shown = if text == run.text {
+                    old
+                } else {
+                    show(font, &old, text)
+                };
+                styled(run, shown, format)
             }
-            None => {
-                let gap = Object::Array(vec![Object::Real(run.gap as f32)]);
-                let shift = Operation::new("TJ", vec![gap]);
-                match old.operator.as_str() {
-                    "'" => vec![Operation::new("T*", vec![]), shift],
-                    "\"" => vec![
-                        Operation::new("Tw", vec![old.operands[0].clone()]),
-                        Operation::new("Tc", vec![old.operands[1].clone()]),
-                        Operation::new("T*", vec![]),
-                        shift,
-                    ],
-                    _ => vec![shift],
-                }
-            }
+            None => blank(run, &old),
         };
         self.content.operations.splice(id..=id, new);
-        let bytes = self.content.encode().map_err(err)?;
-        // Aliran baru, bukan mengubah yang lama: aliran isi bisa dipakai bersama halaman lain.
-        let mut stream = Stream::new(Dictionary::new(), bytes);
-        let _ = stream.compress();
-        let stream = self.doc.add_object(stream);
-        self.doc
-            .get_object_mut(self.page)
-            .and_then(Object::as_dict_mut)
-            .map_err(err)?
-            .set("Contents", stream);
-        self.doc.prune_objects();
-        let mut out = Vec::new();
-        self.doc.save_to(&mut out).map_err(|e| e.to_string())?;
-        Ok(out)
+        set_content(&mut self.doc, self.page, &self.content)?;
+        saved(self.doc)
     }
 }
 
@@ -604,10 +784,14 @@ pub(crate) mod tests {
         let (first, second_x) = (page.runs[0].id, page.runs[1].rect[0]);
         assert_eq!(page.at([50.0, 95.0]).map(|r| r.id), Some(first));
 
-        let changed = page.write(first, Some("Mutu baja")).unwrap();
+        let changed = page
+            .write(first, Some("Mutu baja"), Format::default())
+            .unwrap();
         assert_eq!(open(&changed).runs[0].text, "Mutu baja");
 
-        let removed = open(&sample()).write(first, None).unwrap();
+        let removed = open(&sample())
+            .write(first, None, Format::default())
+            .unwrap();
         let after = open(&removed);
         assert_eq!(after.runs.len(), 1);
         assert!(
@@ -621,7 +805,81 @@ pub(crate) mod tests {
         let page = open(&sample());
         let id = page.runs[0].id;
         assert_eq!(page.missing(id, "ab漢漢"), ['漢']);
-        assert!(page.write(id, Some("漢")).is_err());
+        assert!(page.write(id, Some("漢"), Format::default()).is_err());
+    }
+
+    #[test]
+    fn format_applies_to_one_piece_only() {
+        let page = open(&sample());
+        let (id, second_size) = (page.runs[0].id, page.runs[1].size);
+        let format = Format {
+            size: Some(10.0),
+            color: Some([255, 0, 0]),
+        };
+        let out = open(&page.write(id, Some("Mutu beton"), format).unwrap());
+        assert_eq!(out.runs[0].size, 10.0);
+        assert_eq!(out.runs[1].size, second_size);
+        assert_eq!(out.runs[0].paint[0].operator, "rg");
+        assert_eq!(out.runs[1].paint[0].operator, "g", "warna dikembalikan");
+    }
+
+    #[test]
+    fn replaces_everywhere_and_counts_what_the_font_cannot_show() {
+        let go = |find, with| replace_all(&sample(), find, with, &AtomicBool::new(false)).unwrap();
+        let done = go("t", "d");
+        assert_eq!((done.replaced, done.skipped, done.pages), (2, 0, 1));
+        assert_eq!(open(&done.bytes).runs[0].text, "Mudu bedon");
+        let refused = go("t", "漢");
+        assert_eq!((refused.replaced, refused.skipped), (0, 2));
+        assert!(refused.bytes.is_empty());
+    }
+
+    #[test]
+    fn subset_letters_come_from_every_page() {
+        // Huruf "z" baru dipakai di halaman ke-250; halaman pertama tetap boleh memakainya.
+        let mut doc = Document::load_mem(&sample()).unwrap();
+        let first = *doc.get_pages().get(&1).unwrap();
+        let (font, _) = {
+            let fonts = doc.get_page_fonts(first).unwrap();
+            let id = doc
+                .get_dictionary(first)
+                .and_then(|p| p.get(b"Resources"))
+                .and_then(Object::as_dict)
+                .and_then(|r| r.get(b"Font"))
+                .and_then(Object::as_dict)
+                .and_then(|f| f.get(b"F1"))
+                .and_then(Object::as_reference)
+                .unwrap();
+            (id, fonts.len())
+        };
+        doc.get_object_mut(font)
+            .and_then(Object::as_dict_mut)
+            .unwrap()
+            .set("BaseFont", "ABCDEF+Helvetica");
+        let root = doc.get_dictionary(first).unwrap().get(b"Parent").unwrap();
+        let root = root.as_reference().unwrap();
+        let mut kids = vec![Object::Reference(first)];
+        for n in 2..=250 {
+            let text = if n == 250 { "(z)" } else { "(a)" };
+            let body = format!("BT /F1 12 Tf 10 10 Td {text} Tj ET");
+            let content = doc.add_object(Stream::new(Dictionary::new(), body.into_bytes()));
+            let page = doc.add_object(dictionary! {
+                "Type" => "Page", "Parent" => root, "Contents" => content,
+                "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+            });
+            kids.push(Object::Reference(page));
+        }
+        let pages = doc
+            .get_object_mut(root)
+            .and_then(Object::as_dict_mut)
+            .unwrap();
+        pages.set("Count", kids.len() as i64);
+        pages.set("Kids", kids);
+        let mut out = Vec::new();
+        doc.save_to(&mut out).unwrap();
+        let page = open(&out);
+        assert_eq!(page.missing(page.runs[0].id, "z"), [] as [char; 0]);
+        assert_eq!(page.missing(page.runs[0].id, "q"), ['q']);
     }
 
     #[test]

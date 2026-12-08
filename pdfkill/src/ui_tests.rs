@@ -2065,6 +2065,31 @@ fn foto_edit_teks() {
         app.step();
     }
     shot(&mut app, "edit-teks-sesudah");
+    let wait = |app: &mut App| {
+        for _ in 0..600 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+    };
+    click(&mut app, "Cari dan ganti");
+    app.event(egui::Event::Text("PENGADAAN".into()));
+    app.run_steps(3);
+    wait(&mut app);
+    shot(&mut app, "cari-ganti");
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    app.run_steps(3);
+    // Lambang di puncak halaman pertama.
+    press(&mut app, Modifiers::NONE, Key::Home);
+    app.run_steps(3);
+    click(&mut app, "Hapus gambar");
+    let width = f64::from(viewer(&app).sizes[0].0);
+    let pos = at(&app, 0, [width / 2.0, 100.0]);
+    app.hover_at(pos);
+    app.run_steps(2);
+    button(&mut app, pos, egui::PointerButton::Primary, true);
+    button(&mut app, pos, egui::PointerButton::Primary, false);
+    wait(&mut app);
+    shot(&mut app, "pil-gambar");
 }
 
 #[test]
@@ -2139,6 +2164,41 @@ fn text_commands_replace_original_text_and_undo() {
     assert!(viewer(&app).text_tool_is(crate::text_edit_view::TextTool::Edit));
     click(&mut app, "Pilih");
     assert!(viewer(&app).text_edit.is_none());
+
+    // Format lewat tombol pita Warna: pil sama, pilih warna lalu Terapkan.
+    click(&mut app, "Warna");
+    let pos = at(&app, 0, [170.0, 96.0]);
+    app.hover_at(pos);
+    app.run_steps(2);
+    button(&mut app, pos, egui::PointerButton::Primary, true);
+    button(&mut app, pos, egui::PointerButton::Primary, false);
+    app.run_steps(3);
+    click(&mut app, "Merah");
+    click(&mut app, "Perbesar huruf");
+    click(&mut app, "Terapkan");
+    ready(&mut app);
+    let list = viewer_mut(&mut app)
+        .execute("text.list", &json!({ "page": 1 }))
+        .unwrap();
+    assert_eq!(list["text"][0]["size"], 21.0);
+
+    // Cari dan ganti, satu langkah urungkan.
+    let params = json!({ "find": "350", "replace": "300" });
+    let done = viewer_mut(&mut app)
+        .execute("text.find_replace", &params)
+        .unwrap();
+    assert_eq!(done["replaced"], 1);
+    ready(&mut app);
+    assert_eq!(first(&mut app)["text"], " K-300");
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    ready(&mut app);
+    assert_eq!(first(&mut app)["text"], " K-350");
+
+    click(&mut app, "Cari dan ganti");
+    assert!(app.query_by_label("Ganti semua").is_some());
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    app.run_steps(3);
+    assert!(app.query_by_label("Ganti semua").is_none());
 }
 
 #[test]

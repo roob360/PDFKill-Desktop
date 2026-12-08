@@ -270,7 +270,7 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
                 Icon::Text,
                 vec![
                     item(Icon::Text, "Edit teks", Action::EditText),
-                    soon(Icon::Search, "Cari dan ganti"),
+                    item(Icon::Search, "Cari dan ganti", Action::FindReplace),
                     item(Icon::Delete, "Hapus teks", Action::DeleteText),
                 ],
                 Vec::new(),
@@ -280,16 +280,16 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
                 Icon::Swatch,
                 Vec::new(),
                 vec![
-                    soon(Icon::Swatch, "Warna"),
-                    soon(Icon::Scale, "Ukuran huruf"),
+                    item(Icon::Swatch, "Warna", Action::FormatText),
+                    item(Icon::Scale, "Ukuran huruf", Action::FormatText),
                 ],
             ),
             group(
                 "Gambar",
                 Icon::Image,
                 vec![
-                    soon(Icon::Image, "Ganti gambar"),
-                    soon(Icon::Close, "Hapus gambar"),
+                    item(Icon::Image, "Ganti gambar", Action::SwapImage),
+                    item(Icon::Close, "Hapus gambar", Action::RemoveImage),
                 ],
                 Vec::new(),
             ),

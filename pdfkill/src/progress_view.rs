@@ -736,11 +736,11 @@ impl Viewer {
                 self.marks.name_for = Some(id);
                 self.marks.name.clone_from(&current);
             }
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut self.marks.name)
-                    .id(egui::Id::unique("isian-nama"))
-                    .hint_text(format!("Nama (otomatis: {hint})"))
-                    .desired_width(f32::INFINITY),
+            let field = crate::dialog::field_with_id(
+                ui,
+                egui::Id::unique("isian-nama"),
+                &mut self.marks.name,
+                &format!("Nama (otomatis: {hint})"),
             );
             if std::mem::take(&mut self.marks.focus_name) {
                 field.request_focus();

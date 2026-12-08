@@ -82,7 +82,7 @@ impl Viewer {
             }
             7 => match self
                 .edited_image(page, rect, None)
-                .and_then(|bytes| self.apply_bytes(bytes))
+                .and_then(|bytes| self.apply_in_view(bytes))
             {
                 Ok(()) => self.toast("Gambar dihapus".into(), true),
                 Err(e) => self.toast(e, false),
@@ -109,9 +109,14 @@ impl Viewer {
         let result = crate::doc_ops::image_size(data)
             .ok_or_else(|| "Gambar tidak terbaca (PNG atau JPEG)".to_owned())
             .and_then(|size| {
-                crate::doc_ops::add_image(&project.pdf, page, fit_in(rect, size), data)
+                // Yang lama dibuang agar tidak mengintip di tepi; yang tidak bisa dibuang
+                // (bagian bentuk lain) cukup ditutupi.
+                let base = self
+                    .edited_image(page, rect, None)
+                    .map_or_else(|_| project.pdf.clone(), std::sync::Arc::new);
+                crate::doc_ops::add_image(&base, page, fit_in(rect, size), data)
             })
-            .and_then(|bytes| self.apply_bytes(bytes));
+            .and_then(|bytes| self.apply_in_view(bytes));
         match result {
             Ok(()) => self.toast("Gambar diganti".into(), true),
             Err(e) => self.toast(e, false),

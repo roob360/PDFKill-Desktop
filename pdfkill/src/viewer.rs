@@ -148,6 +148,7 @@ pub struct Viewer {
     pub(crate) layers: Option<crate::layers::Layers>,
     pub(crate) comments: Option<crate::comments::Comments>,
     pub(crate) text_edit: Option<crate::text_edit_view::TextEditState>,
+    pub(crate) find_replace: Option<crate::text_edit_view::FindReplace>,
     /// Layer yang disembunyikan di tampilan (None = bawaan dokumen).
     pub(crate) layer_hidden: Option<Vec<lopdf::ObjectId>>,
     /// Putaran tampilan searah jarum jam, kelipatan 90 derajat (0 sampai 3).
@@ -312,6 +313,7 @@ impl Viewer {
             layers: None,
             comments: None,
             text_edit: None,
+            find_replace: None,
             layer_hidden: None,
             view_turn: 0,
             keep_view: false,
@@ -448,6 +450,7 @@ impl Viewer {
         self.layers = None;
         self.comments = None;
         self.text_edit = None;
+        self.find_replace = None;
         self.layer_hidden = None;
         self.view_turn = 0;
         self.recoverable = None;
@@ -898,7 +901,12 @@ impl Viewer {
                         self.text_pick = Some((page, boxes));
                     }
                 }
-                Reply::ImageHit(page, rect) => self.image_hit = rect.map(|r| (page, r)),
+                Reply::ImageHit(page, rect) => {
+                    self.image_hit = rect.map(|r| (page, r));
+                    if rect.is_none() && self.picking_image() {
+                        self.toast("Tidak ada gambar di titik itu".into(), false);
+                    }
+                }
                 Reply::Lifted(image) => {
                     if let Some(placement) = &mut self.placement {
                         placement.preview(ctx, image);
@@ -1633,7 +1641,7 @@ impl Viewer {
                     self.text_marks_pill(ui, area);
                     self.markup_bar(ui, area);
                     self.placement_pill(ui, area);
-                    self.text_edit_box(ui.ctx(), self.canvas_rect);
+                    self.text_edit_overlays(ui.ctx(), self.canvas_rect);
                 }
                 self.tool_pill(ui, area);
                 self.brush_bar(ui, area);
