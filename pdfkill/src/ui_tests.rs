@@ -3125,6 +3125,13 @@ fn image_on_the_page_is_lifted_placed_again_and_deleted() {
     let pdf = viewer_now.project.as_ref().unwrap().pdf.clone();
     let bytes = crate::doc_ops::add_image(&pdf, 0, old, png.get_ref()).unwrap();
     viewer_now.apply_bytes(bytes).unwrap();
+    // Utas pekerja memuat ulang dokumen; tanpa menunggu, Enter bisa datang terlalu cepat.
+    let start = Instant::now();
+    while viewer(&app).sizes.is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(5));
+        app.step();
+    }
     app.run_steps(5);
 
     viewer_mut(&mut app).image_hit = Some((0, old));
@@ -3142,4 +3149,50 @@ fn image_on_the_page_is_lifted_placed_again_and_deleted() {
             .edited_image(0, [10.0, 10.0, 60.0, 40.0], None)
             .is_err()
     );
+}
+
+/// Menu klik kanan baru dan dialog Salin ke lembar.
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_menu_baru() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let shot = |app: &mut App, name: &str| {
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        app.render()
+            .expect("render")
+            .save(folder.join(format!("{name}.png")))
+            .unwrap();
+    };
+    let mut app = app_with(progress_project());
+    app.ctx.set_theme(egui::Theme::Light);
+    click_at(&mut app, 0, [170.0, 360.0], egui::PointerButton::Primary);
+    press(&mut app, Modifiers::COMMAND, Key::A);
+    let line = viewer(&app).project.as_ref().unwrap().progress.data.items[0].clone();
+    let (a, b) = (line.pts[0], line.pts[1]);
+    let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+    click_at(&mut app, 0, middle, egui::PointerButton::Secondary);
+    shot(&mut app, "menu-garis");
+    click(&mut app, "Salin ke lembar");
+    shot(&mut app, "dialog-salin");
+
+    let mut app = self::app();
+    app.ctx.set_theme(egui::Theme::Light);
+    press(&mut app, Modifiers::COMMAND, Key::Num2);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(5, 3, image::Rgba([200, 60, 60, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let pdf = viewer(&app).project.as_ref().unwrap().pdf.clone();
+    let bytes =
+        crate::doc_ops::add_image(&pdf, 0, [100.0, 200.0, 300.0, 320.0], png.get_ref()).unwrap();
+    viewer_mut(&mut app).apply_bytes(bytes).unwrap();
+    shot(&mut app, "gambar");
+    click_at(&mut app, 0, [200.0, 260.0], egui::PointerButton::Secondary);
+    shot(&mut app, "menu-gambar");
+    click(&mut app, "Ubah posisi dan ukuran");
+    shot(&mut app, "gambar-diangkat");
 }

@@ -1373,6 +1373,7 @@ impl Viewer {
             };
             note(ui, text.into());
         }
+        ui.spacing_mut().item_spacing.y = tokens::SPACE_2;
         let (rename, remove) =
             dialog::pair_plain(ui, ("Beri nama", chosen > 0), ("Hapus penanda", chosen > 0));
         let (export, print) = dialog::pair(ui, ("Rekap Excel", !empty), ("Ekspor PDF", !empty));

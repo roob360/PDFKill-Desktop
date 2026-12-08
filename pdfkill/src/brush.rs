@@ -635,6 +635,8 @@ impl Viewer {
                             );
                         }
                     });
+                    // Tinggi baris ditetapkan di depan agar isian dan tombol satu sumbu.
+                    ui.spacing_mut().interact_size.y = tokens::CONTROL_MD;
                     ui.horizontal(|ui| {
                         ui.add_space(30.0);
                         let shown = state.date.as_deref().map(field_date).unwrap_or_default();
@@ -654,7 +656,9 @@ impl Viewer {
                             egui::TextEdit::singleline(&mut text)
                                 .id(egui::Id::unique(("tanggal-tahap", &stage.id)))
                                 .hint_text(hint)
-                                .desired_width(96.0),
+                                .desired_width(96.0)
+                                .min_size(vec2(0.0, tokens::CONTROL_MD))
+                                .align(egui::Align2::LEFT_CENTER),
                         );
                         if field.has_focus() || field.changed() {
                             self.marks.edit = Some((stage.id.clone(), text.clone()));
