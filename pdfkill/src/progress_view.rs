@@ -519,11 +519,22 @@ impl Viewer {
                 if !add && !self.marks.selected.contains(&id) {
                     self.marks.selected.clear();
                 }
-                self.marks.toggle(id);
+                // Anggota kelompok ikut terpilih atau terlepas bersama.
+                let on = !self.marks.selected.contains(&id);
+                for member in self.members_of(id) {
+                    if on != self.marks.selected.contains(&member) {
+                        self.marks.toggle(member);
+                    }
+                }
             }
             None if !add => self.marks.selected.clear(),
             None => {}
         }
+    }
+
+    fn members_of(&self, id: u64) -> Vec<u64> {
+        let project = self.project.as_ref();
+        project.map_or_else(|| vec![id], |p| p.progress.members(id))
     }
 
     /// Seret titik atau seluruh penanda terpilih. `true` bila seretan dipakai di sini.
@@ -655,7 +666,8 @@ impl Viewer {
             if !ui.input(|i| i.modifiers.shift) {
                 self.marks.selected.clear();
             }
-            self.marks.selected.extend(inside);
+            let whole: Vec<u64> = inside.iter().flat_map(|&id| self.members_of(id)).collect();
+            self.marks.selected.extend(whole);
         }
         true
     }

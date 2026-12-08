@@ -539,6 +539,16 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        id: "progress.group",
+        help: "Kelompokkan penanda satu lembar agar terpilih bersama",
+        params: &[IDS],
+    },
+    Command {
+        id: "progress.ungroup",
+        help: "Bongkar kelompok yang memuat salah satu penanda itu",
+        params: &[IDS],
+    },
+    Command {
         id: "progress.cut",
         help: "Potong penanda garis di titik terdekat menjadi dua elemen bertahap sama",
         params: &[
@@ -1609,6 +1619,15 @@ impl Viewer {
                 if !changed {
                     return Err("Tidak berubah: hanya garis dan area, indeks harus sah, dan titik tidak boleh kurang dari syarat bentuknya".into());
                 }
+                Ok(json!({ "changed": true }))
+            }
+            "progress.group" => {
+                let ids: Vec<u64> = params.list("ids")?;
+                Ok(json!({ "grouped": self.group_marks(&ids)? }))
+            }
+            "progress.ungroup" => {
+                let ids: Vec<u64> = params.list("ids")?;
+                self.ungroup_marks(&ids)?;
                 Ok(json!({ "changed": true }))
             }
             "progress.cut" => {

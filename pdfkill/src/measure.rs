@@ -1421,6 +1421,11 @@ impl Viewer {
             let shift = ctx.input(|i| i.modifiers.shift);
             if pressed(Key::A) && self.mode == Mode::Engineering && self.tab == PanelTab::Progress {
                 self.select_marks(shift, false);
+            } else if pressed(Key::G)
+                && self.mode == Mode::Engineering
+                && self.tab == PanelTab::Progress
+            {
+                self.group_selected(shift);
             } else if pressed(Key::Z) && !shift {
                 self.undo();
             } else if pressed(Key::Y) || (pressed(Key::Z) && shift) {

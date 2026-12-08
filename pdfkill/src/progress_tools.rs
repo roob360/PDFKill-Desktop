@@ -3,6 +3,7 @@
 
 use eframe::egui;
 use serde_json::{Map, Value};
+use std::collections::BTreeSet;
 
 use crate::dialog::{self, Kind as Button, Size};
 use crate::progress::{Marker, Progress, Shape, point_extra};
@@ -56,7 +57,57 @@ pub fn offset(points: &[Point], d: f64) -> Vec<Point> {
 /// Ujung dua garis dianggap bertemu bila berjarak paling banyak ini (satuan PDF, sekitar 3 mm).
 const JOIN_GAP: f64 = 8.0;
 
+/// Isian `.pkp` penanda kelompok. Aplikasi lama menyimpannya apa adanya.
+const GROUP: &str = "grup";
+
 impl Progress {
+    /// `id` beserta teman sekelompoknya di lembar yang sama.
+    pub fn members(&self, id: u64) -> Vec<u64> {
+        let key = |m: &Marker| Some((m.page, m.extra.get(GROUP)?.as_u64()?));
+        let Some(wanted) = self.marker(id).and_then(key) else {
+            return vec![id];
+        };
+        let items = self.data.items.iter();
+        items
+            .filter(|m| key(m) == Some(wanted))
+            .map(|m| m.id)
+            .collect()
+    }
+
+    /// Satukan `ids` (beserta kelompok lamanya) dalam satu kelompok. Tahap dan hitungan
+    /// tetap per elemen.
+    pub fn group(&mut self, ids: &[u64]) -> Result<usize, String> {
+        let all: BTreeSet<u64> = ids.iter().flat_map(|&id| self.members(id)).collect();
+        let pages: BTreeSet<usize> = all
+            .iter()
+            .filter_map(|&id| Some(self.marker(id)?.page))
+            .collect();
+        if all.iter().any(|&id| self.marker(id).is_none()) {
+            return Err("Ada penanda yang tidak ditemukan".into());
+        }
+        if all.len() < 2 || pages.len() != 1 {
+            return Err("Pilih minimal dua elemen di lembar yang sama".into());
+        }
+        let key = self.data.next_id;
+        self.data.next_id += 1;
+        self.change("kelompokkan", |data| {
+            for m in data.items.iter_mut().filter(|m| all.contains(&m.id)) {
+                m.extra.insert(GROUP.into(), key.into());
+            }
+        });
+        Ok(all.len())
+    }
+
+    /// Bongkar semua kelompok yang memuat salah satu dari `ids`.
+    pub fn ungroup(&mut self, ids: &[u64]) -> bool {
+        let all: BTreeSet<u64> = ids.iter().flat_map(|&id| self.members(id)).collect();
+        self.change("pisahkan kelompok", |data| {
+            for m in data.items.iter_mut().filter(|m| all.contains(&m.id)) {
+                m.extra.remove(GROUP);
+            }
+        })
+    }
+
     /// Sisipkan titik di urutan `index`. Hanya garis dan area.
     pub fn insert_point(&mut self, id: u64, index: usize, at: Point) -> bool {
         self.change("tambah titik penanda", |data| {
@@ -456,6 +507,32 @@ impl Viewer {
         Ok(made)
     }
 
+    pub(crate) fn group_marks(&mut self, ids: &[u64]) -> Result<usize, String> {
+        let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+        project.progress.group(ids)
+    }
+
+    pub(crate) fn ungroup_marks(&mut self, ids: &[u64]) -> Result<(), String> {
+        let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+        match project.progress.ungroup(ids) {
+            true => Ok(()),
+            false => Err("Elemen itu tidak dalam kelompok".into()),
+        }
+    }
+
+    /// Ctrl+G dan Ctrl+Shift+G, juga baris menu klik kanan.
+    pub(crate) fn group_selected(&mut self, split: bool) {
+        let ids: Vec<u64> = self.marks.selected.iter().copied().collect();
+        let result = match split {
+            false => self.group_marks(&ids).map(|_| "Elemen dikelompokkan"),
+            true => self.ungroup_marks(&ids).map(|()| "Kelompok dipisahkan"),
+        };
+        match result {
+            Ok(done) => self.toast(done.into(), true),
+            Err(error) => self.toast(error, false),
+        }
+    }
+
     pub(crate) fn join_marks(&mut self, ids: &[u64]) -> Result<u64, String> {
         let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
         let id = project.progress.join(ids)?;
@@ -690,5 +767,35 @@ mod vertex_tests {
         assert!(!p.insert_point(id, 9, [0.0, 0.0]));
         p.undo();
         assert_eq!(p.marker(id).unwrap().pts.len(), 4);
+    }
+}
+
+#[cfg(test)]
+mod group_tests {
+    use crate::progress::{Progress, Shape};
+
+    #[test]
+    fn groups_stay_on_one_sheet() {
+        let mut p = Progress::default();
+        let mut add = |page| {
+            p.add(
+                page,
+                Shape::Point,
+                vec![[1.0, 1.0]],
+                Default::default(),
+                None,
+            )
+            .unwrap()
+        };
+        let (a, b, c, other) = (add(0), add(0), add(0), add(1));
+        assert!(p.group(&[a]).is_err());
+        assert!(p.group(&[a, other]).is_err());
+        assert_eq!(p.group(&[a, b]), Ok(2));
+        // Menambah anggota membawa seluruh kelompok lama.
+        assert_eq!(p.group(&[b, c]), Ok(3));
+        assert_eq!(p.members(a), [a, b, c]);
+        assert!(p.ungroup(&[c]));
+        assert_eq!(p.members(a), [a]);
+        assert!(!p.ungroup(&[a]));
     }
 }

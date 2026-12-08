@@ -288,14 +288,38 @@ impl Viewer {
         if lines.len() > 1 {
             rows.push(Row::Item(Icon::Merge, "Gabung garis", "", None));
         }
+        let selected: Vec<u64> = self.marks.selected.iter().copied().collect();
+        let grouped = selected
+            .iter()
+            .any(|&id| project.progress.members(id).len() > 1);
+        // Sudah persis satu kelompok: tidak ada yang perlu digabungkan lagi.
+        let one_group = selected
+            .first()
+            .is_some_and(|&id| project.progress.members(id).len() == selected.len());
+        if selected.len() > 1 && !one_group {
+            rows.push(Row::Item(Icon::Layers, "Kelompokkan", "Ctrl G", None));
+        }
+        if grouped {
+            rows.push(Row::Item(
+                Icon::SplitTag,
+                "Pisahkan kelompok",
+                "Ctrl Shift G",
+                None,
+            ));
+        }
         let mut pick = None;
         response.context_menu(|ui| {
             pick = pick_row(ui, &rows);
         });
         let Some(row) = pick else { return };
-        let result = match (row, cut) {
-            (0, _) => return self.open_copy_marks(),
-            (1, Some((id, at))) => self.cut_mark(id, at).map(|_| "Garis dipotong"),
+        let Some(&Row::Item(_, label, ..)) = rows.get(row) else {
+            return;
+        };
+        let result = match (label, cut) {
+            ("Salin ke lembar", _) => return self.open_copy_marks(),
+            ("Kelompokkan", _) => return self.group_selected(false),
+            ("Pisahkan kelompok", _) => return self.group_selected(true),
+            ("Potong di sini", Some((id, at))) => self.cut_mark(id, at).map(|_| "Garis dipotong"),
             _ => self.join_marks(&lines).map(|_| "Garis digabung"),
         };
         match result {
