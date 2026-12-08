@@ -2,6 +2,8 @@
 //! `PDFKill/src/pdf/vectorize.js` (tanpa garis miring/Hough). Keluaran dalam piksel; pemanggil
 //! membaginya dengan skala render agar menjadi titik halaman.
 //!
+//! Garis yang miring sedikit (pindaian) diikuti miringnya, dan ujung di persimpangan disatukan.
+//!
 //! Alur: binarisasi adaptif (rata-rata lokal lewat citra integral), hapus kotak teks, telusuri
 //! lari piksel gelap per baris (celah kecil dijembatani), gabung lari yang bertumpuk menjadi pita,
 //! pita setipis garis menjadi satu ruas di garis tengahnya, sambung ruas segaris. Dikerjakan
@@ -98,20 +100,68 @@ fn transpose(bin: &[u8], w: usize, h: usize) -> Vec<u8> {
     t
 }
 
+/// Pindaian yang miring sampai sekitar 3 derajat masih dikenali sebagai garis.
+const MAX_SLOPE: f64 = 0.05;
+
+/// Jumlah-jumlah piksel tinta untuk mencocokkan garis (kuadrat terkecil).
+#[derive(Clone, Copy, Default)]
+struct Moments {
+    n: f64,
+    x: f64,
+    y: f64,
+    xx: f64,
+    xy: f64,
+}
+
+impl Moments {
+    fn run(s: usize, e: usize, y: usize) -> Self {
+        let (n, y) = ((e - s + 1) as f64, y as f64);
+        let x = (s + e) as f64 / 2.0;
+        Self {
+            n,
+            x: n * x,
+            y: n * y,
+            xx: n * x * x + n * (n * n - 1.0) / 12.0,
+            xy: n * x * y,
+        }
+    }
+
+    fn add(&mut self, o: Moments) {
+        self.n += o.n;
+        self.x += o.x;
+        self.y += o.y;
+        self.xx += o.xx;
+        self.xy += o.xy;
+    }
+
+    fn slope(&self) -> f64 {
+        let var = self.xx - self.x * self.x / self.n;
+        if var <= 0.0 {
+            return 0.0;
+        }
+        ((self.xy - self.x * self.y / self.n) / var).clamp(-MAX_SLOPE, MAX_SLOPE)
+    }
+
+    /// Garis tengah pada kolom `x`.
+    fn at(&self, x: f64) -> f64 {
+        self.y / self.n + self.slope() * (x - self.x / self.n)
+    }
+}
+
+#[derive(Clone, Copy)]
 struct Band {
     x0: usize,
     x1: usize,
-    y: f64,
+    m: Moments,
 }
 
 struct Open {
-    x0: usize,
-    x1: usize,
+    band: Band,
     y0: usize,
     y1: usize,
 }
 
-/// Pita mendatar: garis tengah (y di pusat piksel) tiap pita setipis garis.
+/// Pita mendatar setipis garis; boleh sedikit miring.
 fn horizontal_bands(
     bin: &[u8],
     w: usize,
@@ -121,13 +171,12 @@ fn horizontal_bands(
 ) -> Result<Vec<Band>, String> {
     let mut out = Vec::new();
     let mut open: Vec<Open> = Vec::new();
+    // Tebal dihitung dari luas tinta, bukan tinggi pita: anak tangga garis miring tetap garis.
     let close = |b: &Open, out: &mut Vec<Band>| {
-        if b.y1 - b.y0 < p.max_thick {
-            out.push(Band {
-                x0: b.x0,
-                x1: b.x1,
-                y: (b.y0 + b.y1) as f64 / 2.0 + 0.5,
-            });
+        let len = (b.band.x1 - b.band.x0 + 1) as f64;
+        let thick = p.max_thick as f64;
+        if b.band.m.n / len <= thick && ((b.y1 - b.y0) as f64) < thick + MAX_SLOPE * len {
+            out.push(b.band);
         }
     };
     for y in 0..h {
@@ -166,32 +215,37 @@ fn horizontal_bands(
         }
         let mut next: Vec<Open> = Vec::new();
         let mut used = vec![false; open.len()];
-        let mut carried: Vec<(usize, Open)> = Vec::new();
+        let mut carried: Vec<Open> = Vec::new();
         for (s, e) in runs {
             let hit = open.iter().enumerate().position(|(j, b)| {
                 if used[j] {
                     return false;
                 }
-                let ov = e.min(b.x1) as i64 - s.max(b.x0) as i64 + 1;
-                ov as f64 >= 0.5 * ((e - s + 1).min(b.x1 - b.x0 + 1)) as f64
+                // Dibanding yang lebih panjang: baris arsiran di samping garis tidak ikut tersambung.
+                let (x0, x1) = (b.band.x0, b.band.x1);
+                let ov = e.min(x1) as i64 - s.max(x0) as i64 + 1;
+                ov as f64 >= 0.5 * ((e - s + 1).max(x1 - x0 + 1)) as f64
             });
+            let run = Band {
+                x0: s,
+                x1: e,
+                m: Moments::run(s, e, y),
+            };
             match hit {
                 Some(j) => {
                     used[j] = true;
-                    let b = &open[j];
-                    carried.push((
-                        j,
-                        Open {
-                            x0: b.x0.min(s),
-                            x1: b.x1.max(e),
-                            y0: b.y0,
-                            y1: y,
-                        },
-                    ));
+                    let mut band = open[j].band;
+                    band.x0 = band.x0.min(s);
+                    band.x1 = band.x1.max(e);
+                    band.m.add(run.m);
+                    carried.push(Open {
+                        band,
+                        y0: open[j].y0,
+                        y1: y,
+                    });
                 }
                 None => next.push(Open {
-                    x0: s,
-                    x1: e,
+                    band: run,
                     y0: y,
                     y1: y,
                 }),
@@ -202,7 +256,7 @@ fn horizontal_bands(
                 close(b, &mut out);
             }
         }
-        next.extend(carried.into_iter().map(|(_, b)| b));
+        next.extend(carried);
         open = next;
     }
     for b in &open {
@@ -211,40 +265,80 @@ fn horizontal_bands(
     Ok(out)
 }
 
-struct Line {
-    x0: usize,
-    x1: usize,
-    y: f64,
-    last_y: f64,
-    len: f64,
-}
-
 /// Sambung pita yang segaris dan berdekatan (selisih y paling jauh `join`, celah x paling jauh `gap`).
-fn merge_collinear(mut bands: Vec<Band>, p: &Params) -> Vec<Line> {
+fn merge_collinear(mut bands: Vec<Band>, p: &Params) -> Vec<Band> {
     bands.sort_by_key(|b| b.x0);
-    let mut lines: Vec<Line> = Vec::new();
+    let mut lines: Vec<Band> = Vec::new();
     for b in bands {
-        let len_b = (b.x1 - b.x0 + 1) as f64;
+        let x = b.x0 as f64;
         let found = lines.iter_mut().find(|l| {
-            (l.last_y - b.y).abs() <= p.join as f64 && b.x0 as i64 - l.x1 as i64 <= p.gap as i64
+            b.x0 as i64 - l.x1 as i64 <= p.gap as i64
+                && (l.m.at(x.min(l.x1 as f64)) - b.m.at(x)).abs() <= p.join as f64
         });
         match found {
-            Some(m) => {
-                m.y = (m.y * m.len + b.y * len_b) / (m.len + len_b);
-                m.len += len_b;
-                m.last_y = b.y;
-                m.x1 = m.x1.max(b.x1);
+            Some(l) => {
+                l.m.add(b.m);
+                l.x1 = l.x1.max(b.x1);
             }
-            None => lines.push(Line {
-                x0: b.x0,
-                x1: b.x1,
-                y: b.y,
-                last_y: b.y,
-                len: len_b,
-            }),
+            None => lines.push(b),
         }
     }
     lines
+}
+
+/// Ruas `[x1, y1, x2, y2]` di garis tengah; kemiringan di bawah satu piksel diluruskan.
+fn segment(l: &Band) -> [f32; 4] {
+    let (a, b) = (l.x0 as f64, (l.x1 + 1) as f64);
+    let (mut ya, mut yb) = (l.m.at(a), l.m.at(l.x1 as f64));
+    if (yb - ya).abs() < 0.75 {
+        ya = l.m.y / l.m.n;
+        yb = ya;
+    }
+    [a as f32, ya as f32 + 0.5, b as f32, yb as f32 + 0.5]
+}
+
+/// Perpotongan garis yang memuat dua ruas.
+fn crossing(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 2]> {
+    let (r, s) = ([a[2] - a[0], a[3] - a[1]], [b[2] - b[0], b[3] - b[1]]);
+    let den = r[0] * s[1] - r[1] * s[0];
+    (den.abs() > 1e-3).then(|| {
+        let t = ((b[0] - a[0]) * s[1] - (b[1] - a[1]) * s[0]) / den;
+        [a[0] + r[0] * t, a[1] + r[1] * t]
+    })
+}
+
+/// Ujung ruas yang berhenti di dekat garis tegak lurusnya ditarik tepat ke titik potongnya,
+/// agar sudut punya satu titik snap dan Ruangan tidak bocor. `axis` 0: `lines` mendatar.
+fn join_ends(lines: &mut [[f32; 4]], others: &[[f32; 4]], axis: usize, tol: f32) {
+    let cross = 1 - axis;
+    let low = |o: &[f32; 4]| o[axis].min(o[axis + 2]);
+    let mut sorted: Vec<&[f32; 4]> = others.iter().collect();
+    sorted.sort_by(|a, b| low(a).total_cmp(&low(b)));
+    let widest = others
+        .iter()
+        .map(|o| (o[axis + 2] - o[axis]).abs())
+        .fold(0.0, f32::max);
+    for line in lines {
+        let original = *line;
+        for end in [0, 2] {
+            let p = [original[end], original[end + 1]];
+            let from = sorted.partition_point(|o| low(o) < p[axis] - tol - widest);
+            let near = sorted[from..]
+                .iter()
+                .take_while(|o| low(o) <= p[axis] + tol)
+                .filter_map(|o| {
+                    let q = crossing(original, **o)?;
+                    let inside = q[cross] >= o[cross] - tol && q[cross] <= o[cross + 2] + tol;
+                    let d = (q[0] - p[0]).hypot(q[1] - p[1]);
+                    (inside && d <= tol).then_some((d, q))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, q)) = near {
+                line[end] = q[0];
+                line[end + 1] = q[1];
+            }
+        }
+    }
 }
 
 /// Vektorkan gambar keabuan; `boxes` (piksel) dikecualikan, mis. kotak teks.
@@ -261,8 +355,8 @@ pub fn vectorize(
     }
     let mut bin = binarize(gray, w, h, p);
     mask_boxes(&mut bin, w, h, boxes);
-    let keep = |l: &Line| l.x1 - l.x0 + 1 >= p.min_len;
-    let horiz: Vec<Line> = merge_collinear(
+    let keep = |l: &Band| l.x1 - l.x0 + 1 >= p.min_len;
+    let horiz: Vec<Band> = merge_collinear(
         horizontal_bands(&bin, w, h, p, &mut |f| keep_going(f * 0.5))?,
         p,
     )
@@ -270,20 +364,25 @@ pub fn vectorize(
     .filter(keep)
     .collect();
     let tb = transpose(&bin, w, h);
-    let vert: Vec<Line> = merge_collinear(
+    let vert: Vec<Band> = merge_collinear(
         horizontal_bands(&tb, h, w, p, &mut |f| keep_going(0.5 + f * 0.5))?,
         p,
     )
     .into_iter()
     .filter(keep)
     .collect();
-    let mut segs = Vec::with_capacity(horiz.len() + vert.len());
-    for l in &horiz {
-        segs.push([l.x0 as f32, l.y as f32, (l.x1 + 1) as f32, l.y as f32]);
-    }
-    for l in &vert {
-        segs.push([l.y as f32, l.x0 as f32, l.y as f32, (l.x1 + 1) as f32]);
-    }
+    let mut flat: Vec<[f32; 4]> = horiz.iter().map(segment).collect();
+    let mut upright: Vec<[f32; 4]> = vert
+        .iter()
+        .map(segment)
+        .map(|[a, b, c, d]| [b, a, d, c])
+        .collect();
+    let tol = p.max_thick as f32;
+    let before = flat.clone();
+    join_ends(&mut flat, &upright, 0, tol);
+    join_ends(&mut upright, &before, 1, tol);
+    let mut segs = flat;
+    segs.extend(upright);
     Ok(Found {
         segs,
         horizontal: horiz.len(),
@@ -328,6 +427,70 @@ mod tests {
         assert!(
             (top[0] - 50.0).abs() <= 2.0 && (top[2] - 250.0).abs() <= 2.0,
             "{top:?}"
+        );
+    }
+
+    /// Pindaian miring sekitar 1,5 derajat: tiap garis tetap satu ruas mengikuti miringnya,
+    /// dan sudutnya satu titik.
+    #[test]
+    fn skewed_lines_survive_and_meet_at_one_corner() {
+        let (w, h) = (500usize, 400usize);
+        let mut gray = vec![255u8; w * h];
+        let slope = 0.026;
+        for x in 60..420 {
+            let y = (60.0 + slope * (x - 60) as f64).round() as usize;
+            gray[y * w + x] = 0;
+            gray[(y + 1) * w + x] = 0;
+        }
+        for y in 60..340 {
+            let x = (60.0 - slope * (y - 60) as f64).round() as usize;
+            gray[y * w + x] = 0;
+            gray[y * w + x + 1] = 0;
+        }
+        let p = Params::for_scale(3.0, 0.18);
+        let found = vectorize(&gray, w, h, &p, &[], |_| true).unwrap();
+        assert_eq!(
+            (found.horizontal, found.vertical),
+            (1, 1),
+            "{:?}",
+            found.segs
+        );
+        let [top, left] = [found.segs[0], found.segs[1]];
+        assert!(
+            (top[3] - top[1] - 360.0 * slope as f32).abs() < 2.0,
+            "{top:?}"
+        );
+        assert_eq!([top[0], top[1]], [left[0], left[1]], "sudut satu titik");
+        assert!(
+            (top[0] - 61.0).abs() < 2.0 && (top[1] - 61.0).abs() < 2.0,
+            "{top:?}"
+        );
+    }
+
+    /// Garis panjang yang menempel arsiran tidak ikut dibuang bersama arsirannya.
+    #[test]
+    fn line_along_a_hatched_block_is_kept() {
+        let (w, h) = (300usize, 100usize);
+        let mut gray = vec![255u8; w * h];
+        for x in 20..280 {
+            gray[30 * w + x] = 0;
+        }
+        for y in 31..70 {
+            for x in 120..160 {
+                if (x + y) % 4 < 2 {
+                    gray[y * w + x] = 0;
+                }
+            }
+        }
+        let p = Params::for_scale(3.0, 0.18);
+        let found = vectorize(&gray, w, h, &p, &[], |_| true).unwrap();
+        assert!(
+            found
+                .segs
+                .iter()
+                .any(|s| s[2] - s[0] > 250.0 && (s[1] - 30.5).abs() < 1.0),
+            "{:?}",
+            found.segs
         );
     }
 
