@@ -180,7 +180,12 @@ const EDIT: &[Row] = &[
 
 impl Viewer {
     /// Menu hanya muncul bila tidak ada alat gambar yang sedang dipakai.
-    pub(crate) fn canvas_menu(&mut self, ctx: &egui::Context, response: &egui::Response) {
+    pub(crate) fn canvas_menu(
+        &mut self,
+        ctx: &egui::Context,
+        response: &egui::Response,
+        view: &crate::measure::Projection,
+    ) {
         let idle =
             self.markup_state.tool.is_none() && !self.measuring() && self.drag_tool.is_none();
         let entries = match self.mode {
@@ -190,7 +195,7 @@ impl Viewer {
                 let idle = idle && !self.dialogs.any_open() && self.app_form.is_none();
                 if self.tab == crate::viewer::PanelTab::Progress {
                     if idle {
-                        self.empty_engineering_menu(ctx, response, PROGRESS_EMPTY);
+                        self.progress_menu(ctx, response, view);
                     }
                 } else {
                     self.measure_menu(ctx, response);
@@ -235,6 +240,66 @@ impl Viewer {
         });
         if let Some(action) = chosen {
             self.run(ctx, action);
+        }
+    }
+
+    /// Klik kanan di Progres: pada garis ada Potong di sini; dua garis terpilih atau lebih
+    /// ada Gabung garis; selebihnya menu biasa.
+    fn progress_menu(
+        &mut self,
+        ctx: &egui::Context,
+        response: &egui::Response,
+        view: &crate::measure::Projection,
+    ) {
+        if response.secondary_clicked()
+            && let Some(at) = response.interact_pointer_pos()
+        {
+            self.marks.menu_at = None;
+            if let Some(id) = self.marker_at(view, at) {
+                if !self.marks.selected.contains(&id) {
+                    self.marks.selected = [id].into_iter().collect();
+                }
+                self.marks.menu_at = self.locate(view, at).map(|(_, p)| (id, p));
+            }
+        }
+        let Some(project) = &self.project else { return };
+        let is_line = |id: &u64| {
+            project
+                .progress
+                .marker(*id)
+                .is_some_and(|m| m.shape == crate::progress::Shape::Line)
+        };
+        let cut = self.marks.menu_at.filter(|(id, _)| is_line(id));
+        let lines: Vec<u64> = self
+            .marks
+            .selected
+            .iter()
+            .copied()
+            .filter(|id| is_line(id))
+            .collect();
+        let mut rows = Vec::new();
+        if cut.is_some() {
+            rows.push(Row::Item(Icon::SplitTag, "Potong di sini", "", None));
+        }
+        if self.marks.menu_at.is_some() && lines.len() > 1 {
+            rows.push(Row::Item(Icon::Merge, "Gabung garis", "", None));
+        }
+        if rows.is_empty() {
+            self.empty_engineering_menu(ctx, response, PROGRESS_EMPTY);
+            return;
+        }
+        let mut pick = None;
+        response.context_menu(|ui| {
+            pick = pick_row(ui, &rows);
+        });
+        let Some(row) = pick else { return };
+        let result = match (row, cut) {
+            (0, Some((id, at))) => self.cut_mark(id, at).map(|_| "Garis dipotong"),
+            _ => self.join_marks(&lines).map(|_| "Garis digabung"),
+        };
+        match result {
+            Ok(done) => self.toast(done.into(), true),
+            Err(error) => self.toast(error, false),
         }
     }
 

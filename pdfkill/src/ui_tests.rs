@@ -3040,3 +3040,30 @@ fn foto_rilis() {
     let mut app = engineering();
     shot(&mut app, "spanduk-skala");
 }
+
+#[test]
+fn right_click_cuts_a_progress_line_then_joins_it_back() {
+    let mut app = app_with(progress_project());
+    let progress = &viewer(&app).project.as_ref().unwrap().progress;
+    let count = progress.data.items.len();
+    let line = progress
+        .data
+        .items
+        .iter()
+        .find(|m| m.shape == crate::progress::Shape::Line)
+        .expect("contoh punya garis");
+    let (a, b) = (line.pts[0], line.pts[1]);
+    let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+    click_at(&mut app, 0, middle, egui::PointerButton::Secondary);
+    app.run_steps(3);
+    click(&mut app, "Potong di sini");
+    let items = &viewer(&app).project.as_ref().unwrap().progress.data.items;
+    assert_eq!(items.len(), count + 1);
+
+    let ids: Vec<u64> = viewer(&app).marks.selected.iter().copied().collect();
+    viewer_mut(&mut app)
+        .execute("progress.join", &serde_json::json!({ "ids": ids }))
+        .unwrap();
+    let items = &viewer(&app).project.as_ref().unwrap().progress.data.items;
+    assert_eq!(items.len(), count);
+}

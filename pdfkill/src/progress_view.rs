@@ -85,6 +85,8 @@ pub struct ProgressView {
     pub legend_areas: std::cell::RefCell<Vec<(usize, Rect)>>,
     /// (halaman, titik pegang di legenda, letak sekarang)
     pub legend_drag: Option<(usize, Vec2, Point)>,
+    /// Penanda dan titik halaman yang diklik kanan.
+    pub menu_at: Option<(u64, Point)>,
     /// Titik awal kotak pilih (Shift + seret), dalam titik layar.
     pub box_from: Option<Pos2>,
 }
@@ -114,6 +116,7 @@ impl Default for ProgressView {
             start: "1".into(),
             legend_areas: Default::default(),
             legend_drag: None,
+            menu_at: None,
             box_from: None,
         }
     }

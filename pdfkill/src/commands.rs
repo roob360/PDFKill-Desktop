@@ -495,6 +495,19 @@ pub const COMMANDS: &[Command] = &[
         params: &[PAGE],
     },
     Command {
+        id: "progress.cut",
+        help: "Potong penanda garis di titik terdekat menjadi dua elemen bertahap sama",
+        params: &[
+            ("id", "integer", true, "Id penanda garis"),
+            ("point", "array", true, "[x, y] satuan PDF"),
+        ],
+    },
+    Command {
+        id: "progress.join",
+        help: "Gabung garis yang ujungnya bertemu dan tahapnya sama menjadi satu elemen",
+        params: &[IDS],
+    },
+    Command {
         id: "progress.split",
         help: "Pecah penanda garis menjadi dua sisi sejajar",
         params: &[IDS, ("distance", "number", true, "Jarak antar sisi, meter")],
@@ -1528,6 +1541,15 @@ impl Viewer {
             "progress.from_count" => {
                 let page = self.page_param(&params)?;
                 Ok(json!({ "added": self.marks_from_count(page) }))
+            }
+            "progress.cut" => {
+                let id: u64 = params.list("id")?;
+                let point: Point = params.list("point")?;
+                Ok(json!({ "created": self.cut_mark(id, point)? }))
+            }
+            "progress.join" => {
+                let ids: Vec<u64> = params.list("ids")?;
+                Ok(json!({ "id": self.join_marks(&ids)? }))
             }
             "progress.split" => {
                 let ids: Vec<u64> = params.list("ids")?;

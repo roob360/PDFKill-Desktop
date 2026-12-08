@@ -1249,7 +1249,7 @@ impl Viewer {
         }
         self.input(ui, &response, view);
         self.probe_image(ui.ctx(), &response, &before);
-        self.canvas_menu(ui.ctx(), &response);
+        self.canvas_menu(ui.ctx(), &response, &before);
 
         let painter = ui.painter_at(view);
         painter.rect_filled(view, 0.0, color(palette(ui.ctx()).canvas));

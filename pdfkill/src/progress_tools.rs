@@ -53,7 +53,139 @@ pub fn offset(points: &[Point], d: f64) -> Vec<Point> {
         .collect()
 }
 
+/// Ujung dua garis dianggap bertemu bila berjarak paling banyak ini (satuan PDF, sekitar 3 mm).
+const JOIN_GAP: f64 = 8.0;
+
 impl Progress {
+    /// Potong garis di titiknya yang terdekat dari `at`; kedua potongan mewarisi tahap,
+    /// tanggal, dan tebal. `None` bila bukan garis atau potongannya di ujung.
+    pub fn cut(&mut self, id: u64, at: Point) -> Option<[u64; 2]> {
+        let m = self.marker(id).filter(|m| m.shape == Shape::Line)?.clone();
+        let (index, on) = m
+            .pts
+            .windows(2)
+            .enumerate()
+            .map(|(i, w)| {
+                let d = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
+                let length = d[0] * d[0] + d[1] * d[1];
+                let t = if length > 0.0 {
+                    (((at[0] - w[0][0]) * d[0] + (at[1] - w[0][1]) * d[1]) / length).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                (i, [w[0][0] + t * d[0], w[0][1] + t * d[1]])
+            })
+            .min_by(|a, b| distance(a.1, at).total_cmp(&distance(b.1, at)))?;
+        if distance(on, m.pts[0]) < 0.5 || distance(on, m.pts[m.pts.len() - 1]) < 0.5 {
+            return None;
+        }
+        let mut head = m.pts[..=index].to_vec();
+        if distance(head[index], on) > 1e-6 {
+            head.push(on);
+        }
+        let mut tail = vec![on];
+        tail.extend(
+            m.pts[index + 1..]
+                .iter()
+                .copied()
+                .filter(|&p| distance(p, on) > 1e-6),
+        );
+        let ids = [self.data.next_id, self.data.next_id + 1];
+        self.data.next_id += 2;
+        let pieces: Vec<Marker> = [head, tail]
+            .into_iter()
+            .zip(ids)
+            .enumerate()
+            .map(|(n, (pts, new))| {
+                let mut piece = m.clone();
+                piece.id = new;
+                piece.pts = pts;
+                piece.label = m
+                    .label
+                    .as_ref()
+                    .filter(|l| !l.is_empty())
+                    .map(|l| format!("{l} {}", n + 1));
+                piece
+            })
+            .collect();
+        self.change("potong garis", |data| {
+            if let Some(place) = data.items.iter().position(|x| x.id == id) {
+                data.items.splice(place..=place, pieces);
+            }
+        });
+        Some(ids)
+    }
+
+    /// Sambung garis-garis `ids` ujung ke ujung menjadi satu (memakai id, nama, dan tebal
+    /// garis pertama). Ditolak bila beda lembar, tahap, atau ujungnya tidak bertemu, agar
+    /// tidak ada data hilang atau panjang tambahan yang tidak digambar.
+    pub fn join(&mut self, ids: &[u64]) -> Result<u64, String> {
+        let mut lines: Vec<Marker> = self
+            .data
+            .items
+            .iter()
+            .filter(|m| ids.contains(&m.id) && m.shape == Shape::Line && m.pts.len() > 1)
+            .cloned()
+            .collect();
+        if lines.len() < 2 {
+            return Err("Pilih dua garis atau lebih".into());
+        }
+        let first = lines.remove(0);
+        if lines.iter().any(|m| m.page != first.page) {
+            return Err("Garisnya harus di lembar yang sama".into());
+        }
+        if lines
+            .iter()
+            .any(|m| m.st != first.st || m.date != first.date)
+        {
+            return Err("Tahap atau tanggalnya berbeda; samakan dulu".into());
+        }
+        let gone: Vec<u64> = lines.iter().map(|m| m.id).collect();
+        let mut chain = first.pts.clone();
+        while !lines.is_empty() {
+            let (head, tail) = (chain[0], chain[chain.len() - 1]);
+            // (jarak, garis ke berapa, di ujung belakang rantai, dibalik)
+            let (gap, i, at_tail, flip) = lines
+                .iter()
+                .enumerate()
+                .flat_map(|(i, m)| {
+                    let (a, b) = (m.pts[0], m.pts[m.pts.len() - 1]);
+                    [
+                        (distance(tail, a), i, true, false),
+                        (distance(tail, b), i, true, true),
+                        (distance(head, b), i, false, false),
+                        (distance(head, a), i, false, true),
+                    ]
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .expect("masih ada garis");
+            if gap > JOIN_GAP {
+                return Err("Ujung garisnya belum bertemu".into());
+            }
+            let mut next = lines.remove(i).pts;
+            if flip {
+                next.reverse();
+            }
+            if at_tail {
+                chain.extend(next.into_iter().skip(usize::from(gap < 0.5)));
+            } else {
+                if gap < 0.5 {
+                    next.pop();
+                }
+                next.append(&mut chain);
+                chain = next;
+            }
+        }
+        let id = first.id;
+        self.change("gabung garis", |data| {
+            data.items.retain(|m| !gone.contains(&m.id));
+            if let Some(m) = data.items.iter_mut().find(|m| m.id == id) {
+                m.pts = chain;
+            }
+        });
+        Ok(id)
+    }
+
     /// Elemen titik di tiap tempat yang belum ditempati (satu langkah urungkan).
     pub fn add_points(&mut self, page: usize, at: &[Point], radius: f64) -> Vec<u64> {
         let mut fresh: Vec<Point> = Vec::new();
@@ -248,6 +380,23 @@ impl Viewer {
         Ok(count)
     }
 
+    pub(crate) fn cut_mark(&mut self, id: u64, at: Point) -> Result<[u64; 2], String> {
+        let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+        let made = project
+            .progress
+            .cut(id, at)
+            .ok_or("Potong di tengah garis, bukan di ujung atau pada bentuk lain")?;
+        self.marks.selected = made.into_iter().collect();
+        Ok(made)
+    }
+
+    pub(crate) fn join_marks(&mut self, ids: &[u64]) -> Result<u64, String> {
+        let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+        let id = project.progress.join(ids)?;
+        self.marks.selected = [id].into_iter().collect();
+        Ok(id)
+    }
+
     pub(crate) fn open_split(&mut self) {
         self.progress_form = Some(ProgressForm::Split {
             gap: "0,15 m".into(),
@@ -368,5 +517,39 @@ mod tests {
         p.undo();
         p.undo();
         assert!(p.marker(line).is_some());
+    }
+
+    #[test]
+    fn cut_then_join_gives_back_the_line() {
+        let mut p = Progress::default();
+        let line = p
+            .add(
+                0,
+                Shape::Line,
+                vec![[0., 0.], [10., 0.], [10., 20.]],
+                Default::default(),
+                None,
+            )
+            .unwrap();
+        assert!(p.cut(line, [0., 0.]).is_none(), "di ujung");
+        let [a, b] = p.cut(line, [4., 1.]).unwrap();
+        assert_eq!(p.marker(a).unwrap().pts, [[0., 0.], [4., 0.]]);
+        assert_eq!(p.marker(b).unwrap().pts, [[4., 0.], [10., 0.], [10., 20.]]);
+        assert_eq!(p.join(&[b, a]).unwrap(), a);
+        assert_eq!(
+            p.marker(a).unwrap().pts,
+            [[0., 0.], [4., 0.], [10., 0.], [10., 20.]]
+        );
+        let far = p
+            .add(
+                0,
+                Shape::Line,
+                vec![[100., 0.], [110., 0.]],
+                Default::default(),
+                None,
+            )
+            .unwrap();
+        assert!(p.join(&[a, far]).unwrap_err().contains("belum bertemu"));
+        assert!(p.marker(far).is_some());
     }
 }

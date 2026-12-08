@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::progress::{self, Marker, Progress, Shape, is_iso_date};
+use crate::progress::{self, ColorMode, Marker, Progress, Shape, is_iso_date};
 use crate::takeoff::Takeoff;
 use crate::takeoff_list::{self, View};
 use crate::viewer::Viewer;
@@ -218,6 +218,82 @@ fn plain(name: &str, rows: Vec<Vec<Cell>>, widths: Vec<f64>, filter: String) -> 
     }
 }
 
+/// Progres periode: minggu (Senin sampai `today`) dibanding akhir minggu sebelumnya, per lembar
+/// bertahap, dengan tahap yang bertambah.
+fn weekly(progress: &Progress, pages: &[usize], today: &str) -> Sheet {
+    let monday = ColorMode::Week.group(today);
+    let day = |iso: &str| format!("{}/{}", &iso[8..10], &iso[5..7]);
+    let before_title = format!("Sebelum {}", day(&monday));
+    let after_title = format!("Sampai {}", day(today));
+    let mut rows = vec![head(&[
+        "No",
+        "Halaman",
+        "Pekerjaan",
+        "Elemen",
+        &before_title,
+        &after_title,
+        "Bertambah",
+        "Tahap selesai periode ini",
+    ])];
+    let mut added_texts = Vec::new();
+    for &page in pages {
+        let Some(sheet) = progress.sheet(page) else {
+            continue;
+        };
+        let here: Vec<&Marker> = progress
+            .data
+            .items
+            .iter()
+            .filter(|m| m.page == page)
+            .collect();
+        let average = |keep: &dyn Fn(&str) -> bool| {
+            let sum: f64 = here
+                .iter()
+                .map(|m| {
+                    let mut st = m.st.clone();
+                    st.retain(|_, date| keep(date));
+                    sheet.share(&st)
+                })
+                .sum();
+            sum / here.len().max(1) as f64
+        };
+        let before = average(&|date| date < monday.as_str());
+        let after = average(&|date| date <= today);
+        let added: Vec<String> = sheet
+            .stages
+            .iter()
+            .filter_map(|stage| {
+                let n = here
+                    .iter()
+                    .filter_map(|m| m.st.get(&stage.id))
+                    .filter(|d| d.as_str() >= monday.as_str() && d.as_str() <= today)
+                    .count();
+                (n > 0).then(|| format!("{} {n}", stage.name))
+            })
+            .collect();
+        added_texts.push(added.join(", "));
+        let r = rows.len() + 1;
+        rows.push(vec![
+            number(r - 1, r),
+            Cell::number((page + 1) as f64, Style::No),
+            Cell::text(sheet.work.clone(), Style::Text),
+            int(here.len()),
+            Cell::number(before, Style::Pct),
+            Cell::number(after, Style::Pct),
+            Cell::number(after - before, Style::Pct).formula(format!("F{r}-E{r}")),
+            Cell::text(added.join(", "), Style::Text),
+        ]);
+    }
+    let end = rows.len().max(2);
+    let width = fit(added_texts.iter().map(String::as_str), 28.0, 60.0);
+    plain(
+        "Mingguan",
+        rows,
+        vec![6.0, 10.0, 24.0, 10.0, 16.0, 16.0, 13.0, width],
+        format!("A1:H{end}"),
+    )
+}
+
 pub fn progress_sheets(progress: &Progress) -> Vec<Sheet> {
     let items = &progress.data.items;
     let mut dated: Vec<(&str, &Marker)> = items
@@ -301,7 +377,9 @@ pub fn progress_sheets(progress: &Progress) -> Vec<Sheet> {
     );
 
     // Satu lembar per halaman bertahap yang ada elemennya.
-    let mut used: BTreeSet<String> = ["rekap", "daftar", "ringkasan"].map(str::to_owned).into();
+    let mut used: BTreeSet<String> = ["rekap", "daftar", "ringkasan", "mingguan"]
+        .map(str::to_owned)
+        .into();
     let mut pages: Vec<usize> = progress
         .data
         .sheets
@@ -379,7 +457,9 @@ pub fn progress_sheets(progress: &Progress) -> Vec<Sheet> {
         format!("A1:F{end}"),
     );
 
-    let mut sheets = vec![summary];
+    let staged_pages: Vec<usize> = staged.iter().map(|(_, s)| s.page).collect();
+    let today = crate::project::iso_time(std::time::SystemTime::now());
+    let mut sheets = vec![summary, weekly(progress, &staged_pages, &today[..10])];
     sheets.extend(staged.into_iter().map(|(sheet, _)| sheet));
     sheets.extend([recap, list]);
     sheets
@@ -702,6 +782,46 @@ mod tests {
         let again = export_name("denah - Progres 2026-12-07.pdf", "takeoff", "csv");
         assert_eq!(again, format!("denah - Takeoff {today}.csv"));
         assert_eq!(title_of("progres"), "progres");
+    }
+
+    #[test]
+    fn weekly_sheet_counts_only_this_week() {
+        let mut p = Progress::default();
+        let stage = |name: &str| crate::progress::StageInput {
+            id: None,
+            name: name.into(),
+            color: "#e6194b".into(),
+            weight: 1.0,
+        };
+        let sheet = progress::build_sheet("Dinding", &[stage("Bata"), stage("Plester")]).unwrap();
+        p.set_sheet(0, Some(sheet));
+        let ids: Vec<String> = p
+            .sheet(0)
+            .unwrap()
+            .stages
+            .iter()
+            .map(|s| s.id.clone())
+            .collect();
+        let a = p
+            .add(0, Shape::Point, vec![[1.0, 1.0]], Default::default(), None)
+            .unwrap();
+        p.set_date(
+            &[a].into_iter().collect(),
+            Some("2026-12-01"),
+            Some(&ids[0]),
+        )
+        .unwrap();
+        p.set_date(
+            &[a].into_iter().collect(),
+            Some("2026-12-08"),
+            Some(&ids[1]),
+        )
+        .unwrap();
+        let sheet = weekly(&p, &[0], "2026-12-09");
+        let row = &sheet.rows[1];
+        assert_eq!(row[4].v, xlsx::Value::Number(0.5));
+        assert_eq!(row[5].v, xlsx::Value::Number(1.0));
+        assert_eq!(row[7].v, xlsx::Value::Text("Plester 1".into()));
     }
 
     #[test]
