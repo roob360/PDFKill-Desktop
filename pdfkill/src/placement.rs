@@ -22,6 +22,8 @@ pub struct Placement {
     pub rect: [f64; 4],
     /// Lebar dibagi tinggi bila perbandingan dikunci (teks dan gambar).
     pub ratio: Option<f64>,
+    /// Kotak asal gambar halaman yang sedang dipindah; kosong = sisipan baru.
+    moving: Option<[f64; 4]>,
     texture: Option<egui::TextureHandle>,
     drag: Option<Drag>,
 }
@@ -91,8 +93,29 @@ impl Placement {
             page,
             rect,
             ratio,
+            moving: None,
             texture: None,
             drag: None,
+        }
+    }
+
+    /// Penempatan untuk gambar yang sudah ada di halaman.
+    pub fn moving(page: usize, rect: [f64; 4]) -> Self {
+        Self {
+            what: Insert::Image,
+            value: String::new(),
+            page,
+            rect,
+            ratio: Some((rect[2] - rect[0]) / (rect[3] - rect[1]).max(0.01)),
+            moving: Some(rect),
+            texture: None,
+            drag: None,
+        }
+    }
+
+    pub fn preview(&mut self, ctx: &egui::Context, image: egui::ColorImage) {
+        if self.moving.is_some() {
+            self.texture = Some(ctx.load_texture("penempatan", image, Default::default()));
         }
     }
 
@@ -256,11 +279,18 @@ impl Viewer {
     }
 
     fn finish_placement(&mut self, p: Placement) {
-        let result = self
-            .inserted(p.what, p.page, p.rect, &p.value)
-            .and_then(|bytes| self.apply_bytes(bytes));
-        match result {
-            Ok(()) => self.toast("Disisipkan".into(), true),
+        let (bytes, done) = match p.moving {
+            Some(from) => (
+                self.edited_image(p.page, from, Some(p.rect)),
+                "Gambar dipindah",
+            ),
+            None => (
+                self.inserted(p.what, p.page, p.rect, &p.value),
+                "Disisipkan",
+            ),
+        };
+        match bytes.and_then(|bytes| self.apply_bytes(bytes)) {
+            Ok(()) => self.toast(done.into(), true),
             Err(e) => {
                 self.toast(e, false);
                 self.placement = Some(p);
@@ -300,6 +330,7 @@ impl Viewer {
             }
             Insert::Image => {
                 if p.texture.is_none()
+                    && p.moving.is_none()
                     && let Ok(data) = std::fs::read(p.value.trim())
                     && let Ok(img) = image::load_from_memory(&data)
                 {

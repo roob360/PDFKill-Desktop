@@ -8,6 +8,7 @@ use hayro::RenderCache;
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::Pixmap;
+use lopdf::content::{Content, Operation};
 use lopdf::encryption::crypt_filters::{Aes256CryptFilter, CryptFilter};
 use lopdf::{
     Dictionary, Document, EncryptionState, EncryptionVersion, Object, ObjectId, Permissions,
@@ -553,6 +554,152 @@ pub fn add_image(
     bytes_of(doc)
 }
 
+type Matrix = [f64; 6];
+
+/// `a` lalu `b` (urutan vektor baris seperti operator `cm`).
+fn then(a: Matrix, b: Matrix) -> Matrix {
+    [
+        a[0] * b[0] + a[1] * b[2],
+        a[0] * b[1] + a[1] * b[3],
+        a[2] * b[0] + a[3] * b[2],
+        a[2] * b[1] + a[3] * b[3],
+        a[4] * b[0] + a[5] * b[2] + b[4],
+        a[4] * b[1] + a[5] * b[3] + b[5],
+    ]
+}
+
+fn inverse(m: Matrix) -> Option<Matrix> {
+    let det = m[0] * m[3] - m[1] * m[2];
+    (det.abs() > 1e-9).then(|| {
+        [
+            m[3] / det,
+            -m[1] / det,
+            -m[2] / det,
+            m[0] / det,
+            (m[2] * m[5] - m[3] * m[4]) / det,
+            (m[1] * m[4] - m[0] * m[5]) / det,
+        ]
+    })
+}
+
+/// Kotak pembungkus `rect` sesudah dikenai `m`.
+fn bounds_of(m: Matrix, [x0, y0, x1, y1]: [f64; 4]) -> [f64; 4] {
+    let corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]
+        .map(|[x, y]| [x * m[0] + y * m[2] + m[4], x * m[1] + y * m[3] + m[5]]);
+    corners
+        .iter()
+        .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, c| {
+            [
+                b[0].min(c[0]),
+                b[1].min(c[1]),
+                b[2].max(c[0]),
+                b[3].max(c[1]),
+            ]
+        })
+}
+
+/// Pindah atau ubah ukuran (`to`), atau hapus (`to` kosong), gambar yang tampil di kotak `at`
+/// (satuan layar halaman). Gambarnya tetap di urutan tumpukan semula, dengan putaran dan mutu
+/// aslinya. Yang dihapus hanya tidak digambar lagi: datanya masih ada di berkas (bukan redaksi).
+pub fn edit_image(
+    pdf: &Arc<Vec<u8>>,
+    page: usize,
+    at: [f64; 4],
+    to: Option<[f64; 4]>,
+) -> Result<Vec<u8>, String> {
+    let (back, _) = page_rect(pdf, page, at)?;
+    let mut doc = load(pdf)?;
+    let id = page_id(&doc, page)?;
+    let resolve = |value: &Object| doc.dereference(value).ok().map(|(_, o)| o.clone());
+    let images = inherited(&doc, id, b"Resources")
+        .and_then(|r| resolve(&r))
+        .and_then(|r| r.as_dict().ok()?.get(b"XObject").ok().cloned())
+        .and_then(|x| resolve(&x))
+        .and_then(|x| x.as_dict().ok().cloned())
+        .unwrap_or_default();
+    let is_image = |name: &[u8]| {
+        images
+            .get(name)
+            .ok()
+            .and_then(resolve)
+            .and_then(|o| {
+                let kind = o.as_stream().ok()?.dict.get(b"Subtype").ok()?;
+                Some(kind.as_name().ok()? == b"Image")
+            })
+            .unwrap_or(false)
+    };
+    let mut content = Content::decode(&doc.get_page_content(id)).map_err(err)?;
+    // shortcut: gambar sisipan dalam aliran (BI) dan di dalam Form belum ditangani.
+    if content.operations.iter().any(|o| o.operator == "BI") {
+        return Err("Halaman ini memuat gambar yang belum bisa diubah".into());
+    }
+    let target = bounds_of(back, at);
+    let (mut matrix, mut saved): (Matrix, Vec<Matrix>) = ([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], vec![]);
+    let mut found = None;
+    for (index, op) in content.operations.iter().enumerate() {
+        match op.operator.as_str() {
+            "q" => saved.push(matrix),
+            "Q" => matrix = saved.pop().unwrap_or(matrix),
+            "cm" => {
+                let n: Vec<f64> = op
+                    .operands
+                    .iter()
+                    .filter_map(|o| o.as_float().ok().map(f64::from))
+                    .collect();
+                if let Ok(m) = Matrix::try_from(n) {
+                    matrix = then(m, matrix);
+                }
+            }
+            "Do" => {
+                let name = op.operands.first().and_then(|o| o.as_name().ok());
+                let drawn = bounds_of(matrix, [0.0, 0.0, 1.0, 1.0]);
+                // Yang terakhir digambar adalah yang paling atas.
+                if name.is_some_and(is_image)
+                    && drawn.iter().zip(target).all(|(a, b)| (a - b).abs() < 1.5)
+                {
+                    found = Some((index, matrix, drawn));
+                }
+            }
+            _ => {}
+        }
+    }
+    let (index, matrix, old) =
+        found.ok_or("Gambar ini bagian dari bentuk lain; tidak bisa diubah")?;
+    match to {
+        None => {
+            content.operations.remove(index);
+        }
+        Some(to) => {
+            let new = bounds_of(back, to);
+            let (sx, sy) = (
+                (new[2] - new[0]) / (old[2] - old[0]),
+                (new[3] - new[1]) / (old[3] - old[1]),
+            );
+            let moved = [sx, 0.0, 0.0, sy, new[0] - old[0] * sx, new[1] - old[1] * sy];
+            let undo = inverse(matrix).ok_or("Gambar ini tidak bisa diubah")?;
+            let local = then(then(matrix, moved), undo);
+            let draw = content.operations[index].clone();
+            let numbers = local.iter().map(|&n| Object::Real(n as f32)).collect();
+            content.operations.splice(
+                index..=index,
+                [
+                    Operation::new("q", vec![]),
+                    Operation::new("cm", numbers),
+                    draw,
+                    Operation::new("Q", vec![]),
+                ],
+            );
+        }
+    }
+    let bytes = content.encode().map_err(err)?;
+    let stream = doc.add_object(Stream::new(Dictionary::new(), bytes));
+    doc.get_object_mut(id)
+        .and_then(Object::as_dict_mut)
+        .map_err(err)?
+        .set("Contents", stream);
+    bytes_of(doc)
+}
+
 /// Ratakan: tampilan (AP) anotasi dan isian formulir dilukis ke isi halaman lalu anotasinya
 /// dibuang, jadi tak bisa diubah lagi dan tampil sama di semua pembaca. Tautan tetap.
 /// Hasil: PDF baru dan jumlah anotasi yang diratakan.
@@ -948,6 +1095,34 @@ mod tests {
         for (got, want) in b.iter().zip([50.0, 50.0, 150.0, 150.0]) {
             assert!((got - want).abs() < 0.5, "{b:?}");
         }
+    }
+
+    #[test]
+    fn placed_image_can_be_moved_and_removed() {
+        let source = sample();
+        let png = page_png(&Pdf::new(source.clone()).unwrap(), 0, 72.0).unwrap();
+        let boxes = |bytes: &[u8]| {
+            let shown = Pdf::new(Arc::new(bytes.to_vec())).unwrap();
+            crate::extract::page_content(
+                &shown.pages()[0],
+                &hayro::hayro_interpret::InterpreterCache::new(),
+                &hayro::hayro_interpret::InterpreterSettings::default(),
+            )
+            .images
+        };
+        let old = [50.0, 50.0, 150.0, 150.0];
+        let with = Arc::new(add_image(&source, 0, old, &png).unwrap());
+        let new = [10.0, 20.0, 60.0, 70.0];
+        let moved = boxes(&edit_image(&with, 0, old, Some(new)).unwrap());
+        assert_eq!(moved.len(), 1);
+        for (got, want) in moved[0].iter().zip(new) {
+            assert!((got - want).abs() < 0.5, "{moved:?}");
+        }
+        assert!(boxes(&edit_image(&with, 0, old, None).unwrap()).is_empty());
+        assert!(
+            edit_image(&with, 0, new, None).is_err(),
+            "tidak ada gambar di situ"
+        );
     }
 
     #[test]

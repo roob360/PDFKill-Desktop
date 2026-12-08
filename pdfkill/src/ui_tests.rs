@@ -3110,3 +3110,36 @@ fn crash_after_page_edit_restores_the_edited_pdf() {
     wait(&mut second, 2);
     assert_eq!(count(), 0);
 }
+
+#[test]
+fn image_on_the_page_is_lifted_placed_again_and_deleted() {
+    let mut app = app();
+    press(&mut app, Modifiers::COMMAND, Key::Num2);
+    app.run_steps(3);
+    let old = [100.0, 200.0, 200.0, 260.0];
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(5, 3, image::Rgba([200, 0, 0, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let viewer_now = viewer_mut(&mut app);
+    let pdf = viewer_now.project.as_ref().unwrap().pdf.clone();
+    let bytes = crate::doc_ops::add_image(&pdf, 0, old, png.get_ref()).unwrap();
+    viewer_now.apply_bytes(bytes).unwrap();
+    app.run_steps(5);
+
+    viewer_mut(&mut app).image_hit = Some((0, old));
+    viewer_mut(&mut app).image_action(6);
+    viewer_mut(&mut app).placement.as_mut().unwrap().rect = [10.0, 10.0, 60.0, 40.0];
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    app.run_steps(5);
+    assert!(viewer(&app).placement.is_none(), "diterapkan");
+    // Kotak lama sudah kosong; di kotak baru gambarnya bisa dihapus.
+    assert!(viewer(&app).edited_image(0, old, None).is_err());
+    viewer_mut(&mut app).image_hit = Some((0, [10.0, 10.0, 60.0, 40.0]));
+    viewer_mut(&mut app).image_action(7);
+    assert!(
+        viewer(&app)
+            .edited_image(0, [10.0, 10.0, 60.0, 40.0], None)
+            .is_err()
+    );
+}

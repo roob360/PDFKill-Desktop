@@ -495,6 +495,20 @@ pub const COMMANDS: &[Command] = &[
         params: &[PAGE],
     },
     Command {
+        id: "doc.image",
+        help: "Pindah atau ubah ukuran gambar di halaman (to), atau hapus (tanpa to). Bisa diurungkan",
+        params: &[
+            PAGE,
+            (
+                "rect",
+                "array",
+                true,
+                "Kotak gambar sekarang [x0, y0, x1, y1]",
+            ),
+            ("to", "array", false, "Kotak baru; kosong = hapus"),
+        ],
+    },
+    Command {
         id: "progress.copy",
         help: "Salin elemen ke halaman lain tanpa tanggal",
         params: &[
@@ -1587,6 +1601,17 @@ impl Viewer {
                 }
                 let pages = self.export_progress_pdf(&path)?;
                 Ok(json!({ "saved": path.display().to_string(), "pages": pages }))
+            }
+            "doc.image" => {
+                let page = self.page_param(&params)?;
+                let rect: [f64; 4] = params.list("rect")?;
+                let to: Option<[f64; 4]> = match params.0.get("to") {
+                    Some(_) => Some(params.list("to")?),
+                    None => None,
+                };
+                let bytes = self.edited_image(page, rect, to)?;
+                self.apply_bytes(bytes)?;
+                Ok(json!({ "ok": true }))
             }
             "doc.flatten" => {
                 let path = PathBuf::from(params.need_text("path")?);

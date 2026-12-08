@@ -890,6 +890,11 @@ impl Viewer {
                     }
                 }
                 Reply::ImageHit(page, rect) => self.image_hit = rect.map(|r| (page, r)),
+                Reply::Lifted(image) => {
+                    if let Some(placement) = &mut self.placement {
+                        placement.preview(ctx, image);
+                    }
+                }
                 Reply::GrabbedFlow(page, text, boxes) => {
                     let text = text.trim().to_owned();
                     if text.is_empty() {

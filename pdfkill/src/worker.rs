@@ -59,6 +59,8 @@ struct Search {
 pub enum Grab {
     /// Gambar raster paling atas di titik `[x, y, x, y]` (untuk menu klik kanan).
     ImageAt,
+    /// Cuplikan gambar yang sedang dipindah, untuk pratinjau penempatan.
+    Lift,
     /// Sama dengan `Flow`, hanya untuk sorotan sementara selama menyeret (tanpa menyalin).
     FlowLive,
     /// Pilih mengikuti aliran teks dari titik awal ke titik akhir (kotak berisi `[ax, ay, bx, by]`).
@@ -79,6 +81,7 @@ pub enum Reply {
     FlowLive(usize, Vec<[f64; 4]>),
     /// Kotak gambar di titik klik kanan (halaman, kotak) atau tidak ada.
     ImageHit(usize, Option<[f64; 4]>),
+    Lifted(egui::ColorImage),
     GrabbedLines(usize, Vec<[f64; 4]>),
     GrabbedImage(egui::ColorImage),
     GrabbedPng(Vec<u8>),
@@ -272,7 +275,7 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                             .collect();
                         send(Reply::GrabbedLines(number, extract::line_boxes(&inside)));
                     }
-                    Grab::Image | Grab::Png | Grab::Loupe(_) => {
+                    Grab::Image | Grab::Png | Grab::Lift | Grab::Loupe(_) => {
                         // Tiga kali ukuran halaman, dibatasi agar tidak memakan memori.
                         let (w, h) = ((x1 - x0) as f32, (y1 - y0) as f32);
                         let scale = match what {
@@ -294,6 +297,10 @@ fn run(requests: Receiver<Request>, replies: Sender<Reply>, ctx: egui::Context) 
                             };
                             if matches!(what, Grab::Loupe(_)) {
                                 send(Reply::GrabbedLoupe(image()));
+                                continue;
+                            }
+                            if matches!(what, Grab::Lift) {
+                                send(Reply::Lifted(image()));
                                 continue;
                             }
                             if matches!(what, Grab::Png) {

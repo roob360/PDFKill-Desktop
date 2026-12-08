@@ -9,12 +9,15 @@ use crate::viewer::Viewer;
 use crate::worker::{Grab, Request};
 
 /// Baris menu; urutannya sama dengan nomor di `image_action`.
-pub(crate) const IMAGE_ROWS: [Row<'static>; 5] = [
+pub(crate) const IMAGE_ROWS: [Row<'static>; 8] = [
     Row::Item(Icon::ImageCopy, "Salin gambar", "", None),
     Row::Item(Icon::ImageSave, "Simpan gambar sebagai…", "", None),
     Row::Sep,
     Row::Item(Icon::Image, "Ganti dari clipboard", "", None),
     Row::Item(Icon::Open, "Ganti dari berkas…", "", None),
+    Row::Sep,
+    Row::Item(Icon::Image, "Ubah posisi dan ukuran", "", None),
+    Row::Item(Icon::Delete, "Hapus gambar", "", None),
 ];
 
 /// Isi tanpa memperbesar: gambar `size` dimuat di dalam `rect` dan diletakkan di tengahnya.
@@ -50,7 +53,7 @@ impl Viewer {
         }
     }
 
-    /// Pilihan 0..=3 dari `IMAGE_ROWS` (indeks baris, pemisah ikut terhitung).
+    /// Pilihan dari `IMAGE_ROWS` (indeks baris, pemisah ikut terhitung).
     pub(crate) fn image_action(&mut self, row: usize) {
         let Some((page, rect)) = self.image_hit else {
             return;
@@ -73,8 +76,29 @@ impl Viewer {
                     }
                 }
             }
+            6 => {
+                self.placement = Some(crate::placement::Placement::moving(page, rect));
+                self.send(Request::Grab(page, rect, Grab::Lift));
+            }
+            7 => match self
+                .edited_image(page, rect, None)
+                .and_then(|bytes| self.apply_bytes(bytes))
+            {
+                Ok(()) => self.toast("Gambar dihapus".into(), true),
+                Err(e) => self.toast(e, false),
+            },
             _ => {}
         }
+    }
+
+    pub(crate) fn edited_image(
+        &self,
+        page: usize,
+        at: [f64; 4],
+        to: Option<[f64; 4]>,
+    ) -> Result<Vec<u8>, String> {
+        let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+        crate::doc_ops::edit_image(&project.pdf, page, at, to)
     }
 
     /// Letakkan `data` menutupi kotak gambar lama (muat di dalamnya); bisa diurungkan.
