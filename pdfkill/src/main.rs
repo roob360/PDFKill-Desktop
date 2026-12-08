@@ -88,6 +88,8 @@ mod takeoff;
 mod takeoff_list;
 mod takeoff_more;
 mod takeoff_tools;
+mod text_edit;
+mod text_edit_view;
 mod text_marks;
 mod theme;
 mod timing;

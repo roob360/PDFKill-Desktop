@@ -39,6 +39,7 @@ pub enum Tab {
     Insert,
     Annotate,
     Document,
+    Text,
 }
 
 /// Tab tiap mode, urut kiri ke kanan.
@@ -47,6 +48,7 @@ pub fn tabs(mode: Mode) -> &'static [(Tab, &'static str)] {
         Mode::Read => &[(Tab::Home, "Beranda")],
         Mode::Edit => &[
             (Tab::Home, "Beranda"),
+            (Tab::Text, "Edit"),
             (Tab::Pages, "Halaman"),
             (Tab::Insert, "Sisipkan"),
             (Tab::Annotate, "Anotasi"),
@@ -256,6 +258,38 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
                 vec![
                     item(Icon::ImageSave, "PDF ke gambar", Action::ImagesOut),
                     item(Icon::Image, "Gambar ke PDF", Action::ImagesIn),
+                ],
+                Vec::new(),
+            ),
+        ],
+        // desain 32
+        Tab::Text => vec![
+            pointer_group(),
+            group(
+                "Teks",
+                Icon::Text,
+                vec![
+                    item(Icon::Text, "Edit teks", Action::EditText),
+                    soon(Icon::Search, "Cari dan ganti"),
+                    item(Icon::Delete, "Hapus teks", Action::DeleteText),
+                ],
+                Vec::new(),
+            ),
+            group(
+                "Format",
+                Icon::Swatch,
+                Vec::new(),
+                vec![
+                    soon(Icon::Swatch, "Warna"),
+                    soon(Icon::Scale, "Ukuran huruf"),
+                ],
+            ),
+            group(
+                "Gambar",
+                Icon::Image,
+                vec![
+                    soon(Icon::Image, "Ganti gambar"),
+                    soon(Icon::Close, "Hapus gambar"),
                 ],
                 Vec::new(),
             ),
@@ -621,7 +655,7 @@ fn groups(tab: Tab) -> Vec<Group> {
                 vec![item(Icon::CopyTable, "Salin tabel", Action::CopyTable)],
             ),
         ],
-        Tab::Pages | Tab::Insert | Tab::Annotate | Tab::Document => Vec::new(),
+        Tab::Pages | Tab::Insert | Tab::Annotate | Tab::Document | Tab::Text => Vec::new(),
     }
 }
 

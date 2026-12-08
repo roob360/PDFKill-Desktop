@@ -17,6 +17,7 @@ use crate::report_tools::Output;
 use crate::revision::Overlay;
 use crate::sidebar;
 use crate::takeoff::DimKind;
+use crate::text_edit_view::TextTool;
 use crate::theme::tokens;
 use crate::viewer::{Mode, PanelTab, Viewer};
 
@@ -107,6 +108,8 @@ pub enum Action {
     MarkStamp,
     MarkCheck,
     Comments,
+    EditText,
+    DeleteText,
     MarkNote,
     MarkShown,
     MarkColor,
@@ -373,8 +376,8 @@ impl Viewer {
     pub(crate) fn is_active(&self, action: Option<Action>) -> bool {
         let tool = self.drawing.tool;
         match action {
-            Some(Action::Select) => tool == Active::Select,
-            Some(Action::Hand) => tool == Active::Hand,
+            Some(Action::Select) => tool == Active::Select && self.text_edit.is_none(),
+            Some(Action::Hand) => tool == Active::Hand && self.text_edit.is_none(),
             Some(Action::Count) => tool == Active::Count,
             Some(Action::Linear) => tool == Active::Linear,
             Some(Action::Area) => tool == Active::Area,
@@ -398,6 +401,8 @@ impl Viewer {
             Some(Action::MarkCloud) => self.markup_state.tool == Some(MarkupTool::Cloud),
             Some(Action::MarkShape(s)) => self.markup_state.tool == Some(MarkupTool::Shape(s)),
             Some(Action::Comments) => self.comments.is_some(),
+            Some(Action::EditText) => self.text_tool_is(TextTool::Edit),
+            Some(Action::DeleteText) => self.text_tool_is(TextTool::Delete),
             Some(Action::MarkCheck) => self.markup_state.tool == Some(MarkupTool::Check),
             Some(Action::MarkStamp) => self.markup_state.tool == Some(MarkupTool::Stamp),
             Some(Action::MarkNote) => self.markup_state.tool == Some(MarkupTool::Note),
@@ -567,6 +572,8 @@ impl Viewer {
             Action::MarkCloud => self.set_markup_tool(MarkupTool::Cloud),
             Action::MarkShape(s) => self.set_markup_tool(MarkupTool::Shape(s)),
             Action::Comments => self.toggle_comments(),
+            Action::EditText => self.set_text_tool(TextTool::Edit),
+            Action::DeleteText => self.set_text_tool(TextTool::Delete),
             Action::MarkCheck => self.set_markup_tool(MarkupTool::Check),
             Action::MarkStamp => self.set_markup_tool(MarkupTool::Stamp),
             Action::MarkNote => self.set_markup_tool(MarkupTool::Note),

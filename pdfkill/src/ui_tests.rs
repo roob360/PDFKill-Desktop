@@ -2011,6 +2011,137 @@ fn comments_panel_jumps_filters_removes_listed_and_flattens_to_a_copy() {
 }
 
 #[test]
+#[ignore]
+fn foto_edit_teks() {
+    let Ok(folder) = std::env::var("PDFKILL_FOTO") else {
+        return;
+    };
+    let file = std::env::var("PDFKILL_UJI_PDF").expect("PDFKILL_UJI_PDF");
+    let mut app = app_with(file.into());
+    press(&mut app, Modifiers::COMMAND, Key::Num2);
+    viewer_mut(&mut app).ribbon.other = Some(crate::ribbon::Tab::Text);
+    app.run_steps(3);
+    click(&mut app, "Edit teks");
+    let list = viewer_mut(&mut app)
+        .execute("text.list", &serde_json::json!({ "page": 1 }))
+        .unwrap();
+    // Potongan terpanjang: paling mudah dilihat.
+    let run = list["text"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .max_by_key(|r| r["text"].as_str().map_or(0, str::len))
+        .unwrap();
+    let r: Vec<f64> = (0..4).map(|i| run["rect"][i].as_f64().unwrap()).collect();
+    let centre = [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
+    let pos = at(&app, 0, centre);
+    let anchor = pos - viewer(&app).focus_point(viewer(&app).canvas_rect);
+    viewer_mut(&mut app).zoom_around(anchor, 2.0);
+    app.run_steps(3);
+    let pos = at(&app, 0, centre);
+    app.hover_at(pos);
+    app.run_steps(2);
+    button(&mut app, pos, egui::PointerButton::Primary, true);
+    button(&mut app, pos, egui::PointerButton::Primary, false);
+    // Tunggu halaman selesai digambar.
+    for _ in 0..600 {
+        std::thread::sleep(Duration::from_millis(30));
+        app.step();
+    }
+    let shot = |app: &mut App, name: &str| {
+        let image = app.render().expect("gambar layar");
+        image.save(format!("{folder}/{name}.png")).unwrap();
+    };
+    shot(&mut app, "edit-teks-isian");
+    app.event(egui::Event::Text("Ж".into()));
+    app.run_steps(3);
+    shot(&mut app, "edit-teks-huruf-tidak-ada");
+    // Buang "Ж" dan satu huruf asli, terapkan dengan Enter.
+    press(&mut app, Modifiers::NONE, Key::Backspace);
+    press(&mut app, Modifiers::NONE, Key::Backspace);
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    for _ in 0..600 {
+        std::thread::sleep(Duration::from_millis(30));
+        app.step();
+    }
+    shot(&mut app, "edit-teks-sesudah");
+}
+
+#[test]
+fn text_commands_replace_original_text_and_undo() {
+    use serde_json::json;
+    let mut app = app();
+    press(&mut app, Modifiers::COMMAND, Key::Num2);
+    app.run_steps(3);
+    let ready = |app: &mut App| {
+        let start = Instant::now();
+        while viewer(app).sizes.is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+            app.step();
+        }
+        app.run_steps(3);
+    };
+    let bytes = crate::text_edit::tests::sample();
+    viewer_mut(&mut app).apply_bytes(bytes).unwrap();
+    ready(&mut app);
+    let first = |app: &mut App| {
+        let list = viewer_mut(app)
+            .execute("text.list", &json!({ "page": 1 }))
+            .unwrap();
+        list["text"][0].clone()
+    };
+    let run = first(&mut app);
+    assert_eq!(run["text"], "Mutu beton");
+    let params = json!({ "page": 1, "id": run["id"], "text": "Mutu baja" });
+    viewer_mut(&mut app)
+        .execute("text.replace", &params)
+        .unwrap();
+    ready(&mut app);
+    assert_eq!(first(&mut app)["text"], "Mutu baja");
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    ready(&mut app);
+    assert_eq!(first(&mut app)["text"], "Mutu beton");
+
+    // Di kanvas: Hapus teks, klik "Mutu beton", alat tetap menyala sesudahnya.
+    viewer_mut(&mut app).ribbon.other = Some(crate::ribbon::Tab::Text);
+    app.run_steps(3);
+    click(&mut app, "Hapus teks");
+    let seen = (viewer(&app).center, viewer(&app).zoom);
+    let pos = at(&app, 0, [60.0, 96.0]);
+    app.hover_at(pos);
+    app.run_steps(2);
+    button(&mut app, pos, egui::PointerButton::Primary, true);
+    button(&mut app, pos, egui::PointerButton::Primary, false);
+    app.run_steps(2);
+    ready(&mut app);
+    assert_eq!(first(&mut app)["text"], " K-350");
+    assert_eq!(
+        (viewer(&app).center, viewer(&app).zoom),
+        seen,
+        "tampilan tetap"
+    );
+    assert!(viewer(&app).text_tool_is(crate::text_edit_view::TextTool::Delete));
+
+    // Edit teks: klik, isian muncul, Esc menutup tanpa mengubah.
+    click(&mut app, "Edit teks");
+    let pos = at(&app, 0, [170.0, 96.0]);
+    app.hover_at(pos);
+    app.run_steps(2);
+    button(&mut app, pos, egui::PointerButton::Primary, true);
+    button(&mut app, pos, egui::PointerButton::Primary, false);
+    app.run_steps(3);
+    assert!(app.query_by_label("Terapkan").is_some());
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    app.run_steps(3);
+    assert!(app.query_by_label("Terapkan").is_none());
+    // Esc hanya menutup isian; alatnya tetap. Pilih mematikannya.
+    assert!(viewer(&app).text_tool_is(crate::text_edit_view::TextTool::Edit));
+    click(&mut app, "Pilih");
+    assert!(viewer(&app).text_edit.is_none());
+}
+
+#[test]
 fn markup_draw_move_hide_save_and_reload() {
     use crate::markup_view::MarkupTool;
     use serde_json::json;

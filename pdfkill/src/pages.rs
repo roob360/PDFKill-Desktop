@@ -774,10 +774,12 @@ impl Viewer {
         let (side_tab, side_shown) = (self.sidebar.tab, self.sidebar.shown);
         let history = std::mem::take(&mut self.page_history);
         let grid = self.page_grid.take();
+        let text_edit = self.text_edit.take();
         let name = PathBuf::from(&self.name);
         self.open_bytes(opened, &name);
         self.page_history = history;
         self.page_grid = grid;
+        self.keep_text_tool(text_edit);
         self.tab = tab;
         self.ribbon.other = other;
         self.sidebar.tab = side_tab;

@@ -396,6 +396,25 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        id: "text.list",
+        help: "Daftar potongan teks asli satu halaman beserta id, kotak, fon, dan ukurannya",
+        params: &[PAGE],
+    },
+    Command {
+        id: "text.replace",
+        help: "Ganti isi satu potongan teks asli dengan fon yang sama; bisa diurungkan",
+        params: &[
+            PAGE,
+            ("id", "integer", true, "Id dari text.list"),
+            ("text", "string", true, "Isi baru"),
+        ],
+    },
+    Command {
+        id: "text.delete",
+        help: "Hapus satu potongan teks asli; bisa diurungkan",
+        params: &[PAGE, ("id", "integer", true, "Id dari text.list")],
+    },
+    Command {
         id: "markup.list",
         help: "Daftar markup",
         params: &[],
@@ -1403,6 +1422,39 @@ impl Viewer {
                 }
                 self.export_mapping(&path)?;
                 Ok(json!({ "saved": path.display().to_string() }))
+            }
+            "text.list" => {
+                let page = self.page_param(&params)?;
+                let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+                let text = crate::text_edit::PageText::open(&project.pdf, page)?;
+                let runs: Vec<Value> = text
+                    .runs
+                    .iter()
+                    .map(|r| {
+                        json!({
+                            "id": r.id, "text": r.text, "font": r.font, "size": r.size,
+                            "rect": r.rect,
+                        })
+                    })
+                    .collect();
+                Ok(json!({ "text": runs }))
+            }
+            "text.replace" | "text.delete" => {
+                let page = self.page_param(&params)?;
+                let run = params
+                    .0
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .ok_or("Parameter id wajib")? as usize;
+                let new = match id {
+                    "text.replace" => Some(params.need_text("text")?),
+                    _ => None,
+                };
+                let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+                let text = crate::text_edit::PageText::open(&project.pdf, page)?;
+                let bytes = text.write(run, new.as_deref())?;
+                self.apply_text(bytes)?;
+                Ok(json!({ "id": run }))
             }
             "markup.list" => {
                 let project = self.project.as_ref().ok_or("Belum ada dokumen")?;

@@ -1523,6 +1523,7 @@ impl Viewer {
     }
 
     pub(crate) fn set_tool(&mut self, tool: Tool) {
+        self.text_edit = None;
         // Alat ukur milik Takeoff, alat tandai milik Progres.
         // Alat tab Otomatis tetap di tab itu; hasilnya saja yang masuk panel Takeoff.
         if tool.places_points() && !matches!(tool, Tool::Find | Tool::Rectify) {

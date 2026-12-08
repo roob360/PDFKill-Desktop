@@ -147,6 +147,7 @@ pub struct Viewer {
     pub(crate) grid_review: Option<crate::grid_view::GridReview>,
     pub(crate) layers: Option<crate::layers::Layers>,
     pub(crate) comments: Option<crate::comments::Comments>,
+    pub(crate) text_edit: Option<crate::text_edit_view::TextEditState>,
     /// Layer yang disembunyikan di tampilan (None = bawaan dokumen).
     pub(crate) layer_hidden: Option<Vec<lopdf::ObjectId>>,
     /// Putaran tampilan searah jarum jam, kelipatan 90 derajat (0 sampai 3).
@@ -310,6 +311,7 @@ impl Viewer {
             grid_review: None,
             layers: None,
             comments: None,
+            text_edit: None,
             layer_hidden: None,
             view_turn: 0,
             keep_view: false,
@@ -445,6 +447,7 @@ impl Viewer {
         self.toast = None;
         self.layers = None;
         self.comments = None;
+        self.text_edit = None;
         self.layer_hidden = None;
         self.view_turn = 0;
         self.recoverable = None;
@@ -1305,6 +1308,7 @@ impl Viewer {
             && !self.placement_input(ui, &response, &before)
             && !self.find_input(ui, &response, &before)
             && !self.drag_input(ui, &response, &before)
+            && !self.text_edit_input(ui, &response, &before)
             && !self.markup_input(ui, &response, &before)
             && !self.mapping_input(ui, &response, &before)
         {
@@ -1473,6 +1477,7 @@ impl Viewer {
         self.selection_bar(ui.ctx(), &projection, view);
         self.draw_find(&painter, ui.ctx(), &projection);
         self.draw_markup(&painter, &projection, &shown);
+        self.draw_text_edit(&painter, &projection);
         self.draw_mapping(&painter, &projection, &shown);
         self.draw_ocr(&painter, &projection, &shown);
         self.draw_grid(&painter, &projection, &shown);
@@ -1628,6 +1633,7 @@ impl Viewer {
                     self.text_marks_pill(ui, area);
                     self.markup_bar(ui, area);
                     self.placement_pill(ui, area);
+                    self.text_edit_box(ui.ctx(), self.canvas_rect);
                 }
                 self.tool_pill(ui, area);
                 self.brush_bar(ui, area);
