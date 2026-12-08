@@ -1516,6 +1516,10 @@ impl Viewer {
             self.toast(format!("Diurungkan: {label}"), false);
         } else if let Some(old) = self.page_history.pop() {
             self.restore_pages(old);
+            // Kembali ke isi tersimpan: salinan hasil Edit tidak boleh ditawarkan lagi.
+            if !self.dirty() {
+                self.forget_recovery();
+            }
         }
     }
 

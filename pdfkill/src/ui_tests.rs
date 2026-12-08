@@ -1690,6 +1690,8 @@ fn foto_dialog() {
                         progress: project.progress.data.clone(),
                         markup: None,
                         testing: None,
+                        sheets: None,
+                        pdf: false,
                     };
                     viewer_mut(&mut app).recoverable = Some(entry);
                 }
@@ -3067,4 +3069,44 @@ fn right_click_cuts_a_progress_line_then_joins_it_back() {
         .unwrap();
     let items = &viewer(&app).project.as_ref().unwrap().progress.data.items;
     assert_eq!(items.len(), count);
+}
+
+#[test]
+fn crash_after_page_edit_restores_the_edited_pdf() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/uji-pemulihan-edit");
+    let _ = std::fs::remove_dir_all(&folder);
+    let count = || std::fs::read_dir(&folder).map_or(0, Iterator::count);
+    let wait = |app: &mut App, pages: usize| {
+        let start = Instant::now();
+        while viewer(app).sizes.len() != pages {
+            assert!(start.elapsed() < Duration::from_secs(10), "{pages} halaman");
+            std::thread::sleep(Duration::from_millis(5));
+            app.step();
+        }
+        app.run_steps(3);
+    };
+
+    let mut first = app();
+    viewer_mut(&mut first).recovery_folder = Some(folder.clone());
+    press(&mut first, Modifiers::COMMAND, Key::Num2);
+    viewer_mut(&mut first).ribbon.other = Some(crate::ribbon::Tab::Pages);
+    first.run_steps(3);
+    click(&mut first, "Duplikat");
+    click(&mut first, "Terapkan");
+    wait(&mut first, 3);
+    assert_eq!(count(), 2, "JSON dan PDF");
+    drop(first);
+
+    let mut second = app();
+    viewer_mut(&mut second).recovery_folder = Some(folder.clone());
+    viewer_mut(&mut second).open(sample());
+    wait(&mut second, 2);
+    click(&mut second, "Pulihkan");
+    wait(&mut second, 3);
+    assert!(viewer(&second).dirty());
+
+    // Diurungkan ke berkas asli: salinannya ikut dibuang.
+    viewer_mut(&mut second).undo();
+    wait(&mut second, 2);
+    assert_eq!(count(), 0);
 }

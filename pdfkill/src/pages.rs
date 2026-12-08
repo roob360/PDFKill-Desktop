@@ -807,7 +807,7 @@ impl Viewer {
     }
 
     /// Pasang `next` sebagai dokumen yang terbuka; yang lama masuk riwayat urungkan.
-    fn commit_document(&mut self, next: crate::project::Opened) {
+    pub(crate) fn commit_document(&mut self, next: crate::project::Opened) {
         // Memori: satu salinan PDF per langkah, jadi riwayat dibatasi.
         const KEEP: usize = 5;
         self.remember_position();

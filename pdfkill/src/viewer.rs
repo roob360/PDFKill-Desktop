@@ -221,6 +221,8 @@ pub struct Viewer {
     pub(crate) recoverable: Option<recovery::Entry>,
     /// Revisi yang sudah punya salinan pemulihan.
     recorded: Option<u64>,
+    /// Alamat byte PDF yang salinannya sudah ditulis.
+    recorded_pdf: Option<usize>,
     pub(crate) sidebar: Sidebar,
     /// Ukuran kanvas bingkai terakhir.
     view: Vec2,
@@ -354,6 +356,7 @@ impl Viewer {
             recovery_folder: recovery::default_folder(),
             recoverable: None,
             recorded: None,
+            recorded_pdf: None,
             sidebar,
             view: Vec2::ZERO,
             canvas_rect: Rect::NOTHING,
@@ -440,6 +443,7 @@ impl Viewer {
         self.view_turn = 0;
         self.recoverable = None;
         self.recorded = None;
+        self.recorded_pdf = None;
         self.sidebar.reset();
         self.sizes.clear();
         self.tops.clear();
@@ -563,6 +567,18 @@ impl Viewer {
         if !project.dirty() || self.recorded == Some(revision) {
             return;
         }
+        // PDF bersandi yang sudah diedit tidak disalin terbuka ke disk; datanya pun tidak,
+        // karena nomor halamannya sudah mengikuti PDF hasil Edit.
+        if project.pdf_changed && project.decrypted {
+            return;
+        }
+        // PDF bisa besar: tulis hanya saat byte-nya berganti, bukan tiap titik baru.
+        let bytes = std::sync::Arc::as_ptr(&project.pdf) as usize;
+        let copied = if project.pdf_changed && self.recorded_pdf != Some(bytes) {
+            recovery::write_pdf(folder, &project.source_path, &project.pdf)
+        } else {
+            Ok(())
+        };
         let entry = recovery::Entry {
             source: project.source_path.clone(),
             written: project::iso_time(SystemTime::now()),
@@ -570,8 +586,13 @@ impl Viewer {
             progress: project.progress.data.clone(),
             markup: Some(project.markup.data.clone()),
             testing: Some(project.mapping.data.clone()),
+            sheets: Some(project.sheets.clone()),
+            pdf: project.pdf_changed,
         };
-        let result = recovery::write(folder, &entry);
+        let result = copied.and_then(|()| recovery::write(folder, &entry));
+        if result.is_ok() && entry.pdf {
+            self.recorded_pdf = Some(bytes);
+        }
         self.recorded = Some(revision);
         if let Err(error) = result {
             self.toast(format!("Salinan pemulihan gagal: {error}"), false);
@@ -584,6 +605,7 @@ impl Viewer {
             recovery::remove(folder, &project.source_path);
         }
         self.recorded = None;
+        self.recorded_pdf = None;
     }
 
     /// Jawaban atas tawaran pemulihan.
@@ -591,7 +613,11 @@ impl Viewer {
         let Some(entry) = self.recoverable.take() else {
             return;
         };
-        if restore {
+        if restore && entry.pdf {
+            if let Err(error) = self.restore_edited(entry) {
+                self.toast(format!("Pemulihan gagal: {error}"), false);
+            }
+        } else if restore {
             if let Some(project) = &mut self.project {
                 project.restore(entry.takeoff, entry.progress, entry.markup, entry.testing);
                 self.mode = Mode::Engineering;
@@ -603,6 +629,32 @@ impl Viewer {
         } else {
             self.forget_recovery();
         }
+    }
+
+    /// Pasang PDF hasil Edit beserta datanya; bisa diurungkan ke berkas asli.
+    fn restore_edited(&mut self, entry: recovery::Entry) -> Result<(), String> {
+        let folder = self
+            .recovery_folder
+            .as_ref()
+            .ok_or("Folder pemulihan tidak ada")?;
+        let current = self.project.as_ref().ok_or("Belum ada dokumen")?;
+        let bytes = recovery::read_pdf(folder, &current.source_path).map_err(|e| e.to_string())?;
+        let next = current.replaced(
+            bytes,
+            entry.takeoff,
+            entry.progress,
+            entry.markup.unwrap_or_else(|| current.markup.data.clone()),
+            entry
+                .testing
+                .unwrap_or_else(|| current.mapping.data.clone()),
+            entry.sheets.unwrap_or_else(|| current.sheets.clone()),
+        );
+        self.commit_document(next);
+        self.toast(
+            "Perubahan dipulihkan; simpan agar tidak hilang".into(),
+            false,
+        );
+        Ok(())
     }
 
     /// Jalankan tindakan yang tadi ditunda.
