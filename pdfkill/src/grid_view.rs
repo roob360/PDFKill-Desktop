@@ -6,6 +6,7 @@ use eframe::egui::{
     Stroke, Ui, pos2, vec2,
 };
 
+use crate::background::Task;
 use crate::dialog;
 use crate::grid::{Axis, Grid};
 use crate::icons::{self, Icon};
@@ -13,6 +14,30 @@ use crate::measure::Projection;
 use crate::panel::width;
 use crate::theme::{self, color, palette, tokens};
 use crate::viewer::Viewer;
+
+pub type Slot = std::sync::Arc<std::sync::Mutex<Option<(usize, Grid)>>>;
+
+/// Deteksi grid halaman pindaian: label balon dan angka dimensi dibaca lewat OCR.
+pub fn scan_grid(
+    pdf: &std::sync::Arc<Vec<u8>>,
+    page: usize,
+    part: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+    mut go: impl FnMut() -> bool,
+) -> Result<Grid, String> {
+    let read = crate::ocr::read_pages_part(pdf, &[page], 4000, false, part, |_| go())?;
+    let lines = read.into_iter().next().map(|(_, l)| l).unwrap_or_default();
+    let doc = hayro::hayro_syntax::Pdf::new(pdf.clone()).map_err(|e| format!("{e:?}"))?;
+    let (w, h) = doc
+        .pages()
+        .get(page)
+        .ok_or("Halaman tidak ada")?
+        .render_dimensions();
+    let grid = crate::grid::detect_scan(&lines, (f64::from(w), f64::from(h)));
+    if grid.axes.vertical.is_empty() && grid.axes.horizontal.is_empty() {
+        return Err("Label balon as tidak terbaca pada pindaian ini".into());
+    }
+    Ok(grid)
+}
 
 pub struct GridReview {
     page: usize,
@@ -60,11 +85,43 @@ fn span(axes: &[Axis]) -> String {
 
 impl Viewer {
     /// Deteksi grid halaman yang sedang dilihat dan buka panel hasilnya.
-    pub(crate) fn open_grid(&mut self) {
+    pub(crate) fn open_grid(&mut self, ctx: &egui::Context) {
         let page = self.page_at(self.center.1);
         match self.detect_grid(page) {
-            Ok(grid) => self.grid_review = Some(GridReview::new(page, grid)),
+            Ok(Some(grid)) => self.grid_review = Some(GridReview::new(page, grid)),
+            Ok(None) => self.read_scan_grid(ctx, page),
             Err(error) => self.toast(error, false),
+        }
+    }
+
+    fn read_scan_grid(&mut self, ctx: &egui::Context, page: usize) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        let (pdf, slot, ctx) = (project.pdf.clone(), self.grid_slot.clone(), ctx.clone());
+        self.start_task(move || {
+            Task::spawn("Membaca grid pindaian (OCR)", 1, ctx, move |progress| {
+                let part = Some(progress.part.clone());
+                let grid = scan_grid(&pdf, page, part, || !progress.cancelled())?;
+                if progress.cancelled() {
+                    return Err("Dibatalkan".into());
+                }
+                let message = format!(
+                    "{} as tegak dan {} as mendatar dari label pindaian; periksa sebelum dipakai",
+                    grid.axes.vertical.len(),
+                    grid.axes.horizontal.len()
+                );
+                if let Ok(mut slot) = slot.lock() {
+                    *slot = Some((page, grid));
+                }
+                Ok(message)
+            })
+        });
+    }
+
+    pub(crate) fn take_grid_result(&mut self) {
+        if let Some((page, grid)) = self.grid_slot.lock().ok().and_then(|mut s| s.take()) {
+            self.grid_review = Some(GridReview::new(page, grid));
         }
     }
 

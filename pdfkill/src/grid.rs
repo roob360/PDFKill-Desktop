@@ -1,7 +1,8 @@
 //! Deteksi grid struktur: as bergaris panjang (sering putus-putus) berlabel A, B, C dan 1, 2, 3, serta
 //! angka dimensi antar as (mis. 8000) memberi skala otomatis dan koordinat lokal.
 //! Port dari `..\PDFKill\src\engineering\grid.js`. Murni: ruas vektor dan baris teks masuk, hasil keluar.
-//! Hasilnya USULAN yang harus dikonfirmasi pemakai; hanya halaman vektor yang bisa dianalisis.
+//! Hasilnya USULAN yang harus dikonfirmasi pemakai. Pada pindaian garis as putus-titik tidak
+//! terbaca, jadi as diambil dari deretan label balon hasil OCR (`detect_scan`).
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -204,6 +205,126 @@ pub fn label_axes(axes: &mut Axes, lines: &[Line]) {
         }
         list.sort_by(|p, q| p.pos.total_cmp(&q.pos));
     }
+}
+
+/// Jenis dan urutan satu label: "7" dan "8" sejenis, "T1.A" dan "T1.B" sejenis.
+fn label_order(text: &str) -> (String, u32) {
+    let (prefix, tail) = text.rsplit_once('.').unwrap_or(("", text));
+    let (mut letters, mut digits) = (0u32, 0u32);
+    for c in tail.chars() {
+        match c.to_digit(10) {
+            Some(d) => digits = digits * 10 + d,
+            None => letters = letters * 26 + (u32::from(c) - u32::from('A') + 1),
+        }
+    }
+    let class = if letters == 0 { '#' } else { 'a' };
+    (format!("{prefix}{class}"), letters * 100 + digits)
+}
+
+/// Deret terpanjang yang naik, menurut urutan yang diberikan. Lompatan paling jauh tiga nomor
+/// atau tiga huruf, agar angka tercecer tidak terbaca sebagai deretan as.
+fn rising<'a>(row: &[(&'a Line, u32)]) -> Vec<&'a Line> {
+    let mut best: Vec<Vec<&Line>> = Vec::with_capacity(row.len());
+    for (i, &(line, n)) in row.iter().enumerate() {
+        let mut chain = (0..i)
+            .filter(|&j| row[j].1 < n && n - row[j].1 <= if n < 100 { 3 } else { 300 })
+            .map(|j| &best[j])
+            .max_by_key(|c| c.len())
+            .cloned()
+            .unwrap_or_default();
+        chain.push(line);
+        best.push(chain);
+    }
+    best.into_iter().max_by_key(Vec::len).unwrap_or_default()
+}
+
+/// Deretan label balon terbaik: sebaris (`k` = 0, as tegak) atau sekolom (`k` = 1, as mendatar),
+/// minimal tiga label sejenis yang berurutan dan membentang sedikitnya 30% halaman.
+fn label_run<'a>(labels: &[&'a Line], k: usize, extent: f64) -> Vec<&'a Line> {
+    let mut best: Vec<&Line> = Vec::new();
+    for seed in labels {
+        let kind = label_order(seed.text.trim()).0;
+        let across = center(seed)[1 - k];
+        let reach = f64::from(seed.y1 - seed.y0).max(8.0);
+        let mut row: Vec<(&Line, u32)> = labels
+            .iter()
+            .filter(|l| (center(l)[1 - k] - across).abs() <= reach)
+            .filter_map(|&l| {
+                let (other, n) = label_order(l.text.trim());
+                (other == kind).then_some((l, n))
+            })
+            .collect();
+        row.sort_by(|a, b| center(a.0)[k].total_cmp(&center(b.0)[k]));
+        let forward = rising(&row);
+        row.reverse();
+        let backward = rising(&row);
+        for chain in [forward, backward] {
+            let at: Vec<f64> = chain.iter().map(|l| center(l)[k]).collect();
+            let span = at.iter().copied().fold(f64::MIN, f64::max)
+                - at.iter().copied().fold(f64::MAX, f64::min);
+            if chain.len() >= 3 && chain.len() > best.len() && span >= 0.3 * extent {
+                best = chain;
+            }
+        }
+    }
+    best
+}
+
+/// As dari label balon saja, untuk pindaian.
+pub fn axes_from_labels(lines: &[Line], size: (f64, f64)) -> Axes {
+    // Lingkaran balon sering ikut terbaca sebagai kurung, atau sebagai huruf "O".
+    let cleaned: Vec<Line> = lines
+        .iter()
+        .map(|l| Line {
+            text: l.text.trim_matches(|c| " ()[]{}|".contains(c)).to_owned(),
+            ..l.clone()
+        })
+        .collect();
+    let labels: Vec<&Line> = cleaned
+        .iter()
+        .filter(|l| l.text != "O" && label_pattern().is_match(&l.text))
+        .collect();
+    let row = label_run(&labels, 0, size.0);
+    let column = label_run(&labels, 1, size.1);
+    // As membentang dari balonnya sampai as terjauh arah silang, atau sepanjang halaman.
+    let axes = |own: &[&Line], other: &[&Line], k: usize| {
+        let full = if k == 0 { size.1 } else { size.0 };
+        let mut list: Vec<Axis> = own
+            .iter()
+            .map(|l| {
+                let at = center(l);
+                let ends = other.iter().map(|o| center(o)[1 - k]);
+                let (from, to) =
+                    ends.fold((at[1 - k], at[1 - k]), |(a, b), v| (a.min(v), b.max(v)));
+                let alone = other.is_empty();
+                Axis {
+                    pos: at[k],
+                    from: if alone { 0.0 } else { from },
+                    to: if alone { full } else { to },
+                    label: Some(l.text.trim().to_owned()),
+                    label_at: Some(at),
+                }
+            })
+            .collect();
+        list.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+        list
+    };
+    Axes {
+        vertical: axes(&row, &column, 0),
+        horizontal: axes(&column, &row, 1),
+    }
+}
+
+pub fn detect_scan(lines: &[Line], size: (f64, f64)) -> Grid {
+    let axes = axes_from_labels(lines, size);
+    // Jarak antar as tidak di bawah 1 m; angka kecil adalah ukuran elemen di dekat as.
+    let spans: Vec<Line> = lines
+        .iter()
+        .filter(|l| dim_value(&l.text).is_some_and(|v| v >= 1000.0))
+        .cloned()
+        .collect();
+    let scale = scale_from_dims(&axes, &spans);
+    Grid { axes, scale }
 }
 
 /// Skala dari angka dimensi di antara dua as bertetangga; perkiraan yang saling cocok (1,5%) dipilih
@@ -444,6 +565,41 @@ mod tests {
         // Sudut kanan atas: C dan 1; 200 pt kali 50 mm = 10 m ke timur, 80 pt = 4 m ke utara.
         assert_eq!(refs[2].label, "C/1");
         assert!((refs[2].east - 10.0).abs() < 1e-9 && (refs[2].north - 4.0).abs() < 1e-9);
+    }
+
+    /// Pindaian: tanpa garis, as dari balon; angka tercecer dan label "O" tidak ikut.
+    #[test]
+    fn scanned_grid_comes_from_the_bubble_labels() {
+        let mut lines = vec![
+            line("1", 100.0, 460.0),
+            line("2", 180.0, 461.0),
+            line("3", 260.0, 460.0),
+            line("5", 420.0, 459.0),
+            line("T1.C", 30.0, 100.0),
+            line("(T1.B)", 30.0, 200.0),
+            line("T1.A", 30.0, 300.0),
+            line("O", 340.0, 460.0),
+            line("5", 200.0, 150.0),
+            line("5", 300.0, 150.0),
+            line("8", 400.0, 150.0),
+            // Sekolom, naik, tetapi melompat jauh: bukan as.
+            line("5", 480.0, 100.0),
+            line("10", 480.0, 200.0),
+            line("30", 480.0, 300.0),
+            line("90", 480.0, 400.0),
+            line("375", 140.0, 440.0),
+            line("375", 220.0, 440.0),
+        ];
+        // 80 pt = 4000 mm.
+        lines.push(line("4000", 140.0, 430.0));
+        lines.push(line("4000", 220.0, 430.0));
+        let grid = detect_scan(&lines, (500.0, 500.0));
+        let names = |axes: &[Axis]| -> Vec<String> {
+            axes.iter().filter_map(|a| a.label.clone()).collect()
+        };
+        assert_eq!(names(&grid.axes.vertical), ["1", "2", "3", "5"]);
+        assert_eq!(names(&grid.axes.horizontal), ["T1.C", "T1.B", "T1.A"]);
+        assert!((grid.scale.expect("skala").mm_per_pt - 50.0).abs() < 1e-9);
     }
 
     #[test]

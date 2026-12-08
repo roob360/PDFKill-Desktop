@@ -689,7 +689,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "grid.detect",
-        help: "Deteksi grid struktur satu halaman vektor: as berlabel, skala dari angka dimensi, titik acuan lokal. Usulan; tidak mengubah data",
+        help: "Deteksi grid struktur satu halaman: as berlabel, skala dari angka dimensi, titik acuan lokal. Pindaian dibaca lewat OCR (lambat). Usulan; tidak mengubah data",
         params: &[PAGE],
     },
     Command {
@@ -893,8 +893,8 @@ impl Params<'_> {
 }
 
 impl Viewer {
-    /// Deteksi grid struktur satu halaman vektor (dipakai perintah `grid.detect` dan dialognya).
-    pub(crate) fn detect_grid(&self, page: usize) -> Result<crate::grid::Grid, String> {
+    /// Deteksi grid dari garis vektor; `None` bila halamannya pindaian.
+    pub(crate) fn detect_grid(&self, page: usize) -> Result<Option<crate::grid::Grid>, String> {
         let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
         let pdf =
             hayro::hayro_syntax::Pdf::new(project.pdf.clone()).map_err(|e| format!("{e:?}"))?;
@@ -906,7 +906,7 @@ impl Viewer {
             &hayro::hayro_interpret::InterpreterSettings::default(),
         );
         if content.segs.is_empty() {
-            return Err("Halaman ini tidak punya garis vektor (pindaian); deteksi grid butuh halaman vektor".into());
+            return Ok(None);
         }
         let segs: Vec<[[f64; 2]; 2]> = content
             .segs
@@ -915,11 +915,11 @@ impl Viewer {
             .collect();
         let (w, h) = sheet.render_dimensions();
         let lines = crate::grid::words(&content.chars);
-        Ok(crate::grid::detect(
+        Ok(Some(crate::grid::detect(
             &segs,
             &lines,
             (f64::from(w), f64::from(h)),
-        ))
+        )))
     }
 
     /// Indeks halaman (mulai 0) dari parameter `page`.
@@ -1260,7 +1260,18 @@ impl Viewer {
             }
             "grid.detect" => {
                 let page = self.page_param(&params)?;
-                let grid = self.detect_grid(page)?;
+                let grid = match self.detect_grid(page)? {
+                    Some(grid) => grid,
+                    None => {
+                        let pdf = self
+                            .project
+                            .as_ref()
+                            .ok_or("Belum ada dokumen")?
+                            .pdf
+                            .clone();
+                        crate::grid_view::scan_grid(&pdf, page, None, || true)?
+                    }
+                };
                 let axis = |a: &crate::grid::Axis| json!({ "pos": a.pos, "from": a.from, "to": a.to, "label": a.label });
                 let scale = grid.scale.as_ref().map(|s| json!({
                     "mm_per_pt": s.mm_per_pt, "votes": s.votes, "total": s.total, "spread_percent": s.spread,

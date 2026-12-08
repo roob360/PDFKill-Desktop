@@ -145,6 +145,7 @@ pub struct Viewer {
     pub(crate) ocr_slot: crate::ocr_view::Slot,
     pub(crate) ocr_review: Option<crate::ocr_view::Review>,
     pub(crate) grid_review: Option<crate::grid_view::GridReview>,
+    pub(crate) grid_slot: crate::grid_view::Slot,
     pub(crate) layers: Option<crate::layers::Layers>,
     pub(crate) comments: Option<crate::comments::Comments>,
     pub(crate) text_edit: Option<crate::text_edit_view::TextEditState>,
@@ -310,6 +311,7 @@ impl Viewer {
             ocr_slot: Default::default(),
             ocr_review: None,
             grid_review: None,
+            grid_slot: Default::default(),
             layers: None,
             comments: None,
             text_edit: None,
@@ -1578,6 +1580,7 @@ impl Viewer {
         self.take_ocr_result();
         self.take_tag_result();
         self.take_vector_result();
+        self.take_grid_result();
         #[cfg(windows)]
         self.take_zone_result();
         self.zone_dialog(&ctx);

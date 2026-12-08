@@ -552,7 +552,7 @@ impl Viewer {
             Action::Compress => self.compress_document(),
             Action::Flatten => self.flatten_document(),
             Action::Ocr => self.open_ocr(),
-            Action::Grid => self.open_grid(),
+            Action::Grid => self.open_grid(ctx),
             Action::TurnView => self.turn_view(),
             Action::Print => self.open_print(),
             Action::Layers => self.open_layers(),
