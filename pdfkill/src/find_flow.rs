@@ -1,5 +1,5 @@
 //! Alur Cari simbol (desain: halaman "27 Alur Cari simbol"): tandai area, tarik kotak contoh,
-//! hasil sementara (hapus kelebihan dengan Del, tambah contoh), lalu terima. Koreksi tercatat
+//! hasil sementara (hapus kelebihan dengan Del, klik yang terlewat, seret contoh baru), lalu terima. Koreksi tercatat
 //! lewat `detect_log` dan dipelajari otomatis.
 
 use std::collections::{BTreeSet, HashMap};
@@ -33,6 +33,8 @@ pub struct Hit {
     pub w: f64,
     pub h: f64,
     pub score: f64,
+    /// Ditambah pengguna dengan klik; bukan temuan detektor.
+    pub manual: bool,
 }
 
 pub struct FindFlow {
@@ -47,6 +49,8 @@ pub struct FindFlow {
     drag: Option<(Point, Point)>,
     /// Titik sudut area bebas yang sedang digambar.
     pub poly: Vec<Point>,
+    /// Ukuran kotak contoh terakhir, untuk titik tambahan saat belum ada temuan.
+    sample: [f64; 2],
 }
 
 impl FindFlow {
@@ -60,6 +64,7 @@ impl FindFlow {
             template: None,
             drag: None,
             poly: Vec::new(),
+            sample: [20.0, 20.0],
         }
     }
 
@@ -74,9 +79,28 @@ impl FindFlow {
                     w: f.w,
                     h: f.h,
                     score: f.score,
+                    manual: false,
                 });
             }
         }
+    }
+
+    /// Titik yang terlewat. Klik di bekas hasil terhapus mengembalikannya.
+    pub fn add_manual(&mut self, p: Point) {
+        let inside = |h: &Hit| (h.x - p[0]).abs() <= h.w / 2.0 && (h.y - p[1]).abs() <= h.h / 2.0;
+        if let Some(i) = self.hits.iter().position(inside) {
+            self.gone.remove(&i);
+            return;
+        }
+        let [w, h] = self.hits.first().map_or(self.sample, |h| [h.w, h.h]);
+        self.hits.push(Hit {
+            x: p[0],
+            y: p[1],
+            w,
+            h,
+            score: 1.0,
+            manual: true,
+        });
     }
 
     pub fn kept(&self) -> usize {
@@ -157,9 +181,10 @@ impl Viewer {
             self.area_input(ui, response, view, page);
             return true;
         }
-        let wants_box = matches!(stage, Stage::Sample | Stage::AddSample);
+        // Di Tinjau, seretan langsung menjadi contoh tambahan.
+        let wants_box = matches!(stage, Stage::Sample | Stage::AddSample | Stage::Review);
         if wants_box {
-            if response.drag_started()
+            if response.drag_started_by(egui::PointerButton::Primary)
                 && let Some(origin) = ui.input(|i| i.pointer.press_origin())
                 && let Some((on, p)) = self.locate(view, origin)
                 && on == page
@@ -184,7 +209,6 @@ impl Viewer {
                     self.finish_find_box(page, a, b);
                 }
             }
-            return true;
         }
         if stage == Stage::Review
             && response.clicked()
@@ -277,7 +301,10 @@ impl Viewer {
             return;
         };
         match stage {
-            Stage::Sample | Stage::AddSample => {
+            Stage::Sample | Stage::AddSample | Stage::Review => {
+                if let Some(flow) = &mut self.find_flow {
+                    flow.sample = [(a[0] - b[0]).abs(), (a[1] - b[1]).abs()];
+                }
                 let area = self.find_areas.get(&page).cloned();
                 self.find_request = Some((page, a, b, area));
                 if let Some(flow) = &mut self.find_flow {
@@ -307,6 +334,10 @@ impl Viewer {
             .filter(|(i, _)| !flow.gone.contains(i))
             .find(|(_, h)| box_of(h).contains(pointer))
             .map(|(i, _)| i);
+        let on_page = self
+            .locate(view, pointer)
+            .filter(|(on, _)| *on == page)
+            .map(|(_, p)| p);
         // Tanda × pada hasil terpilih menghapusnya.
         let cross = flow.picked.iter().copied().find(|&i| {
             let r = box_of(&flow.hits[i]);
@@ -325,8 +356,13 @@ impl Viewer {
             if !flow.picked.remove(&i) {
                 flow.picked.insert(i);
             }
-        } else if !add {
-            flow.picked.clear();
+        } else if !flow.picked.is_empty() {
+            // Klik pertama di tempat kosong hanya melepas pilihan.
+            if !add {
+                flow.picked.clear();
+            }
+        } else if let Some(p) = on_page {
+            flow.add_manual(p);
         }
     }
 
@@ -425,8 +461,8 @@ impl Viewer {
             }
             Stage::Sample => "Langkah 2 dari 3 · Seluruh halaman dipindai. Tarik kotak di sekitar SATU simbol contoh".to_owned(),
             Stage::Searching => "Mencari simbol…".to_owned(),
-            Stage::Review if kept == 0 => "Tidak ada simbol ditemukan".to_owned(),
-            Stage::Review => format!("{kept} simbol ditemukan · klik kotak lalu Del untuk menghapus yang kelebihan"),
+            Stage::Review if kept == 0 => "Tidak ada simbol ditemukan · klik untuk menambah atau seret contoh lain".to_owned(),
+            Stage::Review => format!("{kept} simbol · klik menambah · seret contoh baru · Del hapus"),
             Stage::AddSample => "Tarik kotak di sekitar simbol yang terlewat".to_owned(),
         };
         let t = palette(ctx);
@@ -553,6 +589,7 @@ impl Viewer {
             .map(|(_, h)| h)
             .collect();
         let removed = flow.gone.len();
+        let corrected = removed > 0 || flow.hits.iter().any(|h| h.manual);
         let Some(project) = &mut self.project else {
             return;
         };
@@ -590,10 +627,12 @@ impl Viewer {
             item,
             threshold,
             template: flow.template.clone(),
-            // semua hasil, termasuk yang dihapus: pembanding dengan titik akhir = koreksi
+            // Semua temuan detektor, termasuk yang dihapus: pembanding dengan titik akhir =
+            // koreksi. Titik tambahan tidak ikut, agar terhitung sebagai yang terlewat.
             found: flow
                 .hits
                 .iter()
+                .filter(|h| !h.manual)
                 .map(|h| Found {
                     page: flow.page,
                     x: h.x,
@@ -606,7 +645,7 @@ impl Viewer {
         };
         self.record_find(run);
         self.cancel_find();
-        if removed > 0 {
+        if corrected {
             self.start_learning(ctx);
         }
         self.toast(
@@ -637,6 +676,14 @@ mod tests {
         assert_eq!(flow.hits.len(), 3);
         flow.gone.insert(1);
         assert_eq!(flow.kept(), 2);
+        // Titik tambahan memakai ukuran temuan; klik di bekas terhapus mengembalikannya.
+        flow.add_manual([200.0, 10.0]);
+        assert_eq!(
+            (flow.kept(), flow.hits[3].w, flow.hits[3].manual),
+            (3, 8.0, true)
+        );
+        flow.add_manual([50.0, 10.0]);
+        assert_eq!((flow.kept(), flow.hits.len()), (4, 4));
         assert_eq!(FindFlow::new(0, true).stage, Stage::Sample);
     }
 }

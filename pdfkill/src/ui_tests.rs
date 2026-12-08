@@ -3192,6 +3192,25 @@ fn find_area_accepts_free_polygon() {
     assert_eq!(v.find_areas.get(&0).map(Vec::len), Some(3));
 }
 
+/// Tinjau Cari simbol: klik menambah titik yang terlewat, seret langsung jadi contoh baru.
+#[test]
+fn find_review_adds_by_click_and_by_drag() {
+    use crate::find_flow::Stage;
+    let mut app = engineering();
+    viewer_mut(&mut app).begin_find();
+    viewer_mut(&mut app).drawing.tool = crate::measure::Tool::Find;
+    viewer_mut(&mut app).find_flow.as_mut().unwrap().stage = Stage::Review;
+    app.run_steps(3);
+    tap(&mut app, [200.0, 300.0]);
+    assert_eq!(viewer(&app).find_flow.as_ref().unwrap().kept(), 1);
+    drag_page(&mut app, [100.0, 100.0], [150.0, 150.0]);
+    assert_ne!(
+        viewer(&app).find_flow.as_ref().map(|f| f.stage),
+        Some(Stage::Area)
+    );
+    assert_eq!(viewer(&app).find_flow.as_ref().unwrap().kept(), 1);
+}
+
 /// Engineering menggambar satu lembar saja, juga saat zoom jauh; Baca tidak dibatasi.
 #[test]
 fn engineering_draws_only_the_active_sheet_when_zoomed_out() {
