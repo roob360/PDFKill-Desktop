@@ -3056,6 +3056,7 @@ fn right_click_cuts_a_progress_line_then_joins_it_back() {
     let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
     click_at(&mut app, 0, middle, egui::PointerButton::Secondary);
     app.run_steps(3);
+    app.get_by_label("Salin ke lembar");
     click(&mut app, "Potong di sini");
     let items = &viewer(&app).project.as_ref().unwrap().progress.data.items;
     assert_eq!(items.len(), count + 1);

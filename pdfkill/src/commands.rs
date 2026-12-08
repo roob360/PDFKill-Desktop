@@ -495,6 +495,14 @@ pub const COMMANDS: &[Command] = &[
         params: &[PAGE],
     },
     Command {
+        id: "progress.copy",
+        help: "Salin elemen ke halaman lain tanpa tanggal",
+        params: &[
+            IDS,
+            ("pages", "string", true, "Halaman tujuan, mis. 2-4, 7"),
+        ],
+    },
+    Command {
         id: "progress.cut",
         help: "Potong penanda garis di titik terdekat menjadi dua elemen bertahap sama",
         params: &[
@@ -1541,6 +1549,11 @@ impl Viewer {
             "progress.from_count" => {
                 let page = self.page_param(&params)?;
                 Ok(json!({ "added": self.marks_from_count(page) }))
+            }
+            "progress.copy" => {
+                let ids: Vec<u64> = params.list("ids")?;
+                let pages = params.need_text("pages")?;
+                Ok(json!({ "created": self.copy_marks_to(&ids, &pages)? }))
             }
             "progress.cut" => {
                 let id: u64 = params.list("id")?;

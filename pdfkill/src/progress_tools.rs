@@ -186,6 +186,44 @@ impl Progress {
         Ok(id)
     }
 
+    /// Salin elemen `ids` ke halaman `targets` tanpa tanggal (lantai tipikal). Halaman tujuan
+    /// yang belum bertahap ikut mendapat tahap lembar asal. Satu langkah urungkan.
+    pub fn copy_marks(&mut self, ids: &[u64], targets: &[usize]) -> usize {
+        let source: Vec<Marker> = self
+            .data
+            .items
+            .iter()
+            .filter(|m| ids.contains(&m.id))
+            .cloned()
+            .collect();
+        let mut next = self.data.next_id;
+        let mut made = Vec::new();
+        let mut sheets = Vec::new();
+        for &page in targets {
+            for m in source.iter().filter(|m| m.page != page) {
+                let mut copy = m.clone();
+                (copy.id, copy.page, copy.date) = (next, page, None);
+                copy.st.clear();
+                next += 1;
+                made.push(copy);
+                if self.sheet(page).is_none()
+                    && let Some(sheet) = self.sheet(m.page)
+                {
+                    sheets.push((page.to_string(), sheet.clone()));
+                }
+            }
+        }
+        let count = made.len();
+        self.data.next_id = next;
+        self.change("salin ke lembar", |data| {
+            data.items.extend(made);
+            for (page, sheet) in sheets {
+                data.sheets.entry(page).or_insert(sheet);
+            }
+        });
+        count
+    }
+
     /// Elemen titik di tiap tempat yang belum ditempati (satu langkah urungkan).
     pub fn add_points(&mut self, page: usize, at: &[Point], radius: f64) -> Vec<u64> {
         let mut fresh: Vec<Point> = Vec::new();
@@ -283,6 +321,10 @@ impl Progress {
 }
 
 pub enum ProgressForm {
+    Copy {
+        pages: String,
+        error: String,
+    },
     Split {
         gap: String,
         error: String,
@@ -397,6 +439,26 @@ impl Viewer {
         Ok(id)
     }
 
+    /// Salin elemen ke halaman `pages`, mis. "2-4, 7".
+    pub(crate) fn copy_marks_to(&mut self, ids: &[u64], pages: &str) -> Result<usize, String> {
+        let targets: Vec<usize> = crate::pages::parse_pages(pages, self.sizes.len())?
+            .into_iter()
+            .map(|n| n as usize - 1)
+            .collect();
+        let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+        match project.progress.copy_marks(ids, &targets) {
+            0 => Err("Tidak ada yang disalin; pilih elemen dan halaman lain".into()),
+            count => Ok(count),
+        }
+    }
+
+    pub(crate) fn open_copy_marks(&mut self) {
+        self.progress_form = Some(ProgressForm::Copy {
+            pages: String::new(),
+            error: String::new(),
+        });
+    }
+
     pub(crate) fn open_split(&mut self) {
         self.progress_form = Some(ProgressForm::Split {
             gap: "0,15 m".into(),
@@ -418,6 +480,7 @@ impl Viewer {
         };
         let (mut apply, mut cancel) = (false, false);
         let title = match form {
+            ProgressForm::Copy { .. } => "Salin ke lembar",
             ProgressForm::Split { .. } => "Pecah jadi dua sisi",
             ProgressForm::Size { .. } => "Ukuran penanda",
         };
@@ -425,6 +488,12 @@ impl Viewer {
         let response = dialog::show(ctx, "alat-progres", Size::Small, title, |ui| {
             dialog::text(ui, &format!("{selected} penanda terpilih."));
             let error = match &mut form {
+                ProgressForm::Copy { pages, error } => {
+                    dialog::text(ui, "Halaman tujuan; tanggal tidak ikut disalin.");
+                    let field = dialog::wide_field(ui, pages, "mis. 2-4, 7");
+                    dialog::autofocus(ui, &field);
+                    error
+                }
                 ProgressForm::Split { gap, error } => {
                     dialog::text(ui, "Jarak antar sisi");
                     let field = dialog::wide_field(ui, gap, "mis. 15 cm");
@@ -460,6 +529,9 @@ impl Viewer {
         if apply {
             let ids = self.selected_marks();
             let result = match &form {
+                ProgressForm::Copy { pages, .. } => self.copy_marks_to(&ids, pages).map(|count| {
+                    self.toast(format!("{count} elemen disalin"), true);
+                }),
                 ProgressForm::Split { gap, .. } => {
                     parse_length(gap).and_then(|m| match self.split_marks(&ids, m)? {
                         0 => Err("Tidak ada garis yang bisa dipecah".into()),
@@ -481,7 +553,9 @@ impl Viewer {
             match result {
                 Ok(()) => return,
                 Err(message) => match &mut form {
-                    ProgressForm::Split { error, .. } | ProgressForm::Size { error, .. } => {
+                    ProgressForm::Copy { error, .. }
+                    | ProgressForm::Split { error, .. }
+                    | ProgressForm::Size { error, .. } => {
                         *error = message;
                     }
                 },
@@ -551,5 +625,24 @@ mod tests {
             .unwrap();
         assert!(p.join(&[a, far]).unwrap_err().contains("belum bertemu"));
         assert!(p.marker(far).is_some());
+    }
+
+    #[test]
+    fn copies_to_other_sheets_without_dates() {
+        let mut p = Progress::default();
+        let id = p
+            .add(
+                0,
+                Shape::Line,
+                vec![[0., 0.], [10., 0.]],
+                Default::default(),
+                None,
+            )
+            .unwrap();
+        p.set_date(&[id].into_iter().collect(), Some("2026-12-01"), None)
+            .unwrap();
+        assert_eq!(p.copy_marks(&[id], &[0, 1, 2]), 2);
+        let copy = p.data.items.iter().find(|m| m.page == 2).unwrap();
+        assert!(copy.date.is_none() && copy.st.is_empty() && copy.id != id);
     }
 }

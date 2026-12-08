@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::progress::{self, ColorMode, Marker, Progress, Shape, is_iso_date};
-use crate::takeoff::Takeoff;
+use crate::takeoff::{Takeoff, distance};
 use crate::takeoff_list::{self, View};
 use crate::viewer::Viewer;
 use crate::xlsx::{self, Cell, Sheet, Style, column};
@@ -294,6 +294,78 @@ fn weekly(progress: &Progress, pages: &[usize], today: &str) -> Sheet {
     )
 }
 
+/// (elemen, panjang m, luas m², tanpa skala) per (pekerjaan, urutan tahap, nama tahap).
+type Volumes = std::collections::BTreeMap<(String, usize, String), (usize, f64, f64, usize)>;
+
+/// Volume selesai per pekerjaan dan tahap: jumlah elemen, panjang garis (m), luas area (m²).
+/// Elemen di halaman tanpa skala dihitung jumlahnya saja dan ditandai. `None` bila belum ada.
+fn volume_sheet(progress: &Progress, takeoff: &Takeoff) -> Option<Sheet> {
+    let mut totals = Volumes::new();
+    for m in &progress.data.items {
+        let Some(sheet) = progress.sheet(m.page) else {
+            continue;
+        };
+        let scale = takeoff.scale_of(m.page);
+        for (order, stage) in sheet.stages.iter().enumerate() {
+            if !m.st.contains_key(&stage.id) {
+                continue;
+            }
+            let row = totals
+                .entry((sheet.work.clone(), order, stage.name.clone()))
+                .or_default();
+            row.0 += 1;
+            match (m.shape, scale) {
+                (Shape::Point, _) => {}
+                (_, None) => row.3 += 1,
+                (Shape::Line, Some(s)) => {
+                    row.1 += m.pts.windows(2).map(|w| distance(w[0], w[1])).sum::<f64>() * s;
+                }
+                (Shape::Poly, Some(s)) => {
+                    let next = m.pts.iter().cycle().skip(1);
+                    let twice: f64 = m
+                        .pts
+                        .iter()
+                        .zip(next)
+                        .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+                        .sum();
+                    row.2 += twice.abs() / 2.0 * s * s;
+                }
+            }
+        }
+    }
+    if totals.is_empty() {
+        return None;
+    }
+    let mut rows = vec![head(&[
+        "No",
+        "Pekerjaan",
+        "Tahap",
+        "Elemen",
+        "Panjang (m)",
+        "Luas (m²)",
+        "Tanpa skala",
+    ])];
+    for ((work, _, stage), (count, length, area, unscaled)) in totals {
+        let r = rows.len() + 1;
+        rows.push(vec![
+            number(r - 1, r),
+            Cell::text(work, Style::Text),
+            Cell::text(stage, Style::Text),
+            int(count),
+            Cell::number(length, Style::Dec),
+            Cell::number(area, Style::Dec),
+            int(unscaled),
+        ]);
+    }
+    let end = rows.len();
+    Some(plain(
+        "Volume",
+        rows,
+        vec![6.0, 24.0, 24.0, 10.0, 15.0, 13.0, 15.0],
+        format!("A1:G{end}"),
+    ))
+}
+
 pub fn progress_sheets(progress: &Progress) -> Vec<Sheet> {
     let items = &progress.data.items;
     let mut dated: Vec<(&str, &Marker)> = items
@@ -377,7 +449,7 @@ pub fn progress_sheets(progress: &Progress) -> Vec<Sheet> {
     );
 
     // Satu lembar per halaman bertahap yang ada elemennya.
-    let mut used: BTreeSet<String> = ["rekap", "daftar", "ringkasan", "mingguan"]
+    let mut used: BTreeSet<String> = ["rekap", "daftar", "ringkasan", "mingguan", "volume"]
         .map(str::to_owned)
         .into();
     let mut pages: Vec<usize> = progress
@@ -740,7 +812,11 @@ impl Viewer {
             Report::Progress if project.progress.data.items.is_empty() => {
                 return Err("Belum ada penanda progres".into());
             }
-            Report::Progress => progress_sheets(&project.progress),
+            Report::Progress => {
+                let mut sheets = progress_sheets(&project.progress);
+                sheets.extend(volume_sheet(&project.progress, &project.takeoff));
+                sheets
+            }
         };
         std::fs::write(path, xlsx::build(&sheets))
             .map_err(|e| format!("Tidak bisa menulis (mungkin sedang terbuka di Excel): {e}"))
@@ -822,6 +898,41 @@ mod tests {
         assert_eq!(row[4].v, xlsx::Value::Number(0.5));
         assert_eq!(row[5].v, xlsx::Value::Number(1.0));
         assert_eq!(row[7].v, xlsx::Value::Text("Plester 1".into()));
+    }
+
+    #[test]
+    fn volume_needs_a_scale_for_length() {
+        let mut p = Progress::default();
+        let stage = crate::progress::StageInput {
+            id: None,
+            name: "Bata".into(),
+            color: "#e6194b".into(),
+            weight: 1.0,
+        };
+        p.set_sheet(0, Some(progress::build_sheet("Dinding", &[stage]).unwrap()));
+        let id = p
+            .add(
+                0,
+                Shape::Line,
+                vec![[0.0, 0.0], [100.0, 0.0]],
+                Default::default(),
+                None,
+            )
+            .unwrap();
+        assert!(
+            volume_sheet(&p, &Takeoff::default()).is_none(),
+            "belum bertanggal"
+        );
+        let stage = p.sheet(0).unwrap().stages[0].id.clone();
+        p.set_date(
+            &[id].into_iter().collect(),
+            Some("2026-12-01"),
+            Some(&stage),
+        )
+        .unwrap();
+        let sheet = volume_sheet(&p, &Takeoff::default()).unwrap();
+        assert_eq!(sheet.rows[1][4].v, xlsx::Value::Number(0.0));
+        assert_eq!(sheet.rows[1][6].v, xlsx::Value::Number(1.0));
     }
 
     #[test]

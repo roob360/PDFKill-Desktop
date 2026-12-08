@@ -243,8 +243,8 @@ impl Viewer {
         }
     }
 
-    /// Klik kanan di Progres: pada garis ada Potong di sini; dua garis terpilih atau lebih
-    /// ada Gabung garis; selebihnya menu biasa.
+    /// Klik kanan di Progres: pada elemen ada Salin ke lembar; pada garis juga Potong di sini,
+    /// dan Gabung garis bila dua garis atau lebih terpilih; di tempat kosong menu biasa.
     fn progress_menu(
         &mut self,
         ctx: &egui::Context,
@@ -277,16 +277,16 @@ impl Viewer {
             .copied()
             .filter(|id| is_line(id))
             .collect();
-        let mut rows = Vec::new();
+        if self.marks.menu_at.is_none() {
+            self.empty_engineering_menu(ctx, response, PROGRESS_EMPTY);
+            return;
+        }
+        let mut rows = vec![Row::Item(Icon::Extract, "Salin ke lembar", "", None)];
         if cut.is_some() {
             rows.push(Row::Item(Icon::SplitTag, "Potong di sini", "", None));
         }
-        if self.marks.menu_at.is_some() && lines.len() > 1 {
+        if lines.len() > 1 {
             rows.push(Row::Item(Icon::Merge, "Gabung garis", "", None));
-        }
-        if rows.is_empty() {
-            self.empty_engineering_menu(ctx, response, PROGRESS_EMPTY);
-            return;
         }
         let mut pick = None;
         response.context_menu(|ui| {
@@ -294,7 +294,8 @@ impl Viewer {
         });
         let Some(row) = pick else { return };
         let result = match (row, cut) {
-            (0, Some((id, at))) => self.cut_mark(id, at).map(|_| "Garis dipotong"),
+            (0, _) => return self.open_copy_marks(),
+            (1, Some((id, at))) => self.cut_mark(id, at).map(|_| "Garis dipotong"),
             _ => self.join_marks(&lines).map(|_| "Garis digabung"),
         };
         match result {
