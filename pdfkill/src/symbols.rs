@@ -156,9 +156,12 @@ pub struct Hit {
     pub w: f64,
     pub h: f64,
     pub score: f64,
+    /// Cocok dengan contoh yang diputar 90 derajat searah jarum jam.
+    pub turned: bool,
 }
 
 struct Found {
+    turned: bool,
     x: usize,
     y: usize,
     w: usize,
@@ -193,6 +196,7 @@ pub fn find_matches(
         img: Img,
         ow: usize,
         oh: usize,
+        turned: bool,
     }
     let mut variants = Vec::new();
     for t in templates {
@@ -205,6 +209,7 @@ pub fn find_matches(
             img: d.clone(),
             ow: t.w,
             oh: t.h,
+            turned: false,
         });
         if d.w.abs_diff(d.h) >= 2 {
             let r = d.rotate90();
@@ -213,6 +218,7 @@ pub fn find_matches(
                 img: r,
                 ow: t.h,
                 oh: t.w,
+                turned: true,
             });
         }
     }
@@ -232,6 +238,7 @@ pub fn find_matches(
         let full = |x: usize, y: usize| score_at(&small, &big, &v.p, x, y, (60.0, 0.4, 2.5));
         let mut push = |x: usize, y: usize, score: f64| {
             found.push(Found {
+                turned: v.turned,
                 x,
                 y,
                 w: v.p.w,
@@ -308,6 +315,7 @@ pub fn find_matches(
             w: c.ow as f64,
             h: c.oh as f64,
             score: c.score,
+            turned: c.turned,
         })
         .collect())
 }
@@ -412,11 +420,12 @@ impl crate::viewer::Viewer {
                         w: h.w / s,
                         h: h.h / s,
                         score: (h.score * 1000.0).round() / 1000.0,
+                        turned: h.turned,
                     })
                     .collect();
                 let run = crate::detect_log::Run { date: String::new(), item: 0, threshold, template: crate::detect_log::Packed::pack(&template, s), found };
                 if let Ok(mut slot) = slot.lock() {
-                    *slot = Some((page, crate::detect_log::Outcome { run }));
+                    *slot = Some((page, crate::detect_log::Outcome { run, sample: template }));
                 }
                 Ok(String::new())
             })
@@ -479,5 +488,38 @@ mod tests {
             assert!(hits.iter().any(|hit| (hit.x + 4.0 - sx as f64).abs() <= 4.0
                 && (hit.y + 4.0 - sy as f64).abs() <= 4.0));
         }
+    }
+
+    #[test]
+    fn rotated_copy_is_reported_as_turned() {
+        // Huruf L: batang tegak dan alas.
+        let mut shape = Img {
+            gray: vec![255; 30 * 20],
+            w: 30,
+            h: 20,
+        };
+        for y in 2..18 {
+            for x in 2..28 {
+                if x < 8 || y >= 13 {
+                    shape.gray[y * 30 + x] = 0;
+                }
+            }
+        }
+        let mut page = Img {
+            gray: vec![255; 200 * 100],
+            w: 200,
+            h: 100,
+        };
+        for (part, ox) in [(shape.clone(), 20), (shape.rotate90(), 120)] {
+            for y in 0..part.h {
+                for x in 0..part.w {
+                    page.gray[(30 + y) * 200 + ox + x] = part.gray[y * part.w + x];
+                }
+            }
+        }
+        let mut hits = find_matches(&page, &[shape], 0.9, 40, |_| true).unwrap();
+        hits.sort_by(|a, b| a.x.total_cmp(&b.x));
+        let turned: Vec<bool> = hits.iter().map(|h| h.turned).collect();
+        assert_eq!(turned, [false, true], "{hits:?}");
     }
 }

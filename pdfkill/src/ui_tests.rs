@@ -3152,8 +3152,26 @@ fn foto_cari_simbol() {
         let v = viewer_mut(&mut app);
         let (w, h) = v.sizes[0];
         let flow = v.find_flow.as_mut().unwrap();
+        // Contoh: setengah lingkaran bertangkai, tidak simetris agar putaran tampak.
+        let side = 90;
+        let gray = (0..side * side)
+            .map(|k| {
+                let (x, y) = ((k % side) as f64 - 45.0, (k / side) as f64 - 45.0);
+                let arc = y <= 0.0 && (x.hypot(y) - 36.0).abs() < 2.0;
+                let base = y.abs() < 2.0 && x.abs() < 42.0;
+                let stem = x.abs() < 2.0 && (0.0..36.0).contains(&y);
+                let tick = (y - 20.0).abs() < 2.0 && (0.0..20.0).contains(&x);
+                if arc || base || stem || tick { 0 } else { 255 }
+            })
+            .collect();
+        flow.set_sample(crate::symbols::Img {
+            gray,
+            w: side,
+            h: side,
+        });
         let found: Vec<Found> = (0..5)
             .map(|i| Found {
+                turned: i % 2 == 1,
                 page: 0,
                 x: w as f64 * (0.3 + 0.1 * i as f64),
                 y: h as f64 * 0.5,
@@ -3163,6 +3181,7 @@ fn foto_cari_simbol() {
             })
             .collect();
         flow.add_hits(&found);
+        flow.add_manual([w as f64 * 0.5, h as f64 * 0.65]);
         flow.picked.insert(2);
         flow.stage = Stage::Review;
     }

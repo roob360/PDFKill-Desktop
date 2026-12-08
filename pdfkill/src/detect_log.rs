@@ -62,6 +62,9 @@ pub struct Found {
     pub w: f64,
     pub h: f64,
     pub score: f64,
+    /// Hanya untuk tanda di layar; tidak disimpan.
+    #[serde(skip)]
+    pub turned: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -93,6 +96,8 @@ pub struct Log {
 /// Hasil satu pencarian dari utas latar.
 pub struct Outcome {
     pub run: Run,
+    /// Citra contoh, untuk menggambar tanda mengikuti bentuknya.
+    pub sample: Img,
 }
 
 pub type Slot = Arc<Mutex<Option<(usize, Outcome)>>>;
@@ -490,6 +495,7 @@ mod tests {
 
     fn found(x: f64, score: f64) -> Found {
         Found {
+            turned: false,
             page: 0,
             x,
             y: 10.0,

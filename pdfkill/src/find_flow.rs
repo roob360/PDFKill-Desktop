@@ -2,6 +2,7 @@
 //! hasil sementara (hapus kelebihan dengan Del, klik yang terlewat, seret contoh baru), lalu terima. Koreksi tercatat
 //! lewat `detect_log` dan dipelajari otomatis.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap};
 
 use eframe::egui::{self, Align2, Color32, CursorIcon, Pos2, Rect, Stroke, StrokeKind, vec2};
@@ -9,6 +10,7 @@ use eframe::egui::{self, Align2, Color32, CursorIcon, Pos2, Rect, Stroke, Stroke
 use crate::detect_log::{Found, Packed, Run};
 use crate::dialog::{self, Kind};
 use crate::measure::{Projection, Tool};
+use crate::symbols::Img;
 use crate::takeoff::Point;
 use crate::theme::{color, palette, tokens};
 use crate::viewer::Viewer;
@@ -35,6 +37,40 @@ pub struct Hit {
     pub score: f64,
     /// Ditambah pengguna dengan klik; bukan temuan detektor.
     pub manual: bool,
+    turned: bool,
+    /// Indeks `FindFlow::shapes`; kosong = digambar sebagai kotak.
+    shape: Option<usize>,
+}
+
+/// Citra satu contoh dan tintanya (biasa, terpilih), dibuat saat pertama digambar.
+struct Shape {
+    img: Img,
+    ink: OnceCell<[egui::TextureHandle; 2]>,
+}
+
+const ORANGE: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
+
+/// Garis tinta contoh berwarna oranye, ditebalkan `radius` piksel; sisanya tembus pandang.
+fn ink(img: &Img, radius: usize) -> egui::ColorImage {
+    let limit = crate::deskew::otsu(&img.gray);
+    let dark = |x: usize, y: usize| {
+        let g = img.gray[y * img.w + x];
+        g <= limit && g < 250
+    };
+    let mut out = egui::ColorImage::filled([img.w, img.h], Color32::TRANSPARENT);
+    for y in 0..img.h {
+        for x in 0..img.w {
+            if !dark(x, y) {
+                continue;
+            }
+            for ny in y.saturating_sub(radius)..=(y + radius).min(img.h - 1) {
+                for nx in x.saturating_sub(radius)..=(x + radius).min(img.w - 1) {
+                    out.pixels[ny * img.w + nx] = ORANGE;
+                }
+            }
+        }
+    }
+    out
 }
 
 pub struct FindFlow {
@@ -51,6 +87,7 @@ pub struct FindFlow {
     pub poly: Vec<Point>,
     /// Ukuran kotak contoh terakhir, untuk titik tambahan saat belum ada temuan.
     sample: [f64; 2],
+    shapes: Vec<Shape>,
 }
 
 impl FindFlow {
@@ -65,6 +102,7 @@ impl FindFlow {
             drag: None,
             poly: Vec::new(),
             sample: [20.0, 20.0],
+            shapes: Vec::new(),
         }
     }
 
@@ -80,6 +118,8 @@ impl FindFlow {
                     h: f.h,
                     score: f.score,
                     manual: false,
+                    turned: f.turned,
+                    shape: self.shapes.len().checked_sub(1),
                 });
             }
         }
@@ -100,6 +140,16 @@ impl FindFlow {
             h,
             score: 1.0,
             manual: true,
+            turned: false,
+            shape: None,
+        });
+    }
+
+    /// Contoh yang dipakai temuan berikutnya.
+    pub fn set_sample(&mut self, img: Img) {
+        self.shapes.push(Shape {
+            img,
+            ink: OnceCell::new(),
         });
     }
 
@@ -400,28 +450,55 @@ impl Viewer {
                 painter.circle_filled(p, 3.5, accent);
             }
         }
-        let orange = Color32::from_rgb(0xF5, 0x9E, 0x0B);
         for (i, h) in flow.hits.iter().enumerate() {
             if flow.gone.contains(&i) {
                 continue;
             }
-            let r = rect_of(
-                [h.x - h.w / 2.0, h.y - h.h / 2.0],
-                [h.x + h.w / 2.0, h.y + h.h / 2.0],
-            )
-            .expand(3.0);
+            // Sudut kiri atas, kanan atas, kanan bawah, kiri bawah; ikut putaran tampilan.
+            let quad = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| {
+                let at = [h.x + x * h.w / 2.0, h.y + y * h.h / 2.0];
+                self.to_screen(view, flow.page, at)
+            });
+            let r = Rect::from_points(&quad).expand(3.0);
+            let side = quad[0].distance(quad[1]).min(quad[1].distance(quad[2]));
             let picked = flow.picked.contains(&i);
-            painter.rect_filled(
-                r,
-                3.0,
-                orange.gamma_multiply(if picked { 0.35 } else { 0.15 }),
-            );
-            painter.rect_stroke(
-                r,
-                3.0,
-                Stroke::new(if picked { 2.5 } else { 1.5 }, orange),
-                StrokeKind::Outside,
-            );
+            let shape = h.shape.and_then(|k| flow.shapes.get(k));
+            if side < 12.0 {
+                painter.circle_filled(r.center(), if picked { 6.0 } else { 4.0 }, ORANGE);
+            } else if h.manual {
+                let width = if picked { 5.0 } else { 3.0 };
+                let radius = (side / 4.0).max(6.0);
+                painter.circle_stroke(r.center(), radius, Stroke::new(width, ORANGE));
+            } else if let Some(shape) = shape {
+                let textures = shape.ink.get_or_init(|| {
+                    // Tebal sebanding ukuran contoh agar tetap terlihat saat diperkecil.
+                    let side = shape.img.w.min(shape.img.h);
+                    [side.div_ceil(40), side.div_ceil(18)].map(|radius| {
+                        ctx.load_texture(
+                            "tanda-simbol",
+                            ink(&shape.img, radius),
+                            egui::TextureOptions::LINEAR,
+                        )
+                    })
+                });
+                let mut uv = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+                if h.turned {
+                    uv.rotate_right(1);
+                }
+                let mut mesh = egui::Mesh::with_texture(textures[usize::from(picked)].id());
+                for (pos, (u, v)) in quad.into_iter().zip(uv) {
+                    mesh.vertices.push(egui::epaint::Vertex {
+                        pos,
+                        uv: egui::pos2(u, v),
+                        color: Color32::WHITE,
+                    });
+                }
+                mesh.add_triangle(0, 1, 2);
+                mesh.add_triangle(0, 2, 3);
+                painter.add(mesh);
+            } else {
+                painter.rect_stroke(r, 3.0, Stroke::new(1.5, ORANGE), StrokeKind::Outside);
+            }
             if picked {
                 let c = r.right_top();
                 painter.circle_filled(c, 8.0, color(t.danger));
@@ -439,7 +516,7 @@ impl Viewer {
             let tint = if flow.stage == Stage::Area {
                 accent
             } else {
-                orange
+                ORANGE
             };
             painter.rect_filled(r, 2.0, tint.gamma_multiply(0.12));
             painter.rect_stroke(r, 2.0, Stroke::new(1.5, tint), StrokeKind::Inside);
@@ -562,6 +639,7 @@ impl Viewer {
             .cloned()
             .collect();
         let skipped = outcome.run.found.len() - fresh.len();
+        flow.set_sample(outcome.sample);
         flow.add_hits(&fresh);
         if flow.template.is_none() {
             flow.template = outcome.run.template;
@@ -640,6 +718,7 @@ impl Viewer {
                     w: h.w,
                     h: h.h,
                     score: (h.score * 1000.0).round() / 1000.0,
+                    turned: h.turned,
                 })
                 .collect(),
         };
@@ -662,6 +741,7 @@ mod tests {
     #[test]
     fn merges_overlapping_hits_and_counts_deleted() {
         let f = |x: f64| Found {
+            turned: false,
             page: 0,
             x,
             y: 10.0,
