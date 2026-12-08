@@ -402,14 +402,14 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "markup.add",
-        help: "Tambah markup: pen (2+ titik), cloud, rect, oval, line, arrow (2 titik), stamp, atau note (1 titik)",
+        help: "Tambah markup: pen (2+ titik), cloud, rect, oval, line, arrow, check, cross (2 titik), stamp, atau note (1 titik)",
         params: &[
             PAGE,
             (
                 "kind",
                 "string",
                 true,
-                "pen, cloud, rect, oval, line, arrow, stamp, atau note",
+                "pen, cloud, rect, oval, line, arrow, check, cross, stamp, atau note",
             ),
             POINTS,
             ("text", "string", false, "Tulisan stempel atau isi catatan"),

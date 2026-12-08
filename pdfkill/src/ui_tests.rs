@@ -1950,6 +1950,22 @@ fn dragging_with_a_shape_tool_makes_that_shape() {
 }
 
 #[test]
+fn check_stamp_places_one_mark_per_click_in_its_own_colour() {
+    use crate::markup_view::MarkupTool;
+    let mut app = engineering();
+    viewer_mut(&mut app).set_markup_tool(MarkupTool::Check);
+    app.run_steps(3);
+    tap(&mut app, [100.0, 300.0]);
+    click(&mut app, "Silang");
+    tap(&mut app, [200.0, 300.0]);
+    let items = &viewer(&app).project.as_ref().unwrap().markup.data.items;
+    let got: Vec<_> = items.iter().map(|a| (a.label(), a.color())).collect();
+    assert_eq!(got, [("Centang", "#2fa84f"), ("Silang", "#ff3b30")]);
+    let [x0, y0, x1, y1] = items[1].bounds();
+    assert!((x1 - x0 - 16.0).abs() < 0.1 && ((y0 + y1) / 2.0 - 300.0).abs() < 1.0);
+}
+
+#[test]
 fn markup_draw_move_hide_save_and_reload() {
     use crate::markup_view::MarkupTool;
     use serde_json::json;
@@ -2048,6 +2064,23 @@ fn foto_markup() {
     shoot(&mut app, "markup-bentuk.png");
     app.ctx.set_theme(egui::Theme::Dark);
     shoot(&mut app, "markup-bentuk-gelap.png");
+    app.ctx.set_theme(egui::Theme::Light);
+    click(&mut app, "Cap periksa");
+    for (name, x) in [
+        ("Centang", 100),
+        ("Silang", 140),
+        ("Bulat", 180),
+        ("Kotak", 220),
+    ] {
+        // "Kotak" juga nama tombol bentuk di pita: pakai yang paling bawah (bilah).
+        app.get_all_by_label(name)
+            .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+            .expect("tombol tanda")
+            .click();
+        app.run_steps(3);
+        tap(&mut app, [f64::from(x), 580.0]);
+    }
+    shoot(&mut app, "markup-cap.png");
     let out = folder.join("markup.pdf");
     let _ = std::fs::remove_file(&out);
     viewer_mut(&mut app)

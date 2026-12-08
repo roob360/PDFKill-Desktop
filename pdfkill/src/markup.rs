@@ -24,16 +24,27 @@ const TEXT_LIMIT: usize = 5000;
 
 /// Bentuk disimpan sebagai `pen` berisi titik jiplakannya: aplikasi lama menolak jenis baru,
 /// jadi ia cukup menampilkan garis tepinya.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
 pub enum ShapeKind {
     Rect,
     Oval,
     Line,
     Arrow,
+    /// Cap periksa. Bulat dan kotaknya memakai `Oval` penuh dan `Rect`.
+    #[default]
+    Check,
+    Cross,
 }
 
 impl ShapeKind {
-    const ALL: [Self; 4] = [Self::Rect, Self::Oval, Self::Line, Self::Arrow];
+    const ALL: [Self; 6] = [
+        Self::Rect,
+        Self::Oval,
+        Self::Line,
+        Self::Arrow,
+        Self::Check,
+        Self::Cross,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -41,6 +52,8 @@ impl ShapeKind {
             Self::Oval => "oval",
             Self::Line => "line",
             Self::Arrow => "arrow",
+            Self::Check => "check",
+            Self::Cross => "cross",
         }
     }
 
@@ -50,6 +63,8 @@ impl ShapeKind {
             Self::Oval => "Oval",
             Self::Line => "Garis",
             Self::Arrow => "Panah",
+            Self::Check => "Centang",
+            Self::Cross => "Silang",
         }
     }
 
@@ -77,6 +92,15 @@ impl ShapeKind {
                     .collect()
             }
             Self::Line => vec![a, b],
+            Self::Check => {
+                let at = |x: f64, y: f64| [a[0] + (b[0] - a[0]) * x, a[1] + (b[1] - a[1]) * y];
+                vec![at(0.0, 0.5625), at(0.3125, 0.875), at(1.0, 0.125)]
+            }
+            // Dua coretan dalam satu garis: kembali lewat tengah.
+            Self::Cross => {
+                let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+                vec![a, b, middle, [b[0], a[1]], [a[0], b[1]]]
+            }
             Self::Arrow => {
                 let back = (a[1] - b[1]).atan2(a[0] - b[0]);
                 let head = (distance(a, b) / 3.0).min(14.0);

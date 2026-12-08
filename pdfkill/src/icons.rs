@@ -36,6 +36,7 @@ icons! {
     Calendar = "calendar",
     CalendarEdit = "calendaredit",
     CalendarFilter = "calfilter",
+    Check = "check",
     Chevron = "chevron",
     Circle = "circle",
     Cloud = "cloud",

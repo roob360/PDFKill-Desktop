@@ -26,12 +26,26 @@ pub const COLORS: [(&str, &str); 8] = [
 /// Tebal garis (poin) untuk Tipis, Sedang, Tebal; yang pertama sama dengan bawaan lama.
 pub const WIDTHS: [(&str, f64); 3] = [("Tipis", 2.0), ("Sedang", 4.0), ("Tebal", 8.0)];
 
+/// Sisi cap periksa dalam poin; tebal garisnya seperdelapan sisi.
+const MARK_SIZES: [(usize, &str); 3] = [(0, "Kecil"), (1, "Sedang"), (2, "Besar")];
+const MARK_SIDES: [f64; 3] = [10.0, 16.0, 24.0];
+const MARKS: [(ShapeKind, &str); 4] = [
+    (ShapeKind::Check, "Centang"),
+    (ShapeKind::Cross, "Silang"),
+    (ShapeKind::Oval, "Bulat"),
+    (ShapeKind::Rect, "Kotak"),
+];
+const RED: usize = 0;
+const GREEN: usize = 3;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum MarkupTool {
     Select,
     Pen,
     Cloud,
     Shape(ShapeKind),
+    /// Cap periksa: sekali klik satu tanda.
+    Check,
     Stamp,
     Note,
     Sign,
@@ -45,6 +59,10 @@ pub struct MarkupState {
     pub width: usize,
     /// Isian Kotak dan Oval baru.
     pub fill: Fill,
+    /// Tanda cap periksa; warna dan ukurannya terpisah dari markup lain.
+    mark: ShapeKind,
+    mark_color: Option<usize>,
+    mark_size: Option<usize>,
     pub selected: Option<u64>,
     /// Gambar yang sedang dibuat: halaman dan titiknya.
     draft: Option<(usize, Vec<Point>)>,
@@ -133,6 +151,16 @@ impl MarkupState {
 
     fn color(&self) -> &'static str {
         COLORS[self.color.min(COLORS.len() - 1)].1
+    }
+
+    /// Silang pindah ke merah, centang ke hijau; bulat dan kotak memakai warna terakhir.
+    fn pick_mark(&mut self, mark: ShapeKind) {
+        self.mark = mark;
+        match mark {
+            ShapeKind::Check => self.mark_color = Some(GREEN),
+            ShapeKind::Cross => self.mark_color = Some(RED),
+            _ => {}
+        }
     }
 }
 
@@ -224,6 +252,25 @@ impl Viewer {
         self.markup_state.color = picked;
         if done || response.should_close() {
             self.markup_state.color_open = false;
+        }
+    }
+
+    /// Pasang satu cap periksa berpusat di `at`.
+    fn place_mark(&mut self, page: usize, [x, y]: Point) {
+        let state = &self.markup_state;
+        let (mark, color) = (state.mark, COLORS[state.mark_color.unwrap_or(GREEN)].1);
+        let side = MARK_SIDES[state.mark_size.unwrap_or(1)];
+        let half = side / 2.0;
+        let fill = match mark {
+            ShapeKind::Oval => Fill::Solid,
+            _ => Fill::None,
+        };
+        if let Some(project) = &mut self.project {
+            let ends = [[x - half, y - half], [x + half, y + half]];
+            let width = Some(side / 8.0);
+            project
+                .markup
+                .add_shape(mark, page, ends, color, width, fill);
         }
     }
 
@@ -322,6 +369,13 @@ impl Viewer {
                     });
                 }
             }
+            MarkupTool::Check => {
+                if response.clicked()
+                    && let Some((page, at)) = pointer.and_then(|p| self.locate(view, p))
+                {
+                    self.place_mark(page, at);
+                }
+            }
             MarkupTool::Sign => {
                 if response.clicked()
                     && let Some((page, at)) = pointer.and_then(|p| self.locate(view, p))
@@ -402,10 +456,19 @@ impl Viewer {
             return;
         }
         let t = theme::palette(ui.ctx());
+        let cap = self.markup_state.tool == Some(MarkupTool::Check);
         let (mut color_now, mut width_now) = (self.markup_state.color, self.markup_state.width);
+        if cap {
+            color_now = self.markup_state.mark_color.unwrap_or(GREEN);
+        }
+        let (mark_now, mut size_now) = (
+            self.markup_state.mark,
+            self.markup_state.mark_size.unwrap_or(1),
+        );
+        let mut picked = None;
         let lines = !matches!(
             self.markup_state.tool,
-            Some(MarkupTool::Stamp | MarkupTool::Note)
+            Some(MarkupTool::Stamp | MarkupTool::Note | MarkupTool::Check)
         );
         let fills = matches!(self.markup_state.tool, Some(MarkupTool::Shape(s)) if s.closed());
         let mut fill_now = self.markup_state.fill;
@@ -420,6 +483,14 @@ impl Viewer {
                         vec2(0.0, 32.0),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
+                            if cap {
+                                for (mark, name) in MARKS {
+                                    if mark_button(ui, mark, name, mark == mark_now) {
+                                        picked = Some(mark);
+                                    }
+                                }
+                                ui.add_space(4.0);
+                            }
                             for (i, (name, hex)) in COLORS.iter().enumerate() {
                                 let (rect, response) =
                                     ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::click());
@@ -480,13 +551,28 @@ impl Viewer {
                                     dialog::choices(ui, &mut fill_now, &options);
                                 });
                             }
+                            if cap {
+                                ui.add_space(4.0);
+                                ui.allocate_ui(vec2(156.0, 32.0), |ui| {
+                                    dialog::choices(ui, &mut size_now, &MARK_SIZES);
+                                });
+                            }
                         },
                     );
                 });
             });
-        self.markup_state.color = color_now;
-        self.markup_state.width = width_now;
-        self.markup_state.fill = fill_now;
+        let state = &mut self.markup_state;
+        if cap {
+            state.mark_color = Some(color_now);
+            state.mark_size = Some(size_now);
+            if let Some(mark) = picked {
+                state.pick_mark(mark);
+            }
+        } else {
+            state.color = color_now;
+        }
+        state.width = width_now;
+        state.fill = fill_now;
     }
 
     /// Sudut tanda tangan terpilih yang berada di bawah titik layar `at`.
@@ -619,7 +705,16 @@ impl Viewer {
                 paint_fill(painter, &line, swatch(state.color()), state.fill);
             }
             let width = (state.line_width() as f32 * self.zoom as f32).clamp(1.0, 40.0);
-            painter.add(Shape::line(line, Stroke::new(width, swatch(state.color()))));
+            let shape = match tool {
+                MarkupTool::Shape(shape) => Some(shape),
+                _ => None,
+            };
+            stroke_trace(
+                painter,
+                line,
+                Stroke::new(width, swatch(state.color())),
+                shape,
+            );
         }
     }
 
@@ -633,7 +728,7 @@ impl Viewer {
             ("pen", points) => {
                 let line: Vec<Pos2> = points.iter().map(|&p| to(p)).collect();
                 paint_fill(painter, &line, tint, a.fill());
-                painter.add(Shape::line(line, Stroke::new(width, tint)));
+                stroke_trace(painter, line, Stroke::new(width, tint), a.shape());
             }
             ("cloud", &[from, until, ..]) => {
                 let line = markup::cloud(from, until).into_iter().map(to).collect();
@@ -808,6 +903,45 @@ impl Viewer {
             return;
         }
         self.markup_state.form = Some(form);
+    }
+}
+
+/// Tombol tanda di bilah cap periksa, digambar dari jiplakan yang sama dengan hasilnya.
+fn mark_button(ui: &mut Ui, mark: ShapeKind, name: &str, on: bool) -> bool {
+    let t = theme::palette(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(vec2(36.0, 28.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name.to_owned()));
+    if on {
+        ui.painter()
+            .rect_filled(rect, 8.0, theme::color(t.accent_soft));
+    }
+    let ink = theme::color(if on { t.accent } else { t.text });
+    let c = rect.center();
+    if mark == ShapeKind::Oval {
+        ui.painter().circle_filled(c, 6.0, ink);
+    } else {
+        let ends = mark.trace(
+            [f64::from(c.x) - 7.0, f64::from(c.y) - 7.0],
+            [f64::from(c.x) + 7.0, f64::from(c.y) + 7.0],
+        );
+        let line = ends
+            .iter()
+            .map(|p| egui::pos2(p[0] as f32, p[1] as f32))
+            .collect();
+        stroke_trace(ui.painter(), line, Stroke::new(1.6, ink), Some(mark));
+    }
+    response.on_hover_text(name).clicked()
+}
+
+/// Panah dan Silang berbalik arah di jiplakannya; sambungan egui di titik balik meruncing,
+/// jadi keduanya digambar per ruas.
+fn stroke_trace(painter: &Painter, line: Vec<Pos2>, stroke: Stroke, shape: Option<ShapeKind>) {
+    if matches!(shape, Some(ShapeKind::Arrow | ShapeKind::Cross)) {
+        for ends in line.windows(2) {
+            painter.line_segment([ends[0], ends[1]], stroke);
+        }
+    } else {
+        painter.add(Shape::line(line, stroke));
     }
 }
 
