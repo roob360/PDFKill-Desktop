@@ -3196,3 +3196,35 @@ fn foto_menu_baru() {
     click(&mut app, "Ubah posisi dan ukuran");
     shot(&mut app, "gambar-diangkat");
 }
+
+#[test]
+fn exported_markup_pdf_carries_the_signature() {
+    let mut app = engineering();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(8, 4, image::Rgba([0, 0, 0, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    use base64::Engine as _;
+    let url = format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(png.get_ref())
+    );
+    let project = viewer_mut(&mut app).project.as_mut().unwrap();
+    project
+        .markup
+        .add_sign(0, [100.0, 100.0], &url, 80.0, 40.0)
+        .unwrap();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/uji-ttd-ekspor.pdf");
+    let _ = std::fs::remove_file(&path);
+    viewer_mut(&mut app)
+        .write_output(crate::report_tools::Output::Markup, &path)
+        .unwrap();
+    let bytes = std::sync::Arc::new(std::fs::read(&path).unwrap());
+    let shown = hayro::hayro_syntax::Pdf::new(bytes).unwrap();
+    let content = crate::extract::page_content(
+        &shown.pages()[0],
+        &hayro::hayro_interpret::InterpreterCache::new(),
+        &hayro::hayro_interpret::InterpreterSettings::default(),
+    );
+    assert_eq!(content.images.len(), 1, "tanda tangan ikut");
+}

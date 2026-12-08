@@ -92,6 +92,25 @@ pub enum Insert {
     Link,
 }
 
+/// Tempel tanda tangan yang terlihat ke salinan `pdf`. `markup_view::drawings` tidak
+/// memuatnya (gambar, bukan garis), jadi setiap keluaran harus memanggil ini juga.
+pub(crate) fn burn_signatures(pdf: Vec<u8>, data: &crate::markup::Data) -> Result<Vec<u8>, String> {
+    use base64::Engine as _;
+    let mut out = pdf;
+    let shown = |a: &&crate::markup::Annot| data.show && a.kind == "sign" && !a.hidden;
+    for a in data.items.iter().filter(shown) {
+        let png = a
+            .extra
+            .get("img")
+            .and_then(|v| v.as_str())
+            .and_then(|url| url.split_once(',').map(|(_, b64)| b64))
+            .and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok())
+            .ok_or("Tanda tangan tidak terbaca")?;
+        out = doc_ops::add_image(&std::sync::Arc::new(out), a.page, a.bounds(), &png)?;
+    }
+    Ok(out)
+}
+
 impl Viewer {
     /// Tulis hasil ke berkas baru; berkas sumber tidak boleh tertimpa.
     pub(crate) fn write_copy(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -161,7 +180,6 @@ impl Viewer {
 
     /// Gambar markup (garis, awan, stempel) dan tanda tangan ke salinan `pdf`.
     fn bake_markup(&self, pdf: Vec<u8>) -> Result<Vec<u8>, String> {
-        use base64::Engine as _;
         let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
         let data = &project.markup.data;
         let mut out = pdf;
@@ -169,17 +187,7 @@ impl Viewer {
         if !pages.is_empty() {
             out = crate::pdf_export::burn(&std::sync::Arc::new(out), &pages)?;
         }
-        for a in data.items.iter().filter(|a| a.kind == "sign" && !a.hidden) {
-            let png = a
-                .extra
-                .get("img")
-                .and_then(|v| v.as_str())
-                .and_then(|url| url.split_once(',').map(|(_, b64)| b64))
-                .and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok())
-                .ok_or("Tanda tangan tidak terbaca")?;
-            out = doc_ops::add_image(&std::sync::Arc::new(out), a.page, a.bounds(), &png)?;
-        }
-        Ok(out)
+        burn_signatures(out, data)
     }
 
     pub(crate) fn compress_document(&mut self) {

@@ -401,6 +401,7 @@ impl Viewer {
                 pages.extend(markup_view::drawings(&project.markup.data));
                 pages.extend(mapping_view::drawings(&project.mapping));
                 let bytes = pdf_export::burn(&project.pdf, &markup_export::merged(pages))?;
+                let bytes = crate::doc_tools::burn_signatures(bytes, &project.markup.data)?;
                 std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
             }
             PrintWith::Progress => {

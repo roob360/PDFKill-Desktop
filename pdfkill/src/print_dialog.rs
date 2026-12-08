@@ -289,6 +289,11 @@ impl Viewer {
         } else {
             pdf_export::burn(&std::sync::Arc::new(base), &markup_export::merged(drawings))?
         };
+        let burned = if form.markup {
+            crate::doc_tools::burn_signatures(burned, &project.markup.data)?
+        } else {
+            burned
+        };
         if form.stamp {
             stamp_pages(&burned)
         } else {

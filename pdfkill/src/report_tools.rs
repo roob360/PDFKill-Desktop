@@ -77,7 +77,12 @@ impl Viewer {
         let takeoff = &project.takeoff;
         let mut notes = markup_view::drawings(&project.markup.data);
         notes.extend(mapping_view::drawings(&project.mapping));
-        if takeoff.data.measures.is_empty() && (kind != Output::Markup || notes.is_empty()) {
+        let markup = &project.markup.data;
+        // Tanda tangan bukan bagian `notes`; dokumen yang hanya bertanda tangan tetap bisa diekspor.
+        let signed = markup.show && markup.items.iter().any(|a| a.kind == "sign" && !a.hidden);
+        if takeoff.data.measures.is_empty()
+            && (kind != Output::Markup || (notes.is_empty() && !signed))
+        {
             return Err("Belum ada ukuran takeoff".into());
         }
         let mut done = "Berkas disimpan".to_owned();
@@ -103,7 +108,8 @@ impl Viewer {
             Output::Markup => {
                 let mut pages = markup_export::drawings(takeoff);
                 pages.extend(notes);
-                pdf_export::burn(&project.pdf, &markup_export::merged(pages))?
+                let bytes = pdf_export::burn(&project.pdf, &markup_export::merged(pages))?;
+                crate::doc_tools::burn_signatures(bytes, &project.markup.data)?
             }
             Output::Annotations => {
                 let (bytes, written, skipped) = markup_export::annotate(&project.pdf, takeoff)?;

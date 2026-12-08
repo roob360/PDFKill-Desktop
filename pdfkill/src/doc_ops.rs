@@ -519,19 +519,6 @@ pub fn add_image(
     let width = rect[2] - rect[0];
     let height = width * f64::from(h) / f64::from(w.max(1));
     let [a, b, c, d, e, f] = back;
-    // Satuan gambar (0..1, y ke atas) menjadi kotak layar (y ke bawah), lalu ke halaman.
-    let content = format!(
-        "Q\nq {a:.6} {b:.6} {c:.6} {d:.6} {e:.4} {f:.4} cm q {width:.3} 0 0 {:.3} {:.3} {:.3} cm /PKGb Do Q Q\n",
-        -height,
-        rect[0],
-        rect[1] + height,
-    );
-    let open = doc.add_object(Stream::new(Dictionary::new(), b"q\n".to_vec()));
-    let ours = doc.add_object(Stream::new(Dictionary::new(), content.into_bytes()));
-    let mut contents: Vec<Object> = vec![open.into()];
-    contents.extend(doc.get_page_contents(id).into_iter().map(Object::from));
-    contents.push(ours.into());
-
     let owned = |doc: &Document, value: Option<Object>| -> Dictionary {
         value
             .and_then(|v| {
@@ -543,7 +530,25 @@ pub fn add_image(
     };
     let mut resources = owned(&doc, inherited(&doc, id, b"Resources"));
     let mut objects = owned(&doc, resources.get(b"XObject").ok().cloned());
-    objects.set("PKGb", image);
+    // Nama harus belum terpakai: nama yang sama membuat gambar lama tampil sebagai yang baru.
+    let name = (0..)
+        .map(|n| format!("PKGb{n}"))
+        .find(|n| !objects.has(n.as_bytes()))
+        .unwrap_or_default();
+    // Satuan gambar (0..1, y ke atas) menjadi kotak layar (y ke bawah), lalu ke halaman.
+    let content = format!(
+        "Q\nq {a:.6} {b:.6} {c:.6} {d:.6} {e:.4} {f:.4} cm q {width:.3} 0 0 {:.3} {:.3} {:.3} cm /{name} Do Q Q\n",
+        -height,
+        rect[0],
+        rect[1] + height,
+    );
+    let open = doc.add_object(Stream::new(Dictionary::new(), b"q\n".to_vec()));
+    let ours = doc.add_object(Stream::new(Dictionary::new(), content.into_bytes()));
+    let mut contents: Vec<Object> = vec![open.into()];
+    contents.extend(doc.get_page_contents(id).into_iter().map(Object::from));
+    contents.push(ours.into());
+
+    objects.set(name, image);
     resources.set("XObject", objects);
     let page = doc
         .get_object_mut(id)
@@ -1095,6 +1100,31 @@ mod tests {
         for (got, want) in b.iter().zip([50.0, 50.0, 150.0, 150.0]) {
             assert!((got - want).abs() < 0.5, "{b:?}");
         }
+    }
+
+    #[test]
+    fn two_images_on_one_page_keep_their_own_pixels() {
+        let source = sample();
+        let colour = |rgb: [u8; 3]| {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbImage::from_pixel(4, 4, image::Rgb(rgb))
+                .write_to(&mut png, image::ImageFormat::Png)
+                .unwrap();
+            png.into_inner()
+        };
+        let one = add_image(&source, 0, [20.0, 20.0, 60.0, 60.0], &colour([255, 0, 0])).unwrap();
+        let two = add_image(
+            &Arc::new(one),
+            0,
+            [100.0, 100.0, 140.0, 140.0],
+            &colour([0, 0, 255]),
+        )
+        .unwrap();
+        let out = page_png(&Pdf::new(Arc::new(two)).unwrap(), 0, 72.0).unwrap();
+        let pixels = Pixmap::from_png(std::io::Cursor::new(out)).unwrap();
+        let at = |x: usize, y: usize| &pixels.data_as_u8_slice()[(y * 200 + x) * 4..][..3];
+        assert_eq!(at(40, 40), [255, 0, 0], "gambar pertama tetap merah");
+        assert_eq!(at(120, 120), [0, 0, 255]);
     }
 
     #[test]
