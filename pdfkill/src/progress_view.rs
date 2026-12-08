@@ -451,7 +451,7 @@ struct OnScreen {
 const VIEW_WIDTH: f32 = 268.0;
 
 /// Nama di kiri, persen di kanan, slider selebar popup. `Some` bila digeser.
-fn percent_slider(ui: &mut Ui, name: &str, now: u32) -> Option<u32> {
+fn percent_slider(ui: &mut Ui, name: &str, low: u32, now: u32) -> Option<u32> {
     let mut value = now;
     ui.horizontal(|ui| {
         ui.label(name);
@@ -461,7 +461,7 @@ fn percent_slider(ui: &mut Ui, name: &str, now: u32) -> Option<u32> {
     });
     ui.spacing_mut().slider_width = VIEW_WIDTH;
     ui.add(
-        egui::Slider::new(&mut value, 50..=400)
+        egui::Slider::new(&mut value, low..=400)
             .step_by(10.0)
             .trailing_fill(true)
             .show_value(false),
@@ -1042,12 +1042,12 @@ impl Viewer {
         }
         ui.separator();
         let tag = self.ribbon.settings.tag_percent();
-        if let Some(percent) = percent_slider(ui, "Ukuran tag", tag) {
+        if let Some(percent) = percent_slider(ui, "Ukuran tag", 10, tag) {
             self.ribbon.set_tag_percent(percent);
         }
         if let Some(project) = &mut self.project {
             let now = (project.progress.legend_scale() * 100.0).round() as u32;
-            if let Some(percent) = percent_slider(ui, "Ukuran legenda", now) {
+            if let Some(percent) = percent_slider(ui, "Ukuran legenda", 50, now) {
                 project
                     .progress
                     .place_legend(0, None, Some(f64::from(percent) / 100.0));

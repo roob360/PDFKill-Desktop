@@ -2202,6 +2202,40 @@ fn text_commands_replace_original_text_and_undo() {
 }
 
 #[test]
+fn selected_markup_changes_colour_and_size() {
+    use serde_json::json;
+    let mut app = engineering();
+    let params = json!({ "page": 1, "kind": "rect", "points": [[100, 150], [200, 250]] });
+    let id = viewer_mut(&mut app).execute("markup.add", &params).unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let item = |app: &App| {
+        viewer(app)
+            .project
+            .as_ref()
+            .unwrap()
+            .markup
+            .item(id)
+            .cloned()
+    };
+    viewer_mut(&mut app).set_markup_tool(crate::markup_view::MarkupTool::Select);
+    viewer_mut(&mut app).markup_state.selected = Some(id);
+    app.run_steps(3);
+    click(&mut app, "Penuh");
+    assert_eq!(item(&app).unwrap().fill(), crate::markup::Fill::Solid);
+    // Seret sudut kanan bawah.
+    drag_page(&mut app, [200.0, 250.0], [300.0, 300.0]);
+    let b = item(&app).unwrap().bounds();
+    assert!(
+        (b[2] - 300.0).abs() < 2.0 && (b[3] - 300.0).abs() < 2.0,
+        "{b:?}"
+    );
+    assert!((b[0] - 100.0).abs() < 0.5, "sudut seberang tetap");
+    click(&mut app, "Hapus");
+    assert!(item(&app).is_none());
+}
+
+#[test]
 fn markup_draw_move_hide_save_and_reload() {
     use crate::markup_view::MarkupTool;
     use serde_json::json;

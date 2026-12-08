@@ -203,6 +203,41 @@ impl Annot {
         }
     }
 
+    /// Ujung garis dan panah; keduanya diubah lewat ujung, bukan kotak.
+    pub fn ends(&self) -> Option<[Point; 2]> {
+        let open = matches!(self.shape()?, ShapeKind::Line | ShapeKind::Arrow);
+        match self.pts.as_slice() {
+            &[a, b, ..] if open => Some([a, b]),
+            _ => None,
+        }
+    }
+
+    /// Ubah ukuran pena, bentuk, dan awan: titiknya dipindah ke kotak `to`. Untuk garis dan
+    /// panah `to` berisi kedua ujungnya `[ax, ay, bx, by]`.
+    pub fn reshape(&mut self, to: [f64; 4]) {
+        if let (Some(_), Some(shape)) = (self.ends(), self.shape()) {
+            self.pts = shape.trace([to[0], to[1]], [to[2], to[3]]);
+            return;
+        }
+        if !matches!(self.kind.as_str(), "pen" | "cloud") {
+            return;
+        }
+        let from = self.bounds();
+        // Sisi selebar nol (garis tegak) hanya digeser.
+        let map = |v: f64, axis: usize| {
+            let (a, b) = (from[axis], from[axis + 2]);
+            let (c, d) = (to[axis], to[axis + 2]);
+            if b - a > 0.0 {
+                c + (v - a) * (d - c) / (b - a)
+            } else {
+                c + (v - a)
+            }
+        };
+        for p in &mut self.pts {
+            *p = [map(p[0], 0), map(p[1], 1)];
+        }
+    }
+
     /// Kotak pembatas [x0, y0, x1, y1].
     pub fn bounds(&self) -> [f64; 4] {
         let Some(&[x, y]) = self.pts.first() else {
@@ -536,6 +571,44 @@ impl Markup {
         })
     }
 
+    /// Lihat `Annot::reshape`.
+    pub fn reshape(&mut self, id: u64, to: [f64; 4]) -> bool {
+        if !to.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        self.change("ubah ukuran markup", |items| {
+            if let Some(a) = items.iter_mut().find(|a| a.id == id) {
+                a.reshape(to);
+            }
+        })
+    }
+
+    /// Warna, tebal, dan isian markup yang sudah ada. Yang tidak berlaku untuk jenisnya
+    /// diabaikan.
+    pub fn restyle(&mut self, id: u64, color: &str, width: f64, fill: Fill) -> bool {
+        let colored = color.len() == 7
+            && color.starts_with('#')
+            && color[1..].chars().all(|c| c.is_ascii_hexdigit());
+        if !colored || !(0.5..=40.0).contains(&width) {
+            return false;
+        }
+        self.change("ubah gaya markup", |items| {
+            let Some(a) = items.iter_mut().find(|a| a.id == id) else {
+                return;
+            };
+            a.color = Some(color.to_owned());
+            if matches!(a.kind.as_str(), "pen" | "cloud") && width != a.line_width() {
+                a.extra.insert("lw".into(), width.into());
+            }
+            if a.shape().is_some_and(ShapeKind::closed) {
+                match fill {
+                    Fill::None => a.extra.remove("fill"),
+                    _ => a.extra.insert("fill".into(), fill.key().into()),
+                };
+            }
+        })
+    }
+
     /// Ubah ukuran huruf stempel (poin).
     pub fn set_stamp_size(&mut self, id: u64, size: f64) -> bool {
         if !(4.0..=200.0).contains(&size) {
@@ -664,6 +737,28 @@ mod tests {
 
     #[test]
     fn shapes_are_saved_as_pen_and_filled_ones_can_be_hit_inside() {
+        // Ubah ukuran dan gaya: kotak diskalakan, panah dibentuk ulang dari ujungnya.
+        let mut m = Markup::new(Data::default());
+        let ends = [[10.0, 10.0], [30.0, 20.0]];
+        let rect = m
+            .add_shape(ShapeKind::Rect, 0, ends, "#ff3b30", None, Fill::None)
+            .unwrap();
+        assert!(m.reshape(rect, [0.0, 0.0, 40.0, 40.0]));
+        assert_eq!(m.item(rect).unwrap().bounds(), [0.0, 0.0, 40.0, 40.0]);
+        assert!(m.restyle(rect, "#0a84ff", 8.0, Fill::Solid));
+        let a = m.item(rect).unwrap();
+        assert_eq!(
+            (a.color(), a.line_width(), a.fill()),
+            ("#0a84ff", 8.0, Fill::Solid)
+        );
+        assert!(!m.restyle(rect, "biru", 8.0, Fill::Solid));
+        let arrow = m
+            .add_shape(ShapeKind::Arrow, 0, ends, "#ff3b30", None, Fill::None)
+            .unwrap();
+        m.reshape(arrow, [10.0, 10.0, 10.0, 90.0]);
+        let a = m.item(arrow).unwrap();
+        assert_eq!(a.ends(), Some([[10.0, 10.0], [10.0, 90.0]]));
+        assert_eq!(a.pts.len(), 5);
         let mut m = Markup::default();
         let drag = [[0., 0.], [100., 60.]];
         let solid = m

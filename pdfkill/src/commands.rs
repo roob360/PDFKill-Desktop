@@ -457,6 +457,32 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        id: "markup.update",
+        help: "Ubah warna, tebal, isian, atau ukuran markup yang sudah ada; bisa diurungkan",
+        params: &[
+            ("id", "integer", true, "Id dari markup.list"),
+            ("color", "string", false, "#rrggbb"),
+            (
+                "width",
+                "number",
+                false,
+                "Tebal garis dalam poin, 0.5 sampai 40",
+            ),
+            (
+                "fill",
+                "string",
+                false,
+                "none, soft, atau solid (kotak dan oval)",
+            ),
+            (
+                "points",
+                "array",
+                false,
+                "Dua titik [[x,y],[x,y]]: sudut berseberangan, atau ujung garis dan panah",
+            ),
+        ],
+    },
+    Command {
         id: "markup.clear",
         help: "Hapus semua markup, atau hanya satu halaman, sebagai satu langkah urungkan",
         params: &[("page", "integer", false, "Hanya halaman ini")],
@@ -1549,6 +1575,64 @@ impl Viewer {
                 let id =
                     id.ok_or("Markup tidak sah: periksa kind, jumlah titik, teks, dan color")?;
                 project.markup.set_show(true);
+                Ok(json!({ "id": id }))
+            }
+            "markup.update" => {
+                let id = params
+                    .0
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .ok_or("Parameter id wajib")?;
+                let to = match params.0.contains_key("points") {
+                    true => Some(
+                        <[_; 2]>::try_from(params.points()?)
+                            .map_err(|_| "points harus dua titik")?,
+                    ),
+                    false => None,
+                };
+                let color = params.text("color");
+                let width = params.0.get("width").and_then(Value::as_f64);
+                let fill = match params.text("fill") {
+                    Some(f) => Some(
+                        crate::markup::Fill::parse(&f)
+                            .ok_or("fill harus none, soft, atau solid")?,
+                    ),
+                    None => None,
+                };
+                let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
+                let a = project
+                    .markup
+                    .item(id)
+                    .ok_or("Markup tidak ditemukan")?
+                    .clone();
+                if color.is_some() || width.is_some() || fill.is_some() {
+                    let color = color.as_deref().unwrap_or(a.color());
+                    let width = width.unwrap_or(a.line_width());
+                    let valid = color.len() == 7 && (0.5..=40.0).contains(&width);
+                    if !valid {
+                        return Err("color harus #rrggbb dan width 0.5 sampai 40".into());
+                    }
+                    project
+                        .markup
+                        .restyle(id, color, width, fill.unwrap_or(a.fill()));
+                }
+                if let Some([p, q]) = to {
+                    if !matches!(a.kind.as_str(), "pen" | "cloud") {
+                        return Err(
+                            "Hanya pena, bentuk, dan awan yang bisa diubah ukurannya".into()
+                        );
+                    }
+                    let rect = match a.ends() {
+                        Some(_) => [p[0], p[1], q[0], q[1]],
+                        None => [
+                            p[0].min(q[0]),
+                            p[1].min(q[1]),
+                            p[0].max(q[0]),
+                            p[1].max(q[1]),
+                        ],
+                    };
+                    project.markup.reshape(id, rect);
+                }
                 Ok(json!({ "id": id }))
             }
             "markup.clear" => {

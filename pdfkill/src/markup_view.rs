@@ -77,9 +77,22 @@ pub struct MarkupState {
     resize: Option<Resize>,
 }
 
-/// Seretan sudut tanda tangan: sudut 0 kiri atas, 1 kanan atas, 2 kanan bawah, 3 kiri bawah.
+/// Cara pegangan mengubah markup.
+#[derive(Clone, Copy, PartialEq)]
+enum Grip {
+    /// Tanda tangan dan stempel: perbandingan tetap.
+    Locked,
+    /// Pena, bentuk, dan awan: bebas.
+    Free,
+    /// Garis dan panah: `from` dan `now` berisi kedua ujung.
+    Ends,
+}
+
+/// Seretan pegangan: sudut 0 kiri atas, 1 kanan atas, 2 kanan bawah, 3 kiri bawah; untuk
+/// garis 0 pangkal dan 1 ujung.
 #[derive(Clone, Copy)]
 struct Resize {
+    grip: Grip,
     id: u64,
     page: usize,
     corner: usize,
@@ -88,6 +101,39 @@ struct Resize {
 }
 
 const HANDLE: f32 = 6.0;
+
+impl Resize {
+    /// Kotak (atau pasangan ujung) baru bila pegangan ditarik ke `to`.
+    fn drag(&self, to: Point) -> [f64; 4] {
+        let from = self.from;
+        match self.grip {
+            Grip::Locked => resized(from, self.corner, to),
+            Grip::Ends if self.corner == 0 => [to[0], to[1], from[2], from[3]],
+            Grip::Ends => [from[0], from[1], to[0], to[1]],
+            Grip::Free => {
+                let anchor = corners(from)[(self.corner + 2) % 4];
+                let (x, y) = (anchor[0].min(to[0]), anchor[1].min(to[1]));
+                let w = (anchor[0] - to[0]).abs().max(4.0);
+                let h = (anchor[1] - to[1]).abs().max(4.0);
+                [x, y, x + w, y + h]
+            }
+        }
+    }
+}
+
+/// Pegangan markup terpilih; kosong bila tidak bisa diubah ukurannya.
+fn grips(a: &Annot) -> Option<(Grip, [f64; 4], Vec<Point>)> {
+    if let Some([p, q]) = a.ends() {
+        return Some((Grip::Ends, [p[0], p[1], q[0], q[1]], vec![p, q]));
+    }
+    let grip = match a.kind.as_str() {
+        "sign" | "stamp" => Grip::Locked,
+        "pen" | "cloud" => Grip::Free,
+        _ => return None,
+    };
+    let from = a.bounds();
+    Some((grip, from, corners(from).to_vec()))
+}
 
 fn corners(b: [f64; 4]) -> [Point; 4] {
     [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]
@@ -298,12 +344,14 @@ impl Viewer {
             let grab = self.markup_state.resize.or_else(|| {
                 response
                     .hover_pos()
-                    .and_then(|at| self.sign_handle(view, at))
+                    .and_then(|at| self.markup_handle(view, at))
             });
             if let Some(grab) = grab {
                 // Sudut 0..4 sama dengan titik pegang genap pada penempatan.
-                ui.ctx()
-                    .set_cursor_icon(crate::placement::resize_cursor(grab.corner * 2));
+                ui.ctx().set_cursor_icon(match grab.grip {
+                    Grip::Ends => CursorIcon::Crosshair,
+                    _ => crate::placement::resize_cursor(grab.corner * 2),
+                });
             }
         }
         let origin = ui.input(|i| i.pointer.press_origin());
@@ -390,7 +438,7 @@ impl Viewer {
                     let id = viewer.project.as_ref()?.markup.at(page, p, tolerance)?;
                     Some((id, page, p))
                 };
-                if started && let Some(grab) = origin.and_then(|o| self.sign_handle(view, o)) {
+                if started && let Some(grab) = origin.and_then(|o| self.markup_handle(view, o)) {
                     self.markup_state.resize = Some(grab);
                 } else if started && let Some((id, page, p)) = origin.and_then(|o| under(self, o)) {
                     self.markup_state.selected = Some(id);
@@ -401,7 +449,7 @@ impl Viewer {
                     && let Some(grab) = &mut self.markup_state.resize
                     && on == grab.page
                 {
-                    grab.now = resized(grab.from, grab.corner, p);
+                    grab.now = grab.drag(p);
                 }
                 if response.drag_stopped()
                     && let Some(grab) = self.markup_state.resize.take()
@@ -412,6 +460,9 @@ impl Viewer {
                         .item(grab.id)
                         .map(|a| (a.kind.clone(), a.size))
                     {
+                        _ if grab.grip != Grip::Locked => {
+                            project.markup.reshape(grab.id, grab.now);
+                        }
                         Some((kind, size)) if kind == "stamp" => {
                             let size = size.unwrap_or(STAMP_SIZE);
                             let k = stamp_scale(grab.from, grab.now);
@@ -446,13 +497,29 @@ impl Viewer {
         true
     }
 
-    /// Bilah warna dan tebal garis yang mengambang saat alat gambar markup aktif.
+    /// Markup terpilih yang gayanya bisa diubah lewat bilah.
+    fn styled_target(&self) -> Option<Annot> {
+        if self.markup_state.tool != Some(MarkupTool::Select) {
+            return None;
+        }
+        let markup = &self.project.as_ref()?.markup;
+        let a = markup.item(self.markup_state.selected?)?;
+        let styled = matches!(a.kind.as_str(), "pen" | "cloud" | "note");
+        (styled && !a.hidden && markup.data.show).then(|| a.clone())
+    }
+
+    /// Bilah warna dan tebal garis: saat menggambar, atau saat satu markup terpilih.
     pub(crate) fn markup_bar(&mut self, ui: &mut Ui, canvas: Rect) {
         let drawing = !matches!(
             self.markup_state.tool,
             None | Some(MarkupTool::Select | MarkupTool::Sign)
         );
-        if !drawing || self.mode == Mode::Read || self.dialogs.any_open() {
+        let target = self.styled_target();
+        if !(drawing || target.is_some()) || self.mode == Mode::Read || self.dialogs.any_open() {
+            return;
+        }
+        // Dialog di depan (mis. konfirmasi hapus dari panel Komentar) punya tombolnya sendiri.
+        if ui.ctx().memory(|m| m.top_modal_layer().is_some()) {
             return;
         }
         let t = theme::palette(ui.ctx());
@@ -461,17 +528,35 @@ impl Viewer {
         if cap {
             color_now = self.markup_state.mark_color.unwrap_or(GREEN);
         }
+        // Bilah markup terpilih menunjukkan gayanya; yang di luar pilihan tidak disorot.
+        if let Some(a) = &target {
+            color_now = COLORS
+                .iter()
+                .position(|(_, hex)| hex.eq_ignore_ascii_case(a.color()))
+                .unwrap_or(usize::MAX);
+            width_now = WIDTHS
+                .iter()
+                .position(|(_, w)| *w == a.line_width())
+                .unwrap_or(usize::MAX);
+        }
         let (mark_now, mut size_now) = (
             self.markup_state.mark,
             self.markup_state.mark_size.unwrap_or(1),
         );
         let mut picked = None;
-        let lines = !matches!(
-            self.markup_state.tool,
-            Some(MarkupTool::Stamp | MarkupTool::Note | MarkupTool::Check)
-        );
-        let fills = matches!(self.markup_state.tool, Some(MarkupTool::Shape(s)) if s.closed());
-        let mut fill_now = self.markup_state.fill;
+        let lines = match &target {
+            Some(a) => a.kind != "note",
+            None => !matches!(
+                self.markup_state.tool,
+                Some(MarkupTool::Stamp | MarkupTool::Note | MarkupTool::Check)
+            ),
+        };
+        let fills = match &target {
+            Some(a) => a.shape().is_some_and(ShapeKind::closed),
+            None => matches!(self.markup_state.tool, Some(MarkupTool::Shape(s)) if s.closed()),
+        };
+        let mut fill_now = target.as_ref().map_or(self.markup_state.fill, Annot::fill);
+        let mut remove = false;
         egui::Area::new(egui::Id::unique("bilah-markup"))
             .order(egui::Order::Middle)
             .pivot(egui::Align2::CENTER_TOP)
@@ -557,10 +642,33 @@ impl Viewer {
                                     dialog::choices(ui, &mut size_now, &MARK_SIZES);
                                 });
                             }
+                            if target.is_some() {
+                                ui.add_space(4.0);
+                                remove = dialog::button(ui, dialog::Kind::Plain, "Hapus").clicked();
+                            }
                         },
                     );
                 });
             });
+        if let Some(a) = target {
+            let Some(project) = &mut self.project else {
+                return;
+            };
+            if remove {
+                project.markup.remove(a.id);
+                self.markup_state.selected = None;
+                return;
+            }
+            let color = COLORS.get(color_now).map_or(a.color(), |c| c.1);
+            let width = WIDTHS.get(width_now).map_or(a.line_width(), |w| w.1);
+            if !color.eq_ignore_ascii_case(a.color())
+                || width != a.line_width()
+                || fill_now != a.fill()
+            {
+                project.markup.restyle(a.id, color, width, fill_now);
+            }
+            return;
+        }
         let state = &mut self.markup_state;
         if cap {
             state.mark_color = Some(color_now);
@@ -575,18 +683,19 @@ impl Viewer {
         state.fill = fill_now;
     }
 
-    /// Sudut tanda tangan terpilih yang berada di bawah titik layar `at`.
-    fn sign_handle(&self, view: &Projection, at: Pos2) -> Option<Resize> {
+    /// Pegangan markup terpilih yang berada di bawah titik layar `at`.
+    fn markup_handle(&self, view: &Projection, at: Pos2) -> Option<Resize> {
         let id = self.markup_state.selected?;
         let a = self.project.as_ref()?.markup.item(id)?;
-        if !matches!(a.kind.as_str(), "sign" | "stamp") || a.page >= self.sizes.len() {
+        if a.page >= self.sizes.len() {
             return None;
         }
-        let from = a.bounds();
-        corners(from)
+        let (grip, from, points) = grips(a)?;
+        points
             .iter()
             .position(|&c| self.to_screen(view, a.page, c).distance(at) <= HANDLE * 1.8)
             .map(|corner| Resize {
+                grip,
                 id,
                 page: a.page,
                 corner,
@@ -674,6 +783,11 @@ impl Viewer {
                     }
                 }
                 if let Some(grab) = state.resize
+                    && grab.id == a.id
+                    && grab.grip != Grip::Locked
+                {
+                    a.reshape(grab.now);
+                } else if let Some(grab) = state.resize
                     && grab.id == a.id
                     && a.kind == "stamp"
                 {
@@ -812,25 +926,26 @@ impl Viewer {
             }
         }
         if selected {
-            let area = Rect::from_two_pos(to([x0, y0]), to([x1, y1])).expand(5.0);
-            painter.rect_stroke(
-                area,
-                2.0,
-                Stroke::new(1.0, theme::selection(painter.ctx())),
-                StrokeKind::Outside,
-            );
-            if matches!(a.kind.as_str(), "sign" | "stamp") {
-                let accent = theme::selection(painter.ctx());
-                for c in corners([x0, y0, x1, y1]) {
-                    let at = to(c);
-                    painter.rect(
-                        Rect::from_center_size(at, vec2(HANDLE * 2.0, HANDLE * 2.0)),
-                        2.0,
-                        Color32::WHITE,
-                        Stroke::new(1.5, accent),
-                        StrokeKind::Middle,
-                    );
-                }
+            let accent = theme::selection(painter.ctx());
+            let grips = grips(a);
+            let ends = matches!(grips, Some((Grip::Ends, ..)));
+            if !ends {
+                let area = Rect::from_two_pos(to([x0, y0]), to([x1, y1])).expand(5.0);
+                painter.rect_stroke(area, 2.0, Stroke::new(1.0, accent), StrokeKind::Outside);
+            }
+            let Some((_, _, points)) = grips else {
+                return;
+            };
+            for c in points {
+                painter.rect(
+                    Rect::from_center_size(to(c), vec2(HANDLE * 2.0, HANDLE * 2.0)),
+                    2.0,
+                    Color32::WHITE,
+                    Stroke::new(1.5, accent),
+                    StrokeKind::Middle,
+                );
+            }
+            if !ends {
                 let mm = 25.4 / 72.0;
                 let tag = format!("{:.0} × {:.0} mm", (x1 - x0) * mm, (y1 - y0) * mm);
                 let top = to([(x0 + x1) / 2.0, y0]) - vec2(0.0, 22.0);

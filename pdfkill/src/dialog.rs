@@ -315,6 +315,9 @@ pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         let selected = *value == option;
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Button, true, selected, label.to_owned())
+        });
         let radius = CornerRadius::same(6);
         if selected {
             ui.painter().rect_filled(rect, radius, color(t.surface));

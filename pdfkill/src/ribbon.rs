@@ -775,7 +775,7 @@ impl Settings {
     }
 
     pub fn tag_percent(&self) -> u32 {
-        self.tag_size.unwrap_or(100).clamp(50, 400)
+        self.tag_size.unwrap_or(100).clamp(10, 400)
     }
 
     pub fn number_format(&self) -> NumberFormat {
