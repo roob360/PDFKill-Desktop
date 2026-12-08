@@ -364,6 +364,10 @@ impl Viewer {
                 "Model OCR tidak ditemukan (folder model/ppocr di samping aplikasi)".into(),
             );
         }
+        // Berlapis (tiga lintasan) hanya untuk lembar gambar; dokumen setinggi F4 cukup sekali.
+        let layered = pages
+            .iter()
+            .any(|&p| self.sizes.get(p).is_some_and(|&(w, h)| w.max(h) > 1100.0));
         let slot = self.ocr_slot.clone();
         let ctx = ctx.clone();
         self.start_task(move || {
@@ -373,7 +377,7 @@ impl Viewer {
                     &pdf,
                     &pages,
                     1600,
-                    true,
+                    layered,
                     Some(progress.part.clone()),
                     |_| {
                         // Halaman sebelumnya sudah selesai; hitung saat halaman berikutnya mulai.

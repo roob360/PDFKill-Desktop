@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use tract_onnx::pb::tensor_shape_proto::dimension::Value as Dim;
 use tract_onnx::pb::type_proto::Value as TypeValue;
@@ -130,7 +130,7 @@ type Plan = Arc<TypedRunnableModel<TypedModel>>;
 /// Satu model ONNX; rencana jalan dibuat per ukuran masukan karena `tract` butuh bentuk tetap.
 struct Net {
     proto: tract_onnx::pb::ModelProto,
-    plans: HashMap<(usize, usize), Plan>,
+    plans: Mutex<HashMap<(usize, usize), Plan>>,
 }
 
 impl Net {
@@ -140,12 +140,14 @@ impl Net {
             .map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(Net {
             proto,
-            plans: HashMap::new(),
+            plans: Mutex::default(),
         })
     }
 
-    fn plan(&mut self, h: usize, w: usize) -> Result<Plan, String> {
-        if let Some(plan) = self.plans.get(&(h, w)) {
+    fn plan(&self, h: usize, w: usize) -> Result<Plan, String> {
+        // Dikunci selama menyusun agar utas lain tidak menyusun ukuran yang sama.
+        let mut plans = self.plans.lock().map_err(|_| "model OCR terkunci")?;
+        if let Some(plan) = plans.get(&(h, w)) {
             return Ok(plan.clone());
         }
         let mut proto = self.proto.clone();
@@ -168,17 +170,12 @@ impl Net {
             .and_then(|m| m.into_runnable())
             .map(Arc::new)
             .map_err(|e| format!("model OCR: {e}"))?;
-        self.plans.insert((h, w), plan.clone());
+        plans.insert((h, w), plan.clone());
         Ok(plan)
     }
 
     /// Jalankan pada tensor [1,3,h,w]; hasilnya data dan bentuk keluaran pertama.
-    fn run(
-        &mut self,
-        tensor: Vec<f32>,
-        h: usize,
-        w: usize,
-    ) -> Result<(Vec<f32>, Vec<usize>), String> {
+    fn run(&self, tensor: Vec<f32>, h: usize, w: usize) -> Result<(Vec<f32>, Vec<usize>), String> {
         let plan = self.plan(h, w)?;
         let input = Tensor::from_shape(&[1, 3, h, w], &tensor).map_err(|e| e.to_string())?;
         let out = plan
@@ -188,6 +185,9 @@ impl Net {
         Ok((out.iter().copied().collect(), out.shape().to_vec()))
     }
 }
+
+/// Hasil kenali satu kotak: teks dan keyakinannya.
+type Read = Option<(String, f32)>;
 
 pub struct Engine {
     det: Net,
@@ -252,7 +252,7 @@ impl Engine {
         found(&dir).then_some(dir)
     }
 
-    fn detect(&mut self, tile: &Pic, max_side: usize) -> Result<Vec<(Found, f32)>, String> {
+    fn detect(&self, tile: &Pic, max_side: usize) -> Result<Vec<(Found, f32)>, String> {
         const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
         const STD: [f32; 3] = [0.229, 0.224, 0.225];
         let longest = tile.w.max(tile.h);
@@ -279,7 +279,7 @@ impl Engine {
     }
 
     /// Kenali satu potongan; kotak tinggi dicoba dua arah putar dan diambil yang lebih yakin.
-    fn read(&mut self, crop: &Pic) -> Result<Option<(String, f32)>, String> {
+    fn read(&self, crop: &Pic) -> Result<Option<(String, f32)>, String> {
         if crop.w < 4 || crop.h < 4 {
             return Ok(None);
         }
@@ -307,12 +307,55 @@ impl Engine {
             }
             let (out, shape) = self.rec.run(tensor, H, w)?;
             let (t, c) = (shape[1], shape[2]);
-            let got = ctc(&out, t, c, &self.chars, &self.allowed);
+            let (glyphs, conf) = ctc(&out, t, c, &self.chars, &self.allowed);
+            // Satu langkah waktu mewakili `w / t` piksel masukan.
+            let step = w as f32 / t as f32;
+            let got = (spaced(&glyphs, &word_gaps(&r), step), conf);
             if best.as_ref().is_none_or(|b| got.1 > b.1) {
                 best = Some(got);
             }
         }
         Ok(best.filter(|(text, _)| !text.trim().is_empty()))
+    }
+
+    /// Kenali semua kotak satu petak. Waktu OCR habis di sini, jadi dibagi ke beberapa utas;
+    /// hanya separuh inti agar laptop tidak panas dan jendela tetap lancar.
+    fn read_all(
+        &self,
+        tile: &Pic,
+        boxes: &[(Found, f32)],
+        (at, tiles): (f32, f32),
+    ) -> Result<Vec<Read>, String> {
+        let workers = std::thread::available_parallelism()
+            .map_or(2, |n| n.get() / 2)
+            .clamp(1, 8);
+        let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let mut out = vec![None; boxes.len()];
+        let work = || -> Result<Vec<(usize, Read)>, String> {
+            let mut mine = Vec::new();
+            loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some((b, _)) = boxes.get(i) else {
+                    return Ok(mine);
+                };
+                let pad = ((b.y1 - b.y0) * 0.08).round().max(2.0);
+                let crop = tile.crop(b.x0 - pad, b.y0 - pad, b.x1 + pad, b.y1 + pad);
+                mine.push((i, self.read(&crop)?));
+                let count = done.fetch_add(1, Ordering::Relaxed) + 1;
+                self.progress((at + count as f32 / boxes.len() as f32) / tiles);
+            }
+        };
+        std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
+            for thread in threads {
+                let part = thread.join().map_err(|_| "OCR berhenti tiba-tiba")??;
+                for (i, read) in part {
+                    out[i] = read;
+                }
+            }
+            Ok::<_, String>(())
+        })?;
+        Ok(out)
     }
 
     /// OCR satu gambar halaman, satu lintasan: petak bertumpuk, deteksi, kenali, sambung.
@@ -333,12 +376,9 @@ impl Engine {
                     continue;
                 }
                 let boxes = self.detect(&tile, 2048)?;
-                let count = boxes.len().max(1) as f32;
-                for (i, (b, _)) in boxes.into_iter().enumerate() {
-                    self.progress((at + i as f32 / count) / tiles);
-                    let pad = ((b.y1 - b.y0) * 0.08).round().max(2.0);
-                    let crop = tile.crop(b.x0 - pad, b.y0 - pad, b.x1 + pad, b.y1 + pad);
-                    if let Some((text, conf)) = self.read(&crop)?
+                let texts = self.read_all(&tile, &boxes, (at, tiles))?;
+                for ((b, _), read) in boxes.into_iter().zip(texts) {
+                    if let Some((text, conf)) = read
                         && conf >= min_conf
                     {
                         all.push(Line {
@@ -470,9 +510,88 @@ fn boxes(prob: &[f32], h: usize, w: usize, (rx, ry): (f32, f32)) -> Vec<(Found, 
     out
 }
 
-/// Dekode CTC rakus dengan pembatasan karakter. Hasil: teks dan rata-rata skor karakter terpilih.
-fn ctc(logits: &[f32], t: usize, c: usize, chars: &[String], allowed: &[usize]) -> (String, f32) {
-    let (mut text, mut sum, mut n, mut prev) = (String::new(), 0f32, 0usize, usize::MAX);
+/// Tengah tiap celah antarkata pada potongan satu baris, dalam piksel dari kiri.
+/// Model sering tidak mengeluarkan spasi, padahal celahnya jelas di gambar.
+fn word_gaps(line: &Pic) -> Vec<f32> {
+    let (w, h) = (line.w, line.h);
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    let light: Vec<u8> = line.data.as_chunks::<3>().0.iter().map(|p| p[1]).collect();
+    let mut seen = [0usize; 256];
+    for &v in &light {
+        seen[usize::from(v)] += 1;
+    }
+    // Latar = terang yang paling sering muncul (kertas putih atau sel tabel abu-abu).
+    let paper = (0..256).max_by_key(|&v| seen[v]).unwrap_or(255) as i32;
+    let ink = |x: usize, y: usize| (i32::from(light[y * w + x]) - paper).abs() > 60;
+    // Garis tabel atau garis bawah memenuhi satu baris piksel: bukan huruf.
+    let rows: Vec<usize> = (0..h)
+        .filter(|&y| {
+            let n = (0..w).filter(|&x| ink(x, y)).count();
+            n > 0 && n * 5 < w * 4
+        })
+        .collect();
+    let (Some(&top), Some(&bottom)) = (rows.first(), rows.last()) else {
+        return Vec::new();
+    };
+    let wide = ((bottom - top + 1) as f32 * 0.26).max(3.0);
+    let mut gaps = Vec::new();
+    let mut empty_from = None;
+    let mut started = false;
+    for x in 0..w {
+        if rows.iter().any(|&y| ink(x, y)) {
+            if let Some(from) = empty_from.take()
+                && started
+                && (x - from) as f32 >= wide
+            {
+                gaps.push((from + x) as f32 / 2.0);
+            }
+            started = true;
+        } else if empty_from.is_none() {
+            empty_from = Some(x);
+        }
+    }
+    gaps
+}
+
+/// Susun huruf hasil CTC menjadi teks, dengan spasi di celah gambar yang belum berspasi.
+fn spaced(glyphs: &[(&str, usize)], gaps: &[f32], step: f32) -> String {
+    let mut text = String::new();
+    let mut gaps = gaps.iter().peekable();
+    // Angka "1" menyisakan ruang lebar; jangan pecah bilangan.
+    let numeric = |s: &str| s.chars().all(|c| c.is_ascii_digit() || ".,".contains(c));
+    let mut last = "";
+    for &(glyph, at) in glyphs {
+        let x = (at as f32 + 0.5) * step;
+        let mut crossed = false;
+        while gaps.next_if(|&&gap| gap < x).is_some() {
+            crossed = true;
+        }
+        if crossed
+            && !last.is_empty()
+            && last != " "
+            && glyph != " "
+            && !(numeric(last) && numeric(glyph))
+        {
+            text.push(' ');
+        }
+        text.push_str(glyph);
+        last = glyph;
+    }
+    text
+}
+
+/// Dekode CTC rakus dengan pembatasan karakter. Hasil: huruf beserta langkah waktunya, dan
+/// rata-rata skor huruf terpilih.
+fn ctc<'a>(
+    logits: &[f32],
+    t: usize,
+    c: usize,
+    chars: &'a [String],
+    allowed: &[usize],
+) -> (Vec<(&'a str, usize)>, f32) {
+    let (mut text, mut sum, mut n, mut prev) = (Vec::new(), 0f32, 0usize, usize::MAX);
     for step in 0..t {
         let row = &logits[step * c..(step + 1) * c];
         let (mut best, mut value) = (0usize, f32::NEG_INFINITY);
@@ -482,7 +601,7 @@ fn ctc(logits: &[f32], t: usize, c: usize, chars: &[String], allowed: &[usize]) 
             }
         }
         if best != 0 && best != prev {
-            text.push_str(chars.get(best).map_or("", String::as_str));
+            text.push((chars.get(best).map_or("", String::as_str), step));
             sum += value;
             n += 1;
         }
@@ -715,8 +834,29 @@ mod tests {
             0.0, 0.9, 0.1, 0.0, 0.8, 0.2, 0.9, 0.0, 0.1, 0.0, 0.1, 0.9, 0.0, 0.2, 0.8,
         ];
         let (text, conf) = ctc(&logits, 5, 3, &chars, &[0, 1, 2]);
-        assert_eq!(text, "AB");
+        assert_eq!(spaced(&text, &[], 8.0), "AB");
         assert!(conf > 0.8);
+    }
+
+    #[test]
+    fn spaces_come_from_gaps_in_the_picture() {
+        // Tiga gumpalan tinta setinggi 20 px; celah 3 px (antarhuruf) dan 12 px (antarkata).
+        let (w, h) = (80, 30);
+        let mut data = vec![255u8; w * h * 3];
+        for y in 5..25 {
+            for x in (4..14).chain(17..27).chain(39..49) {
+                data[(y * w + x) * 3..][..3].fill(0);
+            }
+        }
+        let gaps = word_gaps(&Pic { w, h, data });
+        assert_eq!(gaps, vec![33.0]);
+        assert_eq!(spaced(&[("a", 1), ("b", 2), ("c", 5)], &gaps, 8.0), "ab c");
+        assert_eq!(
+            spaced(&[("a", 1), (" ", 3), ("c", 5)], &gaps, 8.0),
+            "a c",
+            "spasi dari model tidak digandakan"
+        );
+        assert_eq!(spaced(&[("1", 2), ("0", 5)], &gaps, 8.0), "10");
     }
 
     /// Butuh model PP-OCR dan sebuah PDF: `PDFKILL_OCR_MODEL=<folder> PDFKILL_OCR_PDF=<berkas>`.
