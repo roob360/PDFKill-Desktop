@@ -639,6 +639,45 @@ fn crash_leaves_recovery_that_is_offered_again() {
     assert_eq!(count(), 0);
 }
 
+/// Ortho tidak mematikan snap: garis tetap lurus dan berakhir tepat di garis gambar.
+#[test]
+fn ortho_end_point_still_snaps_to_the_drawing() {
+    use hayro::kurbo::Point as P;
+    let mut app = engineering();
+    let wall = [P::new(300.0, 100.0), P::new(300.0, 500.0)];
+    let index = crate::snap::SnapIndex::new(&[], vec![wall]);
+    viewer_mut(&mut app)
+        .snaps
+        .insert(0, std::sync::Arc::new(index));
+    viewer_mut(&mut app).ortho_on = true;
+    press(&mut app, Modifiers::NONE, Key::L);
+    tap(&mut app, [100.0, 200.0]);
+    tap(&mut app, [296.0, 204.0]);
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    let points = &takeoff(&app).data.measures[0].pts;
+    assert!((points[1][0] - 300.0).abs() < 0.01, "{points:?}");
+    assert_eq!(points[1][1], points[0][1]);
+}
+
+/// Klik dekat titik awal menempel ke sana dan menutup luas.
+#[test]
+fn clicking_near_the_first_point_closes_an_area() {
+    let mut app = engineering();
+    press(&mut app, Modifiers::NONE, Key::A);
+    for p in [
+        [100.0, 100.0],
+        [300.0, 100.0],
+        [300.0, 300.0],
+        [105.0, 104.0],
+    ] {
+        tap(&mut app, p);
+        app.run_steps(20);
+    }
+    let measures = &takeoff(&app).data.measures;
+    assert_eq!(measures.len(), 1);
+    assert_eq!(measures[0].pts.len(), 3);
+}
+
 #[test]
 fn dragging_a_vertex_moves_it_without_panning() {
     let mut app = engineering();

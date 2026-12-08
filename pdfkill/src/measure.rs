@@ -473,13 +473,24 @@ impl Viewer {
             .last()
             .copied()
             .filter(|_| page == self.drawing.page);
-        if (shift || self.ortho_on)
-            && let Some(previous) = previous
+        // Titik gambar yang sedang dibuat juga bisa disnap, agar garis dapat ditutup tepat.
+        if self.mode == Mode::Engineering
+            && self.snap_on
+            && !alt
+            && previous.is_some()
+            && let Some((_, earlier)) = self.drawing.points.split_last()
         {
-            return Some((page, takeoff::ortho(previous, raw), None));
+            let radius = SNAP_RADIUS / self.zoom;
+            let gap = |q: &Point| (q[0] - raw[0]).hypot(q[1] - raw[1]);
+            let own = earlier.iter().filter(|q| gap(q) <= radius);
+            if let Some(&q) = own.min_by(|a, b| gap(a).total_cmp(&gap(b))) {
+                return Some((page, q, Some(crate::snap::Kind::Vertex)));
+            }
         }
+        let locked = previous.filter(|_| shift || self.ortho_on);
         // Polar: dikunci ke kelipatan 45 derajat bila sudah dekat; snap tetap didahulukan.
         let free = match previous {
+            Some(previous) if locked.is_some() => takeoff::ortho(previous, raw),
             Some(previous) if self.polar_on => takeoff::polar(previous, raw),
             _ => raw,
         };
@@ -489,8 +500,17 @@ impl Viewer {
         match self.snaps.get(&page) {
             Some(index) => {
                 let radius = SNAP_RADIUS / self.zoom;
-                match index.nearest(kurbo::Point::new(raw[0], raw[1]), radius) {
-                    Some((q, kind)) => Some((page, [q.x, q.y], Some(kind))),
+                let near = |p: Point| index.nearest(kurbo::Point::new(p[0], p[1]), radius);
+                match near(raw).or_else(|| locked.and_then(|_| near(free))) {
+                    Some((q, kind)) => {
+                        // Terkunci tegak lurus: garis tetap lurus, panjangnya mengikuti snap.
+                        let p = match locked {
+                            Some(a) if free[1] == a[1] => [q.x, a[1]],
+                            Some(a) => [a[0], q.y],
+                            None => [q.x, q.y],
+                        };
+                        Some((page, p, Some(kind)))
+                    }
                     None => Some((page, free, None)),
                 }
             }
@@ -710,6 +730,12 @@ impl Viewer {
         }
         self.drawing.page = page;
         if self.drawing.points.last() == Some(&p) {
+            return;
+        }
+        // Klik titik awal menutup luas.
+        let closes = tool == Tool::Area || tool == Tool::Mark(MarkTool::Area);
+        if closes && self.drawing.points.len() >= 3 && self.drawing.points[0] == p {
+            self.finish_drawing();
             return;
         }
         self.drawing.points.push(p);
