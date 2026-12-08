@@ -303,21 +303,30 @@ fn label_scale() -> f32 {
     }
 }
 
-/// Ukuran kotak label `text` di layar.
-pub(crate) fn chip_size(painter: &Painter, text: &str) -> egui::Vec2 {
-    let font = theme::body(tokens::FONT_LABEL * label_scale());
-    painter
-        .layout_no_wrap(text.to_owned(), font, Color32::WHITE)
-        .size()
-        + vec2(12.0, 6.0)
+/// Ukuran kotak label `text` di layar pada skala `k`.
+pub(crate) fn chip_size_at(painter: &Painter, text: &str, k: f32) -> egui::Vec2 {
+    let galley = painter.layout_no_wrap(text.to_owned(), chip_font(k), Color32::WHITE);
+    galley.size() + vec2(12.0, 6.0) * k
+}
+
+// Dibulatkan setengah piksel agar zoom tidak membuat ratusan ukuran huruf di atlas.
+fn chip_font(k: f32) -> egui::FontId {
+    theme::body(((tokens::FONT_LABEL * k * 2.0).round() / 2.0).max(1.0))
 }
 
 pub(crate) fn chip(painter: &Painter, at: Pos2, text: &str) {
-    let font = theme::body(tokens::FONT_LABEL * label_scale());
-    let galley = painter.layout_no_wrap(text.to_owned(), font, Color32::WHITE);
-    let area = Rect::from_center_size(at, galley.size() + vec2(12.0, 6.0));
-    painter.rect_filled(area, tokens::RADIUS_SM, Color32::from_black_alpha(215));
-    painter.galley(area.min + vec2(6.0, 3.0), galley, Color32::WHITE);
+    chip_at(painter, at, text, label_scale());
+}
+
+pub(crate) fn chip_at(painter: &Painter, at: Pos2, text: &str, k: f32) {
+    let galley = painter.layout_no_wrap(text.to_owned(), chip_font(k), Color32::WHITE);
+    let area = Rect::from_center_size(at, galley.size() + vec2(12.0, 6.0) * k);
+    painter.rect_filled(
+        area,
+        tokens::RADIUS_SM * k.min(1.0),
+        Color32::from_black_alpha(215),
+    );
+    painter.galley(area.min + vec2(6.0, 3.0) * k, galley, Color32::WHITE);
 }
 
 pub(crate) fn segment_distance(p: Pos2, a: Pos2, b: Pos2) -> f32 {

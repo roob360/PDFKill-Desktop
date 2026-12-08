@@ -218,13 +218,17 @@ impl Viewer {
                                 let next = at.map_or(0, |at| (at + 1) % PALETTE.len());
                                 stage.color = PALETTE[next].to_owned();
                             }
-                            // Sisakan tempat untuk "Naik" dan "Buang".
+                            // Bobot, persen, "Naik", "Buang" selebar tetap: baris pas sampai tepi.
+                            let (weight, percent) = (40.0, 48.0);
                             let width = ui.available_width()
-                                - 2.0 * (dialog::ROW_BUTTON_MIN + tokens::SPACE_2)
-                                - 118.0;
+                                - weight
+                                - percent
+                                - 2.0 * dialog::ROW_BUTTON_MIN
+                                - 4.0 * ui.spacing().item_spacing.x;
                             let hint = format!("Tahap {}", i + 1);
                             dialog::field(ui, &mut stage.name, &hint, width);
-                            ui.add(
+                            ui.add_sized(
+                                [weight, tokens::CONTROL_MD],
                                 egui::DragValue::new(&mut stage.weight)
                                     .range(0.0..=1000.0)
                                     .speed(0.5)
@@ -236,7 +240,10 @@ impl Viewer {
                             } else {
                                 0.0
                             };
-                            ui.label(format!("= {share:.0}%"));
+                            ui.add_sized(
+                                [percent, tokens::CONTROL_MD],
+                                egui::Label::new(format!("= {share:.0}%")),
+                            );
                             if dialog::row_button(ui, "Naik", i > 0).clicked() {
                                 up = Some(i);
                             }

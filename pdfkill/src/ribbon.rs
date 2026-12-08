@@ -590,6 +590,14 @@ fn groups(tab: Tab) -> Vec<Group> {
     }
 }
 
+/// Pisahkan tombol kecil jadi kolom berisi dua atau tiga; sisa satu tombol jadi tombol besar.
+fn stacks(small: &[Item]) -> (&[Item], Option<&Item>) {
+    match small.split_last() {
+        Some((last, rest)) if rest.len() % 3 == 0 => (rest, Some(last)),
+        _ => (small, None),
+    }
+}
+
 fn shortcut(action: Action) -> &'static str {
     use MarkTool::{Arc, Area, Circle, Free, Line, Point, Rect};
     match action {
@@ -633,6 +641,8 @@ pub struct Settings {
     pub rounding: i8,
     /// Ukuran angka di gambar dalam persen; kosong = 100.
     pub label_size: Option<u32>,
+    /// Ukuran tag progres dalam persen terhadap kertas; kosong = 100.
+    pub tag_size: Option<u32>,
     /// Pilihan warna tunggal progres; kosong = merah muda.
     pub single_color: Option<usize>,
     /// Pustaka item takeoff.
@@ -693,6 +703,10 @@ impl Settings {
             None | Some(0) => 0,
             Some(p) => p.clamp(50, 300),
         }
+    }
+
+    pub fn tag_percent(&self) -> u32 {
+        self.tag_size.unwrap_or(100).clamp(50, 400)
     }
 
     pub fn number_format(&self) -> NumberFormat {
@@ -836,6 +850,11 @@ impl Ribbon {
     pub fn set_panels(&mut self, left: bool, right: bool) {
         self.settings.sidebar_closed = !left;
         self.settings.panel_closed = !right;
+        self.save();
+    }
+
+    pub fn set_tag_percent(&mut self, percent: u32) {
+        self.settings.tag_size = Some(percent);
         self.save();
     }
 
@@ -1285,8 +1304,8 @@ impl Viewer {
                 let mut origin = ui.cursor().min;
                 let list = groups_for(self.mode, tab);
                 let columns = |ui: &Ui, group: &Group| -> Vec<f32> {
-                    group
-                        .small
+                    stacks(&group.small)
+                        .0
                         .chunks(3)
                         .map(|c| {
                             c.iter()
@@ -1300,7 +1319,8 @@ impl Viewer {
                 let total: f32 = list
                     .iter()
                     .map(|g| {
-                        14.0 + 64.0 * g.big.len() as f32
+                        let lone = usize::from(stacks(&g.small).1.is_some());
+                        14.0 + 64.0 * (g.big.len() + lone) as f32
                             + columns(ui, g).iter().map(|w| w + 4.0).sum::<f32>()
                     })
                     .sum();
@@ -1310,22 +1330,24 @@ impl Viewer {
                 for group in list {
                     let start = x;
                     x += 6.0;
-                    for item in &group.big {
-                        let rect = Rect::from_min_size(pos2(x, origin.y + 6.0), vec2(62.0, 84.0));
+                    let (small, lone) = stacks(&group.small);
+                    let big = |ui: &mut Ui, this: &mut Self, x: &mut f32, item: &Item| {
+                        let rect = Rect::from_min_size(pos2(*x, origin.y + 6.0), vec2(62.0, 84.0));
                         let enabled = item.act != Act::Soon;
-                        let active = self.item_active(item);
+                        let active = this.item_active(item);
                         let response = big_button(ui, rect, item, active, enabled);
-                        self.favorite_menu(&response, tab, item);
-                        self.item_response(&response, item);
-                        x += 64.0;
+                        this.favorite_menu(&response, tab, item);
+                        this.item_response(&response, item);
+                        *x += 64.0;
+                    };
+                    for item in &group.big {
+                        big(ui, self, &mut x, item);
                     }
                     let widths = columns(ui, &group);
-                    for (column, &width) in group.small.chunks(3).zip(&widths) {
-                        // Kolom berisi 1 atau 2 tombol dipusatkan tegak.
-                        let top = origin.y + 6.0 + (3 - column.len()) as f32 * 14.0;
+                    for (column, &width) in small.chunks(3).zip(&widths) {
                         for (row, item) in column.iter().enumerate() {
                             let rect = Rect::from_min_size(
-                                pos2(x, top + row as f32 * 28.0),
+                                pos2(x, origin.y + 6.0 + row as f32 * 28.0),
                                 vec2(width, 27.0),
                             );
                             let enabled = item.act != Act::Soon;
@@ -1335,6 +1357,9 @@ impl Viewer {
                             self.item_response(&response, item);
                         }
                         x += width + 4.0;
+                    }
+                    if let Some(item) = lone {
+                        big(ui, self, &mut x, item);
                     }
                     x += 4.0;
                     ui.painter().text(
@@ -1727,5 +1752,27 @@ mod tests {
         ribbon.toggle_collapsed(Mode::Edit);
         assert!(ribbon.collapsed(Mode::Edit) && ribbon.collapsed(Mode::Engineering));
         assert!(!ribbon.collapsed(Mode::Read), "pilihan mode Baca terpisah");
+    }
+}
+
+#[cfg(test)]
+mod stack_tests {
+    use super::*;
+
+    #[test]
+    fn no_small_button_stands_alone() {
+        for tab in [
+            Tab::Home,
+            Tab::Takeoff,
+            Tab::Progress,
+            Tab::Markup,
+            Tab::Report,
+        ] {
+            for group in groups(tab) {
+                let (small, lone) = stacks(&group.small);
+                assert!(small.chunks(3).all(|c| c.len() > 1), "{}", group.title);
+                assert_eq!(small.len() + usize::from(lone.is_some()), group.small.len());
+            }
+        }
     }
 }

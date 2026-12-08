@@ -13,7 +13,9 @@ use std::path::Path;
 use crate::brush::{PALE, Sweep, stage_dots};
 use crate::dialog;
 use crate::labels::{Box2, Placer};
-use crate::measure::{Projection, chip, contains, fill_polygon, segment_distance, swatch};
+use crate::measure::{
+    Projection, chip_at, chip_size_at, contains, fill_polygon, segment_distance, swatch,
+};
 use crate::pdf_export::{self, Item, Rgb};
 use crate::progress::{self, ColorMode, Marker, Progress, Shape as MarkShape, Sheet, is_iso_date};
 use crate::progress_dialog::field_date;
@@ -252,7 +254,7 @@ fn bounds(s: &OnScreen) -> Box2 {
 }
 
 /// Gambar satu halaman untuk ekspor PDF: hanya penanda bertanggal yang tampil, dan legenda.
-fn page_items(progress: &Progress, view: &ProgressView, page: usize) -> Vec<Item> {
+fn page_items(progress: &Progress, view: &ProgressView, page: usize, tag: f64) -> Vec<Item> {
     let here: Vec<&Marker> = progress
         .data
         .items
@@ -263,7 +265,7 @@ fn page_items(progress: &Progress, view: &ProgressView, page: usize) -> Vec<Item
     if here.is_empty() {
         return Vec::new();
     }
-    const SIZE: f64 = 10.0;
+    let font = 10.0 * tag;
     const BLUE: Rgb = [0x15, 0x30, 0xe8];
     let number = |m: &Marker, key: &str| m.extra.get(key).and_then(|v| v.as_f64());
     let box_of = |m: &Marker| -> Box2 {
@@ -283,7 +285,7 @@ fn page_items(progress: &Progress, view: &ProgressView, page: usize) -> Vec<Item
                 ]
             })
     };
-    let mut placer = Placer::new(SIZE);
+    let mut placer = Placer::new(font);
     for m in &here {
         placer.block(box_of(m));
     }
@@ -291,20 +293,20 @@ fn page_items(progress: &Progress, view: &ProgressView, page: usize) -> Vec<Item
     let backing = |at: [f64; 2], width: f64| Item::Box {
         rect: [
             at[0] - 1.5,
-            at[1] - SIZE * 0.82,
+            at[1] - font * 0.82,
             at[0] + width + 1.5,
-            at[1] + SIZE * 0.22,
+            at[1] + font * 0.22,
         ],
         fill: [255; 3],
         border: None,
     };
     let centered = |at: [f64; 2], text: String, color: Rgb, halo: bool| Item::Text {
         at: [
-            at[0] - pdf_export::text_width(&text, SIZE) / 2.0,
-            at[1] + SIZE * 0.35,
+            at[0] - pdf_export::text_width(&text, font) / 2.0,
+            at[1] + font * 0.35,
         ],
         text,
-        size: SIZE,
+        size: font,
         color,
         halo,
     };
@@ -359,26 +361,26 @@ fn page_items(progress: &Progress, view: &ProgressView, page: usize) -> Vec<Item
             points.push((b, date));
         } else {
             // Garis dan area: nama lalu tanggal di tengah.
-            let below = if name.is_some() { SIZE * 1.2 } else { 0.0 };
+            let below = if name.is_some() { font * 1.2 } else { 0.0 };
             if let Some(name) = name {
                 labels.push(centered(middle, name, [0x11; 3], true));
             }
-            let width = pdf_export::text_width(&date, SIZE);
-            let base = [middle[0] - width / 2.0, middle[1] + below + SIZE * 0.35];
+            let width = pdf_export::text_width(&date, font);
+            let base = [middle[0] - width / 2.0, middle[1] + below + font * 0.35];
             labels.push(backing(base, width));
             labels.push(centered([middle[0], middle[1] + below], date, BLUE, false));
         }
     }
     points.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]).then(a.0[0].total_cmp(&b.0[0])));
     for (mark, text) in points {
-        let width = pdf_export::text_width(&text, SIZE);
-        let place = placer.place(mark, width, SIZE * 1.1);
-        let at = [place[0], place[1] + SIZE * 0.85];
+        let width = pdf_export::text_width(&text, font);
+        let place = placer.place(mark, width, font * 1.1);
+        let at = [place[0], place[1] + font * 0.85];
         labels.push(backing(at, width));
         labels.push(Item::Text {
             at,
             text,
-            size: SIZE,
+            size: font,
             color: BLUE,
             halo: false,
         });
@@ -441,6 +443,28 @@ struct OnScreen {
     points: Vec<Pos2>,
     /// Jari-jari titik atau tebal garis.
     size: f32,
+}
+
+const VIEW_WIDTH: f32 = 268.0;
+
+/// Nama di kiri, persen di kanan, slider selebar popup. `Some` bila digeser.
+fn percent_slider(ui: &mut Ui, name: &str, now: u32) -> Option<u32> {
+    let mut value = now;
+    ui.horizontal(|ui| {
+        ui.label(name);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(format!("{now}%"));
+        });
+    });
+    ui.spacing_mut().slider_width = VIEW_WIDTH;
+    ui.add(
+        egui::Slider::new(&mut value, 50..=400)
+            .step_by(10.0)
+            .trailing_fill(true)
+            .show_value(false),
+    )
+    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, name));
+    (value != now).then_some(value)
 }
 
 impl Viewer {
@@ -760,7 +784,9 @@ impl Viewer {
             return;
         }
         // Penanda lebih dulu didaftarkan agar label titik menghindarinya.
-        let mut placer = Placer::new(18.0);
+        let k = (self.ribbon.settings.tag_percent() as f32 / 100.0 * self.zoom as f32)
+            .clamp(0.05, 12.0);
+        let mut placer = Placer::new(f64::from(18.0 * k));
         let mut points = Vec::new();
         for m in &progress.data.items {
             if !pages.contains(&m.page) || !self.marks.visible(m) {
@@ -849,16 +875,21 @@ impl Viewer {
             } else if !text.is_empty() {
                 let middle = s.points.iter().fold(Vec2::ZERO, |sum, p| sum + p.to_vec2())
                     / s.points.len() as f32;
-                chip(painter, middle.to_pos2() + vec2(0.0, -s.size - 13.0), &text);
+                chip_at(
+                    painter,
+                    middle.to_pos2() + vec2(0.0, -s.size - 13.0 * k),
+                    &text,
+                    k,
+                );
             }
         }
         // Urut atas ke bawah, kiri ke kanan, seperti membaca.
         points.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]).then(a.0[0].total_cmp(&b.0[0])));
         for (mark, text) in points {
-            let size = crate::measure::chip_size(painter, &text);
+            let size = chip_size_at(painter, &text, k);
             let [x0, y0, x1, y1] = placer.place(mark, f64::from(size.x), f64::from(size.y));
             let middle = pos2(((x0 + x1) / 2.0) as f32, ((y0 + y1) / 2.0) as f32);
-            chip(painter, middle, &text);
+            chip_at(painter, middle, &text, k);
         }
         self.draw_legends(painter, view, pages);
     }
@@ -883,6 +914,7 @@ impl Viewer {
             .and_then(|l| l["scale"].as_f64())
             .unwrap_or(1.0)
             .clamp(0.5, 4.0) as f32;
+        let scale = (scale * self.zoom as f32).clamp(0.05, 12.0);
         for page in pages {
             let sheet = progress.sheet(page);
             let here: Vec<&Marker> = progress
@@ -965,6 +997,7 @@ impl Viewer {
     }
 
     pub(crate) fn view_menu(&mut self, ui: &mut Ui) {
+        ui.set_width(VIEW_WIDTH);
         ui.label("Warna");
         for (mode, label) in ColorMode::ALL {
             ui.radio_value(&mut self.marks.mode, mode, label);
@@ -973,52 +1006,44 @@ impl Viewer {
         let mut single = current;
         ui.horizontal(|ui| {
             ui.label("Warna tunggal");
-            for (i, (name, hex)) in progress::SINGLE_COLORS.iter().enumerate() {
-                let (area, dot) = ui.allocate_exact_size(Vec2::splat(20.0), egui::Sense::click());
-                if single == i {
-                    ui.painter()
-                        .rect_filled(area, 4.0, ui.visuals().selection.bg_fill);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                for (i, (name, hex)) in progress::SINGLE_COLORS.iter().enumerate().rev() {
+                    let (area, dot) =
+                        ui.allocate_exact_size(Vec2::splat(22.0), egui::Sense::click());
+                    if single == i {
+                        ui.painter()
+                            .rect_filled(area, 4.0, ui.visuals().selection.bg_fill);
+                    }
+                    ui.painter().rect_filled(area.shrink(3.0), 4.0, swatch(hex));
+                    dot.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, *name));
+                    if dot.on_hover_text(*name).clicked() {
+                        single = i;
+                    }
                 }
-                ui.painter().rect_filled(area.shrink(4.0), 3.0, swatch(hex));
-                if dot.on_hover_text(*name).clicked() {
-                    single = i;
-                }
-            }
+            });
         });
         if single != current {
             self.ribbon.set_single_color(single);
         }
-        if let Some(project) = &mut self.project {
-            let now = project.progress.legend_scale();
-            let mut scale = now;
-            ui.horizontal(|ui| {
-                ui.label("Ukuran legenda");
-                for (value, name) in [(0.75, "Kecil"), (1.0, "Biasa"), (1.5, "Besar"), (2.0, "2×")]
-                {
-                    ui.selectable_value(&mut scale, value, name);
-                }
-            });
-            if scale != now {
-                project.progress.place_legend(0, None, Some(scale));
-            }
-        }
         ui.separator();
-        let size = self.ribbon.settings.label_percent();
-        let mut picked = size;
-        ui.horizontal(|ui| {
-            ui.label("Ukuran tulisan");
-            for (value, name) in [
-                (0, "Otomatis"),
-                (80, "Kecil"),
-                (100, "Biasa"),
-                (130, "Besar"),
-            ] {
-                ui.selectable_value(&mut picked, value, name);
-            }
-        });
-        if picked != size {
-            self.ribbon.set_label_percent(picked);
+        let tag = self.ribbon.settings.tag_percent();
+        if let Some(percent) = percent_slider(ui, "Ukuran tag", tag) {
+            self.ribbon.set_tag_percent(percent);
         }
+        if let Some(project) = &mut self.project {
+            let now = (project.progress.legend_scale() * 100.0).round() as u32;
+            if let Some(percent) = percent_slider(ui, "Ukuran legenda", now) {
+                project
+                    .progress
+                    .place_legend(0, None, Some(f64::from(percent) / 100.0));
+            }
+        }
+        ui.label(
+            egui::RichText::new("Mengikuti ukuran kertas: ikut mengecil saat zoom out.")
+                .size(tokens::FONT_CAPTION)
+                .color(color(palette(ui.ctx()).text_2)),
+        );
+        ui.separator();
         ui.checkbox(&mut self.marks.labels, "Tanggal di gambar");
         ui.checkbox(&mut self.marks.percent, "Persen di gambar");
         if let Some(project) = &mut self.project {
@@ -1095,7 +1120,10 @@ impl Viewer {
     pub(crate) fn export_progress_pdf(&mut self, path: &Path) -> Result<usize, String> {
         let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
         let pages: Vec<(usize, Vec<Item>)> = (0..self.sizes.len())
-            .map(|page| (page, page_items(&project.progress, &self.marks, page)))
+            .map(|page| {
+                let tag = f64::from(self.ribbon.settings.tag_percent()) / 100.0;
+                (page, page_items(&project.progress, &self.marks, page, tag))
+            })
             .filter(|(_, items)| !items.is_empty())
             .collect();
         if pages.is_empty() {
