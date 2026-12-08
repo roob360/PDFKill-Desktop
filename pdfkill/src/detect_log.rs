@@ -64,7 +64,7 @@ pub struct Found {
     pub score: f64,
     /// Hanya untuk tanda di layar; tidak disimpan.
     #[serde(skip)]
-    pub turned: bool,
+    pub turns: u8,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -495,7 +495,7 @@ mod tests {
 
     fn found(x: f64, score: f64) -> Found {
         Found {
-            turned: false,
+            turns: 0,
             page: 0,
             x,
             y: 10.0,

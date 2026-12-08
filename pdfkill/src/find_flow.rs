@@ -37,7 +37,7 @@ pub struct Hit {
     pub score: f64,
     /// Ditambah pengguna dengan klik; bukan temuan detektor.
     pub manual: bool,
-    turned: bool,
+    turns: u8,
     /// Indeks `FindFlow::shapes`; kosong = digambar sebagai kotak.
     shape: Option<usize>,
 }
@@ -118,7 +118,7 @@ impl FindFlow {
                     h: f.h,
                     score: f.score,
                     manual: false,
-                    turned: f.turned,
+                    turns: f.turns,
                     shape: self.shapes.len().checked_sub(1),
                 });
             }
@@ -140,7 +140,7 @@ impl FindFlow {
             h,
             score: 1.0,
             manual: true,
-            turned: false,
+            turns: 0,
             shape: None,
         });
     }
@@ -482,9 +482,7 @@ impl Viewer {
                     })
                 });
                 let mut uv = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
-                if h.turned {
-                    uv.rotate_right(1);
-                }
+                uv.rotate_right(usize::from(h.turns % 4));
                 let mut mesh = egui::Mesh::with_texture(textures[usize::from(picked)].id());
                 for (pos, (u, v)) in quad.into_iter().zip(uv) {
                     mesh.vertices.push(egui::epaint::Vertex {
@@ -718,7 +716,7 @@ impl Viewer {
                     w: h.w,
                     h: h.h,
                     score: (h.score * 1000.0).round() / 1000.0,
-                    turned: h.turned,
+                    turns: h.turns,
                 })
                 .collect(),
         };
@@ -741,7 +739,7 @@ mod tests {
     #[test]
     fn merges_overlapping_hits_and_counts_deleted() {
         let f = |x: f64| Found {
-            turned: false,
+            turns: 0,
             page: 0,
             x,
             y: 10.0,

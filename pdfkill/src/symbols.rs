@@ -1,6 +1,6 @@
 //! Cari bentuk yang sama dengan contoh (template matching, korelasi silang ternormalisasi) pada
 //! citra keabuan. Port dari `PDFKill/src/pdf/template.js`. Tahan perubahan terang gelap; tidak
-//! tahan skala berbeda dan putaran selain 90 derajat.
+//! tahan skala berbeda dan putaran selain kelipatan 90 derajat.
 
 #[derive(Clone)]
 pub struct Img {
@@ -156,12 +156,12 @@ pub struct Hit {
     pub w: f64,
     pub h: f64,
     pub score: f64,
-    /// Cocok dengan contoh yang diputar 90 derajat searah jarum jam.
-    pub turned: bool,
+    /// Berapa kali contoh diputar 90 derajat searah jarum jam agar cocok (0..4).
+    pub turns: u8,
 }
 
 struct Found {
-    turned: bool,
+    turns: u8,
     x: usize,
     y: usize,
     w: usize,
@@ -169,6 +169,23 @@ struct Found {
     ow: usize,
     oh: usize,
     score: f64,
+}
+
+/// Korelasi dua citra seukuran hampir sempurna.
+fn same_look(a: &Img, b: &Img) -> bool {
+    if (a.w, a.h) != (b.w, b.h) {
+        return false;
+    }
+    let mean = |i: &Img| i.gray.iter().map(|&v| f64::from(v)).sum::<f64>() / i.gray.len() as f64;
+    let (ma, mb) = (mean(a), mean(b));
+    let (mut ab, mut aa, mut bb) = (0.0, 0.0, 0.0);
+    for (&x, &y) in a.gray.iter().zip(&b.gray) {
+        let (x, y) = (f64::from(x) - ma, f64::from(y) - mb);
+        ab += x * y;
+        aa += x * x;
+        bb += y * y;
+    }
+    ab >= 0.97 * (aa * bb).sqrt()
 }
 
 /// Cari `templates` di `img`. `max_side` = sisi terpanjang contoh sesudah diperkecil.
@@ -196,7 +213,7 @@ pub fn find_matches(
         img: Img,
         ow: usize,
         oh: usize,
-        turned: bool,
+        turns: u8,
     }
     let mut variants = Vec::new();
     for t in templates {
@@ -204,21 +221,28 @@ pub fn find_matches(
         if d.w < 4 || d.h < 4 {
             continue;
         }
-        variants.push(Variant {
-            p: prepare(&d),
-            img: d.clone(),
-            ow: t.w,
-            oh: t.h,
-            turned: false,
-        });
-        if d.w.abs_diff(d.h) >= 2 {
-            let r = d.rotate90();
+        // Empat arah; arah yang tampak sama (simbol simetris) tidak dicari dua kali.
+        let mut seen: Vec<Img> = Vec::new();
+        let mut r = d;
+        for turns in 0..4u8 {
+            if turns > 0 {
+                r = r.rotate90();
+            }
+            if seen.iter().any(|s| same_look(s, &r)) {
+                continue;
+            }
+            seen.push(r.clone());
+            let (ow, oh) = if turns % 2 == 0 {
+                (t.w, t.h)
+            } else {
+                (t.h, t.w)
+            };
             variants.push(Variant {
                 p: prepare(&r),
-                img: r,
-                ow: t.h,
-                oh: t.w,
-                turned: true,
+                img: r.clone(),
+                ow,
+                oh,
+                turns,
             });
         }
     }
@@ -238,7 +262,7 @@ pub fn find_matches(
         let full = |x: usize, y: usize| score_at(&small, &big, &v.p, x, y, (60.0, 0.4, 2.5));
         let mut push = |x: usize, y: usize, score: f64| {
             found.push(Found {
-                turned: v.turned,
+                turns: v.turns,
                 x,
                 y,
                 w: v.p.w,
@@ -315,7 +339,7 @@ pub fn find_matches(
             w: c.ow as f64,
             h: c.oh as f64,
             score: c.score,
-            turned: c.turned,
+            turns: c.turns,
         })
         .collect())
 }
@@ -420,7 +444,7 @@ impl crate::viewer::Viewer {
                         w: h.w / s,
                         h: h.h / s,
                         score: (h.score * 1000.0).round() / 1000.0,
-                        turned: h.turned,
+                        turns: h.turns,
                     })
                     .collect();
                 let run = crate::detect_log::Run { date: String::new(), item: 0, threshold, template: crate::detect_log::Packed::pack(&template, s), found };
@@ -491,7 +515,7 @@ mod tests {
     }
 
     #[test]
-    fn rotated_copy_is_reported_as_turned() {
+    fn rotated_copy_is_reported_with_its_turns() {
         // Huruf L: batang tegak dan alas.
         let mut shape = Img {
             gray: vec![255; 30 * 20],
@@ -510,7 +534,15 @@ mod tests {
             w: 200,
             h: 100,
         };
-        for (part, ox) in [(shape.clone(), 20), (shape.rotate90(), 120)] {
+        let quarter = shape.rotate90();
+        let half = quarter.rotate90();
+        let parts = [
+            (shape.clone(), 10),
+            (quarter, 60),
+            (half.clone(), 100),
+            (half.rotate90(), 150),
+        ];
+        for (part, ox) in parts {
             for y in 0..part.h {
                 for x in 0..part.w {
                     page.gray[(30 + y) * 200 + ox + x] = part.gray[y * part.w + x];
@@ -519,7 +551,7 @@ mod tests {
         }
         let mut hits = find_matches(&page, &[shape], 0.9, 40, |_| true).unwrap();
         hits.sort_by(|a, b| a.x.total_cmp(&b.x));
-        let turned: Vec<bool> = hits.iter().map(|h| h.turned).collect();
-        assert_eq!(turned, [false, true], "{hits:?}");
+        let turns: Vec<u8> = hits.iter().map(|h| h.turns).collect();
+        assert_eq!(turns, [0, 1, 2, 3], "{hits:?}");
     }
 }

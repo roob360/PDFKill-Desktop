@@ -3171,7 +3171,7 @@ fn foto_cari_simbol() {
         });
         let found: Vec<Found> = (0..5)
             .map(|i| Found {
-                turned: i % 2 == 1,
+                turns: i % 4,
                 page: 0,
                 x: w as f64 * (0.3 + 0.1 * i as f64),
                 y: h as f64 * 0.5,
