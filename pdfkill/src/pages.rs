@@ -730,10 +730,19 @@ pub fn merge_files(first: &[u8], others: &[PathBuf]) -> Result<Vec<u8>, String> 
 
 impl Viewer {
     pub(crate) fn open_page_tool(&mut self, op: PageOp) {
-        // Pilihan di thumbnail dipakai bila ada.
-        let chosen: Vec<String> = self
-            .sidebar
-            .selected
+        // Centang di kisi, atau pilihan di thumbnail, dipakai bila ada.
+        let grid = self.page_grid.as_ref().map(|g| &g.selected);
+        // Di kisi halaman yang tampil tidak kelihatan, jadi jangan ditebak.
+        let needs_choice = matches!(
+            op,
+            PageOp::Extract | PageOp::Duplicate | PageOp::Delete | PageOp::Rotate
+        );
+        if needs_choice && grid.is_some_and(|g| g.is_empty()) {
+            self.toast("Centang halaman dulu".into(), false);
+            return;
+        }
+        let chosen: Vec<String> = grid
+            .unwrap_or(&self.sidebar.selected)
             .iter()
             .map(|p| (p + 1).to_string())
             .collect();
@@ -764,9 +773,11 @@ impl Viewer {
         let (tab, other) = (self.tab, self.ribbon.other);
         let (side_tab, side_shown) = (self.sidebar.tab, self.sidebar.shown);
         let history = std::mem::take(&mut self.page_history);
+        let grid = self.page_grid.take();
         let name = PathBuf::from(&self.name);
         self.open_bytes(opened, &name);
         self.page_history = history;
+        self.page_grid = grid;
         self.tab = tab;
         self.ribbon.other = other;
         self.sidebar.tab = side_tab;
@@ -814,7 +825,15 @@ impl Viewer {
         if let Some(old) = self.project.take() {
             self.page_history.push(old);
             if self.page_history.len() > KEEP {
-                self.page_history.remove(0);
+                // Isi saat kisi halaman dibuka tidak dibuang: "Batal" kembali ke sana.
+                match &mut self.page_grid {
+                    Some(grid) if grid.base == 0 => drop(self.page_history.remove(1)),
+                    Some(grid) => {
+                        grid.base -= 1;
+                        self.page_history.remove(0);
+                    }
+                    None => drop(self.page_history.remove(0)),
+                }
             }
         }
         self.replace_document(next);

@@ -410,6 +410,7 @@ impl Viewer {
             Some(Action::Mark(mark)) => tool == Active::Mark(mark),
             Some(Action::Radius) => tool == Active::Dimension(DimKind::Radius),
             Some(Action::Deduct) => self.drawing.deduct,
+            Some(Action::Page(PageOp::Reorder)) => self.page_grid.is_some(),
             _ => false,
         }
     }
@@ -462,6 +463,7 @@ impl Viewer {
             Action::ExportCsv => self.ask_export_csv(),
             Action::TakeoffOptions => self.open_takeoff_options(),
             Action::CopyPages => self.open_copy_pages(),
+            Action::Page(PageOp::Reorder) => self.toggle_page_grid(),
             Action::Page(op) => self.open_page_tool(op),
             Action::PageBlank => self.open_page_tool(PageOp::Blank),
             Action::PageInsert => self.open_page_tool(PageOp::InsertPdf),

@@ -199,6 +199,7 @@ pub struct Viewer {
     /// Dokumen sebelum tiap operasi halaman di panel; Ctrl+Z mengembalikannya sesudah
     /// langkah takeoff, progres, dan markup habis.
     pub(crate) page_history: Vec<crate::project::Opened>,
+    pub(crate) page_grid: Option<crate::page_grid::PageGrid>,
     /// Server kendali luar; `None` bila tidak diminta.
     pub(crate) control: Option<control::Server>,
     pub(crate) toast: Option<Toast>,
@@ -343,6 +344,7 @@ impl Viewer {
             paged: false,
             resume: None,
             page_history: Vec::new(),
+            page_grid: None,
             control: None,
             toast: None,
             new_tab_request: None,
@@ -437,6 +439,7 @@ impl Viewer {
         self.drag_from = None;
         self.resume = None;
         self.page_history.clear();
+        self.page_grid = None;
         self.toast = None;
         self.layers = None;
         self.layer_hidden = None;
@@ -1600,7 +1603,16 @@ impl Viewer {
         let canvas = egui::Frame::new().fill(color(t.canvas));
         egui::CentralPanel::default().frame(canvas).show(ui, |ui| {
             let area = ui.max_rect();
-            if !self.sizes.is_empty() {
+            if self.page_grid.is_some()
+                && (self.mode != Mode::Edit || self.ribbon_tab() != crate::ribbon::Tab::Pages)
+            {
+                self.toggle_page_grid();
+            }
+            if !self.sizes.is_empty() && self.page_grid.is_some() {
+                self.page_grid_view(ui, area);
+                self.toast_pill(ui, area);
+                self.task_pill(ui, area);
+            } else if !self.sizes.is_empty() {
                 self.canvas(ui);
                 if !self.focus_mode {
                     self.sidebar_panel(ui, area);

@@ -42,6 +42,7 @@ mod ocr;
 mod ocr_view;
 mod outline;
 mod overlay_text;
+mod page_grid;
 mod page_labels;
 mod pages;
 mod panel;

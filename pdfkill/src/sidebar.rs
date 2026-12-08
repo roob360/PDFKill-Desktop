@@ -54,7 +54,7 @@ pub struct Sidebar {
     pub tab: Tab,
     pub thumbs: HashMap<usize, egui::TextureHandle>,
     /// Permintaan thumbnail terakhir, agar tidak dikirim berulang.
-    requested: Vec<usize>,
+    pub(crate) requested: Vec<usize>,
     pub contents: Contents,
     pub filter: String,
     pub sheet_filter: String,

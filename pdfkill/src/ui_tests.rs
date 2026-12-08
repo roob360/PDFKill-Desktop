@@ -3228,3 +3228,85 @@ fn exported_markup_pdf_carries_the_signature() {
     );
     assert_eq!(content.images.len(), 1, "tanda tangan ikut");
 }
+
+#[test]
+fn page_grid_moves_pages_and_cancel_brings_them_back() {
+    use crate::ribbon::Tab;
+    let mut app = app();
+    press(&mut app, Modifiers::COMMAND, Key::Num2);
+    viewer_mut(&mut app).ribbon.other = Some(Tab::Pages);
+    app.run_steps(3);
+    click(&mut app, "Susun ulang");
+    assert!(viewer(&app).page_grid.is_some());
+    // Hapus tanpa centang tidak membuka dialog.
+    click(&mut app, "Hapus halaman");
+    assert!(viewer(&app).dialogs.pages.is_none());
+    let before = viewer(&app).project.as_ref().unwrap().pdf.clone();
+    click(&mut app, "Lembar 2");
+    let grid = viewer(&app).page_grid.as_ref().unwrap();
+    assert_eq!(grid.range, "2");
+    viewer_mut(&mut app).page_grid.as_mut().unwrap().after = "0".into();
+    // Bar judul juga punya "Simpan"; yang terakhir milik panel kisi.
+    app.query_all_by_role_and_label(egui::Role::Button, "Simpan")
+        .last()
+        .unwrap()
+        .click();
+    app.run_steps(3);
+    // Pindahan diterapkan, lalu menunggu halaman terbaca sebelum menyimpan.
+    assert!(viewer(&app).project.as_ref().unwrap().pdf != before);
+    assert!(viewer(&app).page_history.len() == 1);
+
+    let mut app = self::app();
+    press(&mut app, Modifiers::COMMAND, Key::Num2);
+    viewer_mut(&mut app).ribbon.other = Some(Tab::Pages);
+    app.run_steps(3);
+    click(&mut app, "Susun ulang");
+    let before = viewer(&app).project.as_ref().unwrap().pdf.clone();
+    viewer_mut(&mut app).pages_now(crate::pages::PageOp::Duplicate, &[0], 0);
+    let start = Instant::now();
+    while viewer(&app).sizes.len() != 3 {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(5));
+        app.step();
+    }
+    app.run_steps(3);
+    click(&mut app, "Batal");
+    assert!(viewer(&app).page_grid.is_none());
+    assert!(viewer(&app).project.as_ref().unwrap().pdf == before);
+}
+
+#[test]
+#[ignore = "butuh GPU; jalankan dengan PDFKILL_FOTO"]
+fn foto_kisi() {
+    use crate::ribbon::Tab;
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    for (theme, name) in [(egui::Theme::Light, "terang"), (egui::Theme::Dark, "gelap")] {
+        let mut app = app();
+        app.ctx.set_theme(theme);
+        press(&mut app, Modifiers::COMMAND, Key::Num2);
+        for _ in 0..3 {
+            let all: Vec<usize> = (0..viewer(&app).sizes.len()).collect();
+            viewer_mut(&mut app).pages_now(crate::pages::PageOp::Duplicate, &all, 0);
+            let start = Instant::now();
+            while viewer(&app).sizes.is_empty() {
+                assert!(start.elapsed() < Duration::from_secs(10));
+                app.step();
+            }
+        }
+        viewer_mut(&mut app).ribbon.other = Some(Tab::Pages);
+        app.run_steps(3);
+        click(&mut app, "Susun ulang");
+        for page in ["Lembar 3", "Lembar 4", "Lembar 9"] {
+            click(&mut app, page);
+        }
+        for _ in 0..60 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        app.render()
+            .expect("render")
+            .save(folder.join(format!("kisi-{name}.png")))
+            .unwrap();
+    }
+}
