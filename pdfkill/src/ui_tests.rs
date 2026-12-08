@@ -1936,6 +1936,20 @@ fn drag_page(app: &mut App, from: [f64; 2], to: [f64; 2]) {
 }
 
 #[test]
+fn dragging_with_a_shape_tool_makes_that_shape() {
+    use crate::markup::ShapeKind;
+    use crate::markup_view::MarkupTool;
+    let mut app = engineering();
+    viewer_mut(&mut app).set_markup_tool(MarkupTool::Shape(ShapeKind::Rect));
+    app.run_steps(2);
+    drag_page(&mut app, [100.0, 300.0], [300.0, 400.0]);
+    tap(&mut app, [400.0, 400.0]);
+    let items = &viewer(&app).project.as_ref().unwrap().markup.data.items;
+    assert_eq!(items.len(), 1, "klik tanpa seretan tidak membuat bentuk");
+    assert_eq!((items[0].label(), items[0].pts.len()), ("Kotak", 5));
+}
+
+#[test]
 fn markup_draw_move_hide_save_and_reload() {
     use crate::markup_view::MarkupTool;
     use serde_json::json;
@@ -2007,6 +2021,9 @@ fn foto_markup() {
         json!({ "kind": "pen", "points": [[80, 300], [160, 340], [260, 300]], "color": "#0a84ff" }),
         json!({ "kind": "stamp", "points": [[100, 380]], "text": "DISETUJUI", "color": "#2fa84f" }),
         json!({ "kind": "note", "points": [[360, 200]], "text": "Cek ulang ukuran kolom" }),
+        json!({ "kind": "rect", "points": [[80, 440], [220, 520]], "fill": "soft" }),
+        json!({ "kind": "oval", "points": [[250, 440], [380, 520]], "color": "#0a84ff" }),
+        json!({ "kind": "arrow", "points": [[400, 520], [500, 440]] }),
     ] {
         let mut params = mark;
         params["page"] = json!(1);
@@ -2015,14 +2032,22 @@ fn foto_markup() {
     viewer_mut(&mut app).set_markup_tool(MarkupTool::Select);
     app.run_steps(3);
     click_at(&mut app, 0, [360.0, 200.0], egui::PointerButton::Primary);
-    for _ in 0..40 {
-        std::thread::sleep(Duration::from_millis(30));
-        app.step();
-    }
-    app.render()
-        .expect("render")
-        .save(folder.join("markup.png"))
-        .unwrap();
+    let shoot = |app: &mut _, name: &str| {
+        let app: &mut Harness<'_, _> = app;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        app.render()
+            .expect("render")
+            .save(folder.join(name))
+            .unwrap();
+    };
+    shoot(&mut app, "markup.png");
+    click(&mut app, "Kotak");
+    shoot(&mut app, "markup-bentuk.png");
+    app.ctx.set_theme(egui::Theme::Dark);
+    shoot(&mut app, "markup-bentuk-gelap.png");
     let out = folder.join("markup.pdf");
     let _ = std::fs::remove_file(&out);
     viewer_mut(&mut app)

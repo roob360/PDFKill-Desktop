@@ -25,6 +25,12 @@ pub enum Item {
         width: f64,
         fill: bool,
     },
+    /// Isian area tanpa garis tepi: penuh, atau tembus pandang 20%.
+    Fill {
+        points: Vec<Point>,
+        color: Rgb,
+        solid: bool,
+    },
     /// Penanda titik.
     Point {
         at: Point,
@@ -115,6 +121,16 @@ fn draw(out: &mut String, item: &Item) {
             let _ = writeln!(out, "q {} RG {width:.2} w 1 J 1 j", components(*color));
             path(out, points, *closed);
             out.push_str("S Q\n");
+        }
+        Item::Fill {
+            points,
+            color,
+            solid,
+        } => {
+            let state = if *solid { "" } else { " /PKC gs" };
+            let _ = writeln!(out, "q{state} {} rg", components(*color));
+            path(out, points, true);
+            out.push_str("f Q\n");
         }
         Item::Point {
             at,
@@ -222,10 +238,12 @@ pub fn burn(pdf: &Arc<Vec<u8>>, pages: &[(usize, Vec<Item>)]) -> Result<Vec<u8>,
     });
     let alpha = doc.add_object(dictionary! { "Type" => "ExtGState", "ca" => 0.3 });
     let solid = doc.add_object(dictionary! { "Type" => "ExtGState", "ca" => 0.55 });
+    let faint = doc.add_object(dictionary! { "Type" => "ExtGState", "ca" => 0.2 });
     let added = [
         ("Font", "PKF", font),
         ("ExtGState", "PKA", alpha),
         ("ExtGState", "PKB", solid),
+        ("ExtGState", "PKC", faint),
     ];
     // Isi asli dibungkus q ... Q agar keadaan grafisnya tidak terbawa.
     let open = doc.add_object(Stream::new(Dictionary::new(), b"q\n".to_vec()));

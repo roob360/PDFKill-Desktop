@@ -5,7 +5,7 @@ use eframe::egui::{
 };
 
 use crate::dialog::{self, Kind as Button, Size};
-use crate::markup::{self, Annot, STAMP_SIZE, STAMPS};
+use crate::markup::{self, Annot, Fill, STAMP_SIZE, STAMPS, ShapeKind};
 use crate::measure::{Projection, swatch};
 use crate::pdf_export::{Item, Rgb};
 use crate::takeoff::Point;
@@ -31,6 +31,7 @@ pub enum MarkupTool {
     Select,
     Pen,
     Cloud,
+    Shape(ShapeKind),
     Stamp,
     Note,
     Sign,
@@ -42,6 +43,8 @@ pub struct MarkupState {
     pub color: usize,
     /// Indeks di `WIDTHS`.
     pub width: usize,
+    /// Isian Kotak dan Oval baru.
+    pub fill: Fill,
     pub selected: Option<u64>,
     /// Gambar yang sedang dibuat: halaman dan titiknya.
     draft: Option<(usize, Vec<Point>)>,
@@ -210,7 +213,7 @@ impl Viewer {
             });
             dialog::text(
                 ui,
-                "Dipakai untuk markup baru: pena, awan revisi, stempel, catatan.",
+                "Dipakai untuk markup baru: pena, awan revisi, bentuk, stempel, catatan.",
             );
             dialog::footer(
                 ui,
@@ -260,7 +263,7 @@ impl Viewer {
         let pointer = response.interact_pointer_pos();
         let started = response.drag_started_by(egui::PointerButton::Primary);
         match tool {
-            MarkupTool::Pen | MarkupTool::Cloud => {
+            MarkupTool::Pen | MarkupTool::Cloud | MarkupTool::Shape(_) => {
                 if started && let Some((page, p)) = origin.and_then(|o| self.locate(view, o)) {
                     self.markup_state.draft = Some((page, vec![p]));
                 }
@@ -269,7 +272,7 @@ impl Viewer {
                     && let Some((page, points)) = &mut self.markup_state.draft
                     && on == *page
                 {
-                    if tool == MarkupTool::Cloud {
+                    if tool != MarkupTool::Pen {
                         points.truncate(1);
                     }
                     if points.last() != Some(&p) {
@@ -279,18 +282,27 @@ impl Viewer {
                 if response.drag_stopped()
                     && let Some((page, mut points)) = self.markup_state.draft.take()
                 {
-                    let kind = if tool == MarkupTool::Pen {
+                    if tool == MarkupTool::Pen {
                         points = crate::progress::simplify(&points, 1.0 / self.zoom);
-                        "pen"
-                    } else {
-                        "cloud"
-                    };
+                    }
                     let color = self.markup_state.color();
                     let width = Some(self.markup_state.line_width());
+                    let fill = self.markup_state.fill;
                     if let Some(project) = &mut self.project {
-                        project
-                            .markup
-                            .add_styled(kind, page, points, color, None, width);
+                        let markup = &mut project.markup;
+                        match (tool, points.as_slice()) {
+                            (MarkupTool::Shape(shape), &[a, b]) => {
+                                markup.add_shape(shape, page, [a, b], color, width, fill);
+                            }
+                            // Klik tanpa seretan tidak membuat bentuk.
+                            (MarkupTool::Shape(_), _) => {}
+                            (MarkupTool::Pen, _) => {
+                                markup.add_styled("pen", page, points, color, None, width);
+                            }
+                            _ => {
+                                markup.add_styled("cloud", page, points, color, None, width);
+                            }
+                        }
                     }
                 }
             }
@@ -382,19 +394,21 @@ impl Viewer {
 
     /// Bilah warna dan tebal garis yang mengambang saat alat gambar markup aktif.
     pub(crate) fn markup_bar(&mut self, ui: &mut Ui, canvas: Rect) {
-        let drawing = matches!(
+        let drawing = !matches!(
             self.markup_state.tool,
-            Some(MarkupTool::Pen | MarkupTool::Cloud | MarkupTool::Stamp | MarkupTool::Note)
+            None | Some(MarkupTool::Select | MarkupTool::Sign)
         );
         if !drawing || self.mode == Mode::Read || self.dialogs.any_open() {
             return;
         }
         let t = theme::palette(ui.ctx());
         let (mut color_now, mut width_now) = (self.markup_state.color, self.markup_state.width);
-        let lines = matches!(
+        let lines = !matches!(
             self.markup_state.tool,
-            Some(MarkupTool::Pen | MarkupTool::Cloud)
+            Some(MarkupTool::Stamp | MarkupTool::Note)
         );
+        let fills = matches!(self.markup_state.tool, Some(MarkupTool::Shape(s)) if s.closed());
+        let mut fill_now = self.markup_state.fill;
         egui::Area::new(egui::Id::unique("bilah-markup"))
             .order(egui::Order::Middle)
             .pivot(egui::Align2::CENTER_TOP)
@@ -455,12 +469,24 @@ impl Viewer {
                                     }
                                 }
                             }
+                            if fills {
+                                ui.add_space(4.0);
+                                ui.allocate_ui(vec2(156.0, 32.0), |ui| {
+                                    let options = [
+                                        (Fill::None, "Tanpa"),
+                                        (Fill::Soft, "Tipis"),
+                                        (Fill::Solid, "Penuh"),
+                                    ];
+                                    dialog::choices(ui, &mut fill_now, &options);
+                                });
+                            }
                         },
                     );
                 });
             });
         self.markup_state.color = color_now;
         self.markup_state.width = width_now;
+        self.markup_state.fill = fill_now;
     }
 
     /// Sudut tanda tangan terpilih yang berada di bawah titik layar `at`.
@@ -582,12 +608,16 @@ impl Viewer {
         if let (Some((page, points)), Some(tool)) = (&state.draft, state.tool) {
             let outline = match (tool, points.as_slice()) {
                 (MarkupTool::Cloud, &[a, b]) => markup::cloud(a, b),
+                (MarkupTool::Shape(shape), &[a, b]) => shape.trace(a, b),
                 _ => points.clone(),
             };
-            let line = outline
+            let line: Vec<Pos2> = outline
                 .iter()
                 .map(|&p| self.to_screen(view, *page, p))
                 .collect();
+            if matches!(tool, MarkupTool::Shape(s) if s.closed()) {
+                paint_fill(painter, &line, swatch(state.color()), state.fill);
+            }
             let width = (state.line_width() as f32 * self.zoom as f32).clamp(1.0, 40.0);
             painter.add(Shape::line(line, Stroke::new(width, swatch(state.color()))));
         }
@@ -601,7 +631,8 @@ impl Viewer {
         let [x0, y0, x1, y1] = a.bounds();
         match (a.kind.as_str(), a.pts.as_slice()) {
             ("pen", points) => {
-                let line = points.iter().map(|&p| to(p)).collect();
+                let line: Vec<Pos2> = points.iter().map(|&p| to(p)).collect();
+                paint_fill(painter, &line, tint, a.fill());
                 painter.add(Shape::line(line, Stroke::new(width, tint)));
             }
             ("cloud", &[from, until, ..]) => {
@@ -780,6 +811,16 @@ impl Viewer {
     }
 }
 
+/// Isian Kotak atau Oval; `line` jiplakan tertutup (titik terakhir = titik pertama).
+fn paint_fill(painter: &Painter, line: &[Pos2], tint: Color32, fill: Fill) {
+    if let Some(alpha) = fill.alpha()
+        && let Some((_, ring)) = line.split_last()
+    {
+        let color = tint.gamma_multiply(alpha as f32);
+        painter.add(Shape::convex_polygon(ring.to_vec(), color, Stroke::NONE));
+    }
+}
+
 /// Perbesaran huruf stempel bila kotaknya ditarik dari `from` ke `now` (tanpa bantalan 16 pt).
 fn stamp_scale(from: [f64; 4], now: [f64; 4]) -> f64 {
     let pad = 16.0;
@@ -804,7 +845,16 @@ pub fn drawings(data: &markup::Data) -> Vec<(usize, Vec<Item>)> {
         let [x0, y0, x1, y1] = a.bounds();
         let list = pages.entry(a.page).or_default();
         match (a.kind.as_str(), a.pts.as_slice()) {
-            ("pen", points) => list.push(line(points.to_vec())),
+            ("pen", points) => {
+                if let Some(alpha) = a.fill().alpha() {
+                    list.push(Item::Fill {
+                        points: points.to_vec(),
+                        color,
+                        solid: alpha >= 1.0,
+                    });
+                }
+                list.push(line(points.to_vec()));
+            }
             ("cloud", &[from, until, ..]) => list.push(line(markup::cloud(from, until))),
             ("stamp", _) => {
                 list.push(line(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]));

@@ -89,8 +89,9 @@ pub struct Group {
     pub icon: Icon,
     /// Tombol besar di depan.
     pub big: Vec<Item>,
-    /// Sisanya kecil, tiga per kolom.
+    /// Sisanya kecil, `rows` per kolom.
     pub small: Vec<Item>,
+    pub rows: usize,
 }
 
 impl Group {
@@ -121,6 +122,27 @@ fn group(title: &'static str, icon: Icon, big: Vec<Item>, small: Vec<Item>) -> G
         icon,
         big,
         small,
+        rows: 3,
+    }
+}
+
+/// desain 29: Kotak, Oval | Garis, Panah.
+fn shape_group() -> Group {
+    use crate::markup::ShapeKind::{Arrow, Line, Oval, Rect};
+    let shape = |icon, s: crate::markup::ShapeKind| item(icon, s.label(), Action::MarkShape(s));
+    Group {
+        rows: 2,
+        ..group(
+            "Bentuk",
+            Icon::Rectangle,
+            Vec::new(),
+            vec![
+                shape(Icon::Rectangle, Rect),
+                shape(Icon::Oval, Oval),
+                shape(Icon::Line, Line),
+                shape(Icon::Arrow, Arrow),
+            ],
+        )
     }
 }
 
@@ -294,6 +316,7 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
                 ],
                 Vec::new(),
             ),
+            shape_group(),
             group(
                 "Tanda tangan",
                 Icon::Sign,
@@ -550,6 +573,7 @@ fn groups(tab: Tab) -> Vec<Group> {
                 ],
                 Vec::new(),
             ),
+            shape_group(),
             group(
                 "Atur",
                 Icon::Select,
@@ -591,10 +615,10 @@ fn groups(tab: Tab) -> Vec<Group> {
 }
 
 /// Pisahkan tombol kecil jadi kolom berisi dua atau tiga; sisa satu tombol jadi tombol besar.
-fn stacks(small: &[Item]) -> (&[Item], Option<&Item>) {
-    match small.split_last() {
-        Some((last, rest)) if rest.len() % 3 == 0 => (rest, Some(last)),
-        _ => (small, None),
+fn stacks(group: &Group) -> (&[Item], Option<&Item>) {
+    match group.small.split_last() {
+        Some((last, rest)) if rest.len() % group.rows == 0 => (rest, Some(last)),
+        _ => (&group.small, None),
     }
 }
 
@@ -1304,9 +1328,9 @@ impl Viewer {
                 let mut origin = ui.cursor().min;
                 let list = groups_for(self.mode, tab);
                 let columns = |ui: &Ui, group: &Group| -> Vec<f32> {
-                    stacks(&group.small)
+                    stacks(group)
                         .0
-                        .chunks(3)
+                        .chunks(group.rows)
                         .map(|c| {
                             c.iter()
                                 .map(|i| text_width(ui, i.label, 11.5))
@@ -1319,7 +1343,7 @@ impl Viewer {
                 let total: f32 = list
                     .iter()
                     .map(|g| {
-                        let lone = usize::from(stacks(&g.small).1.is_some());
+                        let lone = usize::from(stacks(g).1.is_some());
                         14.0 + 64.0 * (g.big.len() + lone) as f32
                             + columns(ui, g).iter().map(|w| w + 4.0).sum::<f32>()
                     })
@@ -1330,7 +1354,7 @@ impl Viewer {
                 for group in list {
                     let start = x;
                     x += 6.0;
-                    let (small, lone) = stacks(&group.small);
+                    let (small, lone) = stacks(&group);
                     let big = |ui: &mut Ui, this: &mut Self, x: &mut f32, item: &Item| {
                         let rect = Rect::from_min_size(pos2(*x, origin.y + 6.0), vec2(62.0, 84.0));
                         let enabled = item.act != Act::Soon;
@@ -1344,7 +1368,7 @@ impl Viewer {
                         big(ui, self, &mut x, item);
                     }
                     let widths = columns(ui, &group);
-                    for (column, &width) in small.chunks(3).zip(&widths) {
+                    for (column, &width) in small.chunks(group.rows).zip(&widths) {
                         for (row, item) in column.iter().enumerate() {
                             let rect = Rect::from_min_size(
                                 pos2(x, origin.y + 6.0 + row as f32 * 28.0),
@@ -1769,8 +1793,12 @@ mod stack_tests {
             Tab::Report,
         ] {
             for group in groups(tab) {
-                let (small, lone) = stacks(&group.small);
-                assert!(small.chunks(3).all(|c| c.len() > 1), "{}", group.title);
+                let (small, lone) = stacks(&group);
+                assert!(
+                    small.chunks(group.rows).all(|c| c.len() > 1),
+                    "{}",
+                    group.title
+                );
                 assert_eq!(small.len() + usize::from(lone.is_some()), group.small.len());
             }
         }

@@ -1,4 +1,4 @@
-//! Markup proyek: pena, awan revisi, stempel, dan catatan. Bentuk simpan sama dengan bagian
+//! Markup proyek: pena, awan revisi, bentuk, stempel, dan catatan. Bentuk simpan sama dengan bagian
 //! `annotations` di `.pkp` (`PDFKill/src/annot`); jenis lain (tanda tangan) disimpan apa
 //! adanya. Koordinat: satuan PDF, asal kiri atas halaman.
 
@@ -21,6 +21,107 @@ pub const STAMPS: [&str; 6] = [
 pub const DEFAULT_COLOR: &str = "#ff3b30";
 pub const STAMP_SIZE: f64 = 20.0;
 const TEXT_LIMIT: usize = 5000;
+
+/// Bentuk disimpan sebagai `pen` berisi titik jiplakannya: aplikasi lama menolak jenis baru,
+/// jadi ia cukup menampilkan garis tepinya.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ShapeKind {
+    Rect,
+    Oval,
+    Line,
+    Arrow,
+}
+
+impl ShapeKind {
+    const ALL: [Self; 4] = [Self::Rect, Self::Oval, Self::Line, Self::Arrow];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Rect => "rect",
+            Self::Oval => "oval",
+            Self::Line => "line",
+            Self::Arrow => "arrow",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Rect => "Kotak",
+            Self::Oval => "Oval",
+            Self::Line => "Garis",
+            Self::Arrow => "Panah",
+        }
+    }
+
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.key() == key)
+    }
+
+    /// Hanya Kotak dan Oval yang bisa diisi.
+    pub fn closed(self) -> bool {
+        matches!(self, Self::Rect | Self::Oval)
+    }
+
+    /// Titik jiplakan dari seretan `a` ke `b`.
+    pub fn trace(self, a: Point, b: Point) -> Vec<Point> {
+        match self {
+            Self::Rect => vec![a, [b[0], a[1]], b, [a[0], b[1]], a],
+            Self::Oval => {
+                let (cx, cy) = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0);
+                let (rx, ry) = ((b[0] - a[0]).abs() / 2.0, (b[1] - a[1]).abs() / 2.0);
+                (0..=64)
+                    .map(|i| {
+                        let angle = 2.0 * PI * f64::from(i % 64) / 64.0;
+                        [cx + rx * angle.cos(), cy + ry * angle.sin()]
+                    })
+                    .collect()
+            }
+            Self::Line => vec![a, b],
+            Self::Arrow => {
+                let back = (a[1] - b[1]).atan2(a[0] - b[0]);
+                let head = (distance(a, b) / 3.0).min(14.0);
+                let barb = |side: f64| {
+                    let angle = back + side * PI / 6.0;
+                    [b[0] + head * angle.cos(), b[1] + head * angle.sin()]
+                };
+                vec![a, b, barb(1.0), b, barb(-1.0)]
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+pub enum Fill {
+    None,
+    #[default]
+    Soft,
+    Solid,
+}
+
+impl Fill {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Soft => "soft",
+            Self::Solid => "solid",
+        }
+    }
+
+    pub fn parse(key: &str) -> Option<Self> {
+        [Self::None, Self::Soft, Self::Solid]
+            .into_iter()
+            .find(|f| f.key() == key)
+    }
+
+    /// Kepekatan isian; `None` bila tanpa isian.
+    pub fn alpha(self) -> Option<f64> {
+        match self {
+            Self::None => None,
+            Self::Soft => Some(0.2),
+            Self::Solid => Some(1.0),
+        }
+    }
+}
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Annot {
@@ -51,7 +152,23 @@ impl Annot {
         self.extra.get("lw").and_then(Value::as_f64).unwrap_or(2.0)
     }
 
+    pub fn shape(&self) -> Option<ShapeKind> {
+        ShapeKind::parse(self.extra.get("shape")?.as_str()?).filter(|_| self.kind == "pen")
+    }
+
+    pub fn fill(&self) -> Fill {
+        self.extra
+            .get("fill")
+            .and_then(Value::as_str)
+            .and_then(Fill::parse)
+            .filter(|_| self.shape().is_some_and(ShapeKind::closed))
+            .unwrap_or(Fill::None)
+    }
+
     pub fn label(&self) -> &'static str {
+        if let Some(shape) = self.shape() {
+            return shape.label();
+        }
         match self.kind.as_str() {
             "pen" => "Pena",
             "cloud" => "Awan revisi",
@@ -90,16 +207,15 @@ impl Annot {
                 .any(|w| segment_distance(p, w[0], w[1]) <= tolerance)
         };
         let [x0, y0, x1, y1] = self.bounds();
+        let inside = p[0] >= x0 - tolerance
+            && p[0] <= x1 + tolerance
+            && p[1] >= y0 - tolerance
+            && p[1] <= y1 + tolerance;
         match self.kind.as_str() {
-            "pen" => near(&self.pts),
+            "pen" => near(&self.pts) || (self.fill() != Fill::None && inside),
             // Hanya tepinya, agar isi di dalam awan tetap bisa diklik.
             "cloud" => near(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]),
-            _ => {
-                p[0] >= x0 - tolerance
-                    && p[0] <= x1 + tolerance
-                    && p[1] >= y0 - tolerance
-                    && p[1] <= y1 + tolerance
-            }
+            _ => inside,
         }
     }
 }
@@ -272,6 +388,20 @@ impl Markup {
         text: Option<String>,
         width: Option<f64>,
     ) -> Option<u64> {
+        self.push(kind, page, pts, color, text, width, Map::new())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push(
+        &mut self,
+        kind: &str,
+        page: usize,
+        pts: Vec<Point>,
+        color: &str,
+        text: Option<String>,
+        width: Option<f64>,
+        mut extra: Map<String, Value>,
+    ) -> Option<u64> {
         let needed = match kind {
             "pen" | "cloud" => 2,
             "stamp" | "note" => 1,
@@ -288,7 +418,6 @@ impl Markup {
         }
         let id = self.data.next_id;
         self.data.next_id += 1;
-        let mut extra = Map::new();
         // Isian tambahan: aplikasi lama mengabaikannya dan memakai tebal bawaan.
         if let Some(w) = width.filter(|w| (0.5..=40.0).contains(w)) {
             extra.insert("lw".into(), w.into());
@@ -306,6 +435,34 @@ impl Markup {
         };
         self.change("tambah markup", |items| items.push(annot));
         Some(id)
+    }
+
+    /// Bentuk dari seretan `a` ke `b`; `None` bila terlalu gepeng atau isinya tidak sah.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_shape(
+        &mut self,
+        shape: ShapeKind,
+        page: usize,
+        [a, b]: [Point; 2],
+        color: &str,
+        width: Option<f64>,
+        fill: Fill,
+    ) -> Option<u64> {
+        let (w, h) = ((b[0] - a[0]).abs(), (b[1] - a[1]).abs());
+        let flat = if shape.closed() {
+            w < 1.0 || h < 1.0
+        } else {
+            w < 1.0 && h < 1.0
+        };
+        if flat {
+            return None;
+        }
+        let mut extra = Map::new();
+        extra.insert("shape".into(), shape.key().into());
+        if shape.closed() && fill != Fill::None {
+            extra.insert("fill".into(), fill.key().into());
+        }
+        self.push("pen", page, shape.trace(a, b), color, None, width, extra)
     }
 
     /// Tempel tanda tangan (gambar PNG data URL) dengan pojok kiri atas `at`, ukuran `w` x `h`.
@@ -472,6 +629,41 @@ mod tests {
         m.undo();
         m.undo();
         assert!(m.item(id).is_none());
+    }
+
+    #[test]
+    fn shapes_are_saved_as_pen_and_filled_ones_can_be_hit_inside() {
+        let mut m = Markup::default();
+        let drag = [[0., 0.], [100., 60.]];
+        let solid = m
+            .add_shape(ShapeKind::Rect, 0, drag, "#ff0000", None, Fill::Solid)
+            .unwrap();
+        assert!(m.item(solid).unwrap().hit([50., 30.], 1.0));
+        let hollow = m
+            .add_shape(ShapeKind::Oval, 1, drag, "#ff0000", None, Fill::None)
+            .unwrap();
+        assert!(!m.item(hollow).unwrap().hit([50., 30.], 1.0));
+        let arrow = m
+            .add_shape(ShapeKind::Arrow, 0, drag, "#ff0000", None, Fill::Solid)
+            .unwrap();
+        let back = Data::from_project(&m.data.to_project());
+        let [a, b, c] = [0, 1, 2].map(|i| &back.items[i]);
+        assert_eq!(
+            (a.kind.as_str(), a.label(), a.fill()),
+            ("pen", "Kotak", Fill::Solid)
+        );
+        assert_eq!((b.label(), b.bounds()), ("Oval", [0., 0., 100., 60.]));
+        assert_eq!((c.label(), c.fill()), ("Panah", Fill::None));
+        assert_eq!(c.id, arrow);
+        let flat = [[0., 0.], [100., 0.]];
+        assert!(
+            m.add_shape(ShapeKind::Rect, 0, flat, "#ff0000", None, Fill::None)
+                .is_none()
+        );
+        assert!(
+            m.add_shape(ShapeKind::Line, 0, flat, "#ff0000", None, Fill::None)
+                .is_some()
+        );
     }
 
     #[test]

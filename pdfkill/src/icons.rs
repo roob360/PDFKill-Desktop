@@ -28,6 +28,7 @@ macro_rules! icons {
 icons! {
     Angle = "angle",
     Arc = "arc",
+    Arrow = "arrow",
     Area = "area",
     Assembly = "assembly",
     Blank = "blank",
@@ -85,6 +86,7 @@ icons! {
     Ocr = "ocr",
     OcrAll = "ocrall",
     Open = "open",
+    Oval = "oval",
     Overlay = "overlaydisc",
     PageNumber = "pagenum",
     PanelLeft = "panelleft",

@@ -402,13 +402,24 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "markup.add",
-        help: "Tambah markup: pen (2+ titik), cloud (2 sudut), stamp, atau note (1 titik)",
+        help: "Tambah markup: pen (2+ titik), cloud, rect, oval, line, arrow (2 titik), stamp, atau note (1 titik)",
         params: &[
             PAGE,
-            ("kind", "string", true, "pen, cloud, stamp, atau note"),
+            (
+                "kind",
+                "string",
+                true,
+                "pen, cloud, rect, oval, line, arrow, stamp, atau note",
+            ),
             POINTS,
             ("text", "string", false, "Tulisan stempel atau isi catatan"),
             ("color", "string", false, "#rrggbb"),
+            (
+                "fill",
+                "string",
+                false,
+                "Isian rect dan oval: none (bawaan), soft, atau solid",
+            ),
         ],
     },
     Command {
@@ -1386,6 +1397,7 @@ impl Viewer {
                         json!({
                             "id": a.id, "kind": a.kind, "page": a.page + 1,
                             "points": a.pts, "text": a.text, "color": a.color, "hidden": a.hidden,
+                            "shape": a.shape().map(|s| s.key()), "fill": a.fill().key(),
                         })
                     })
                     .collect();
@@ -1400,10 +1412,21 @@ impl Viewer {
                     .unwrap_or_else(|| crate::markup::DEFAULT_COLOR.to_owned());
                 let text = params.text("text");
                 let project = self.project.as_mut().ok_or("Belum ada dokumen")?;
-                let id = project
-                    .markup
-                    .add(&kind, page, points, &color, text)
-                    .ok_or("Markup tidak sah: periksa kind, jumlah titik, teks, dan color")?;
+                let id = match crate::markup::ShapeKind::parse(&kind) {
+                    Some(shape) => {
+                        let fill = params.text("fill").unwrap_or_else(|| "none".to_owned());
+                        let fill = crate::markup::Fill::parse(&fill)
+                            .ok_or("fill harus none, soft, atau solid")?;
+                        <[_; 2]>::try_from(points).ok().and_then(|ends| {
+                            project
+                                .markup
+                                .add_shape(shape, page, ends, &color, None, fill)
+                        })
+                    }
+                    None => project.markup.add(&kind, page, points, &color, text),
+                };
+                let id =
+                    id.ok_or("Markup tidak sah: periksa kind, jumlah titik, teks, dan color")?;
                 project.markup.set_show(true);
                 Ok(json!({ "id": id }))
             }
