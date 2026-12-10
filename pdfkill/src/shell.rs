@@ -930,12 +930,12 @@ impl Viewer {
                 .is_some_and(|p| p.takeoff.scale_of(page).is_none());
         // Bilah Kuas dan pil alat menempati tepi atas yang sama.
         let busy = self.marks.strip.is_positive() || self.measuring();
-        if !missing || busy || self.dialogs.any_open() {
+        if !missing || busy || self.dialogs.any_open() || self.ribbon.settings.scale_hint_off {
             return;
         }
         let t = palette(ui.ctx());
         let at = pos2(self.focus_point(canvas).x, canvas.top() + tokens::SPACE_4);
-        let mut act = None;
+        let (mut act, mut hide) = (None, false);
         egui::Area::new(egui::Id::unique("spanduk-skala"))
             .order(egui::Order::Middle)
             .pivot(Align2::CENTER_TOP)
@@ -961,10 +961,25 @@ impl Viewer {
                             if dialog::button(ui, dialog::Kind::Primary, "Atur skala").clicked() {
                                 act = Some(crate::dock::Action::Calibrate);
                             }
+                            hide = icons::button(
+                                ui,
+                                Icon::Close,
+                                "Jangan ingatkan lagi (bisa dihidupkan di Pengaturan)",
+                                false,
+                                true,
+                            )
+                            .clicked();
                         },
                     );
                 });
             });
+        if hide {
+            self.ribbon.set_scale_hint(false);
+            self.toast(
+                "Pengingat skala dimatikan. Hidupkan lagi di Pengaturan.".into(),
+                false,
+            );
+        }
         if let Some(action) = act {
             self.run(ui.ctx(), action);
         }

@@ -484,6 +484,8 @@ impl Viewer {
         let motion_before = self.ribbon.settings.reduce_motion;
         let loupe_before = !self.ribbon.settings.loupe_off;
         let mut loupe = loupe_before;
+        let hint_before = !self.ribbon.settings.scale_hint_off;
+        let mut hint = hint_before;
         let mut reduce = match motion_before {
             None => 0,
             Some(true) => 1,
@@ -609,6 +611,11 @@ impl Viewer {
                         }
                         2 => {
                             dialog::check(ui, &mut loupe, "Kaca pembesar saat menaruh titik");
+                            dialog::check(
+                                ui,
+                                &mut hint,
+                                "Ingatkan bila skala halaman belum diatur",
+                            );
                         }
                         _ => {
                             dialog::text(ui, "Ubah huruf pintasan alat Engineering.");
@@ -656,6 +663,9 @@ impl Viewer {
         }
         if check_now {
             crate::pdfkill_updater::start_check(ctx, true);
+        }
+        if hint != hint_before {
+            self.ribbon.set_scale_hint(hint);
         }
         if loupe != loupe_before {
             self.ribbon.set_loupe(loupe);

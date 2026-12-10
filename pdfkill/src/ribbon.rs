@@ -703,6 +703,8 @@ pub struct Settings {
     pub crosshair: bool,
     /// Kaca pembesar saat menaruh titik dimatikan.
     pub loupe_off: bool,
+    /// Matikan spanduk "Skala halaman ini belum diatur" di mode Engineering.
+    pub scale_hint_off: bool,
     pub imperial: bool,
     /// Kosong = 2.
     pub decimals: Option<u32>,
@@ -817,6 +819,11 @@ impl Ribbon {
             file,
             ..Self::default()
         }
+    }
+
+    pub fn set_scale_hint(&mut self, on: bool) {
+        self.settings.scale_hint_off = !on;
+        self.save();
     }
 
     pub fn set_loupe(&mut self, on: bool) {

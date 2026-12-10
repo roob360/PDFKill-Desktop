@@ -204,12 +204,25 @@ pub fn button(ui: &mut Ui, hex: &mut String, size: f32) -> bool {
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Ganti warna");
     let mut changed = false;
-    egui::Popup::from_toggle_button_response(&response)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
-            ui.set_width(348.0);
-            changed = show(ui, hex);
-        });
+    if egui::containers::menu::is_in_menu(ui) {
+        // Popup di dalam popup menutup induknya (egui hanya punya satu popup terbuka);
+        // di dalam menu pakai submenu, yang memang bersarang.
+        let config = egui::containers::menu::MenuConfig::new()
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        egui::containers::menu::SubMenu::new()
+            .config(config)
+            .show(ui, &response, |ui| {
+                ui.set_width(348.0);
+                changed = show(ui, hex);
+            });
+    } else {
+        egui::Popup::from_toggle_button_response(&response)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_width(348.0);
+                changed = show(ui, hex);
+            });
+    }
     changed
 }
 
@@ -245,6 +258,49 @@ mod tests {
             "pemilih terbuka"
         );
         assert!(harness.query_by_label("Terbaru").is_none());
+    }
+
+    /// Seperti menu "Legenda dan warna": pemilih dibuka dari dalam popup menu.
+    #[test]
+    fn button_works_inside_a_menu_popup() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(800.0, 900.0))
+            .wgpu()
+            .build_ui_state(
+                |ui, hex: &mut String| {
+                    crate::theme::install(ui.ctx());
+                    let menu = ui.button("Menu uji");
+                    egui::Popup::menu(&menu)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            ui.set_width(300.0);
+                            ui.label("Isi menu");
+                            ui.add(egui::Button::new("Biasa").sense(Sense::click()));
+                            button(ui, hex, 22.0);
+                        });
+                },
+                "#0a84ff".to_owned(),
+            );
+        harness.run_steps(3);
+        harness.get_by_label("Menu uji").click();
+        harness.run_steps(4);
+        assert!(harness.query_by_label("Isi menu").is_some(), "menu terbuka");
+        harness.get_by_label("Biasa").click();
+        harness.run_steps(4);
+        harness
+            .get_by_role_and_label(egui::Role::Button, "Ganti warna")
+            .click();
+        harness.run_steps(4);
+        assert!(
+            harness.query_by_label("Warna tema").is_some(),
+            "pemilih terbuka"
+        );
+        assert!(
+            harness.query_by_label("Isi menu").is_some(),
+            "menu induk tetap terbuka"
+        );
     }
 
     #[test]

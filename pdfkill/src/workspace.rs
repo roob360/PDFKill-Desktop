@@ -209,6 +209,28 @@ impl eframe::App for Workspace {
     }
 }
 
+/// Tanda silang tab: kotak 20 px yang menyala saat disorot dan lebih gelap saat ditekan.
+fn close_button(ui: &mut egui::Ui) -> bool {
+    let t = palette(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+    let response = response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Tutup dokumen");
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, "Tutup dokumen".to_owned())
+    });
+    let (fill, ink) = if response.is_pointer_button_down_on() {
+        (color(t.hover).gamma_multiply(1.6), color(t.text))
+    } else if response.hovered() {
+        (color(t.hover), color(t.text))
+    } else {
+        (egui::Color32::TRANSPARENT, color(t.text_2))
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
+    crate::icons::paint(ui, crate::icons::Icon::Close, rect, 12.0, ink);
+    response.clicked()
+}
+
 impl Viewer {
     /// Deretan tab di bilah judul; yang aktif memakai keadaan hidup `self`.
     pub(crate) fn tab_strip_ui(&mut self, ui: &mut egui::Ui) {
@@ -263,10 +285,7 @@ impl Viewer {
                         );
                         pick = label.clicked();
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            close = ui
-                                .add(egui::Button::new("×").frame(false))
-                                .on_hover_text("Tutup dokumen")
-                                .clicked();
+                            close = close_button(ui);
                         });
                     });
                 });

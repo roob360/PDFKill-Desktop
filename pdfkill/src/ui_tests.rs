@@ -181,7 +181,7 @@ fn hand_tool_snap_find_and_close() {
     click(&mut app, "Perbesar (Ctrl +)");
     assert!(viewer(&app).zoom > zoom);
 
-    click(&mut app, "×");
+    click(&mut app, "Tutup dokumen");
     assert!(viewer(&app).sizes.is_empty() && viewer(&app).name.is_empty());
     app.get_by_label("Buka berkas");
 }
@@ -501,7 +501,7 @@ fn unsaved_changes_are_protected_and_saved_project_reopens() {
     press(&mut app, Modifiers::NONE, Key::C);
     tap(&mut app, [100.0, 300.0]);
 
-    click(&mut app, "×");
+    click(&mut app, "Tutup dokumen");
     assert!(!viewer(&app).sizes.is_empty(), "belum ditutup");
     click(&mut app, "Batal");
     assert!(!viewer(&app).sizes.is_empty());
@@ -511,7 +511,7 @@ fn unsaved_changes_are_protected_and_saved_project_reopens() {
     viewer_mut(&mut app).project.as_mut().unwrap().path = Some(target.clone());
     press(&mut app, Modifiers::COMMAND, Key::S);
     assert!(!viewer(&app).project.as_ref().unwrap().dirty());
-    click(&mut app, "×");
+    click(&mut app, "Tutup dokumen");
     assert!(
         viewer(&app).sizes.is_empty(),
         "tersimpan, langsung tertutup"
@@ -530,7 +530,7 @@ fn unsaved_changes_are_protected_and_saved_project_reopens() {
 
     press(&mut app, Modifiers::NONE, Key::C);
     tap(&mut app, [150.0, 300.0]);
-    click(&mut app, "×");
+    click(&mut app, "Tutup dokumen");
     click(&mut app, "Jangan simpan");
     assert!(viewer(&app).sizes.is_empty());
 }
@@ -634,7 +634,7 @@ fn crash_leaves_recovery_that_is_offered_again() {
     assert_eq!(count(), 1);
 
     // Sengaja tidak disimpan: salinan ikut dibuang.
-    click(&mut second, "×");
+    click(&mut second, "Tutup dokumen");
     click(&mut second, "Jangan simpan");
     assert_eq!(count(), 0);
 }
@@ -2974,7 +2974,7 @@ fn foto_awal() {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let mut app = app();
         app.ctx.set_theme(theme);
-        click(&mut app, "×");
+        click(&mut app, "Tutup dokumen");
         let name = if theme == egui::Theme::Light {
             "awal-light"
         } else {
