@@ -143,6 +143,19 @@ impl Viewer {
         })
     }
 
+    /// PDF dengan takeoff, markup, titik uji, dan progres bertanggal (bila ada) tergambar.
+    pub(crate) fn baked_pdf(&mut self) -> Result<Vec<u8>, String> {
+        let mut form = self.default_print_form().ok_or("Belum ada dokumen")?;
+        form.progress = true;
+        match self.print_document(&form) {
+            Err(e) if e.starts_with("Belum ada penanda bertanggal") => {
+                form.progress = false;
+                self.print_document(&form)
+            }
+            other => other,
+        }
+    }
+
     /// Perintah `print.send`: cetak sekarang dan tunggu selesai.
     pub(crate) fn command_print(
         &mut self,

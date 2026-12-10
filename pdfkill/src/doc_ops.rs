@@ -907,6 +907,24 @@ pub fn page_png(pdf: &Pdf, page: usize, dpi: f32) -> Result<Vec<u8>, String> {
     image.into_png().map_err(|e| e.to_string())
 }
 
+/// PNG menjadi JPG (kualitas bawaan, tanpa alfa: bening jadi hitam, jadi hanya untuk halaman).
+pub fn png_to_jpg(png: &[u8]) -> Result<Vec<u8>, String> {
+    let rgb = image::load_from_memory(png)
+        .map_err(|e| e.to_string())?
+        .to_rgb8();
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(rgb)
+        .write_to(&mut out, image::ImageFormat::Jpeg)
+        .map_err(|e| e.to_string())?;
+    Ok(out.into_inner())
+}
+
+/// Satu halaman sebagai PNG atau JPG pada `dpi`.
+pub fn page_image(pdf: &Pdf, page: usize, dpi: f32, jpg: bool) -> Result<Vec<u8>, String> {
+    let png = page_png(pdf, page, dpi)?;
+    if jpg { png_to_jpg(&png) } else { Ok(png) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

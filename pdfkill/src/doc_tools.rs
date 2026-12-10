@@ -18,12 +18,21 @@ struct ImageJob {
     folder: PathBuf,
     stem: String,
     count: usize,
+    dpi: u32,
+    jpg: bool,
 }
+
+/// Pilihan resolusi di dialog dan batas untuk perintah `doc.images`.
+pub const IMAGE_DPIS: [u32; 4] = [72, 150, 300, 600];
 
 impl ImageJob {
     fn target(&self, page: usize) -> PathBuf {
-        self.folder
-            .join(format!("{}-hal-{:03}.png", self.stem, page + 1))
+        self.folder.join(format!(
+            "{}-hal-{:03}.{}",
+            self.stem,
+            page + 1,
+            if self.jpg { "jpg" } else { "png" }
+        ))
     }
 
     /// Bila dibatalkan atau gagal, gambar yang sudah ditulis dihapus lagi.
@@ -35,8 +44,8 @@ impl ImageJob {
             if progress.cancelled() {
                 return Err("Dibatalkan; tidak ada gambar yang disimpan".to_owned());
             }
-            let png = doc_ops::page_png(&pdf, i, 150.0)?;
-            std::fs::write(self.target(i), png).map_err(|e| e.to_string())?;
+            let data = doc_ops::page_image(&pdf, i, self.dpi as f32, self.jpg)?;
+            std::fs::write(self.target(i), data).map_err(|e| e.to_string())?;
             written.push(self.target(i));
             progress.step();
             Ok(())
@@ -75,6 +84,12 @@ pub enum DocForm {
     Insert {
         what: Insert,
         value: String,
+        error: String,
+    },
+    Images {
+        jpg: bool,
+        dpi: u32,
+        marks: bool,
         error: String,
     },
 }
@@ -215,18 +230,37 @@ impl Viewer {
     }
 
     /// Pekerjaan PDF ke gambar, siap dijalankan di mana saja.
-    fn image_job(&self, folder: &Path) -> Result<ImageJob, String> {
-        let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
+    fn image_job(
+        &mut self,
+        folder: &Path,
+        dpi: u32,
+        jpg: bool,
+        marks: bool,
+    ) -> Result<ImageJob, String> {
+        if !(36..=1200).contains(&dpi) {
+            return Err("Resolusi harus antara 36 dan 1200 dpi".into());
+        }
+        let pdf = if marks {
+            std::sync::Arc::new(self.baked_pdf()?)
+        } else {
+            self.project
+                .as_ref()
+                .ok_or("Belum ada dokumen")?
+                .pdf
+                .clone()
+        };
         let stem = Path::new(&self.name)
             .file_stem()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
         let job = ImageJob {
-            pdf: project.pdf.clone(),
+            pdf,
             folder: folder.to_owned(),
             stem,
             count: self.sizes.len(),
+            dpi,
+            jpg,
         };
         if (0..job.count).any(|i| job.target(i).exists()) {
             return Err("Sudah ada gambar bernama sama di folder itu".into());
@@ -234,17 +268,80 @@ impl Viewer {
         Ok(job)
     }
 
-    /// Semua halaman sebagai PNG 150 dpi. Berkas yang sudah ada tidak ditimpa.
-    #[cfg(test)]
-    pub(crate) fn export_images(&mut self, folder: &Path) -> Result<usize, String> {
-        self.image_job(folder)?.run(&Progress::default())
+    /// Semua halaman sebagai gambar. Berkas yang sudah ada tidak ditimpa.
+    pub(crate) fn export_images(
+        &mut self,
+        folder: &Path,
+        dpi: u32,
+        jpg: bool,
+        marks: bool,
+    ) -> Result<usize, String> {
+        self.image_job(folder, dpi, jpg, marks)?
+            .run(&Progress::default())
     }
 
-    pub(crate) fn ask_export_images(&mut self, ctx: &egui::Context) {
+    /// Tombol "PDF ke gambar": buka dialog format dan resolusi.
+    pub(crate) fn ask_export_images(&mut self) {
+        if self.project.is_some() {
+            self.doc_form = Some(DocForm::Images {
+                jpg: false,
+                dpi: 150,
+                marks: false,
+                error: String::new(),
+            });
+        }
+    }
+
+    fn images_form(
+        &mut self,
+        ctx: &egui::Context,
+        jpg: &mut bool,
+        dpi: &mut u32,
+        marks: &mut bool,
+        error: &mut String,
+    ) -> bool {
+        let (mut apply, mut cancel) = (false, false);
+        let response = dialog::show(ctx, "pdf-ke-gambar", Size::Medium, "PDF ke gambar", |ui| {
+            dialog::text(
+                ui,
+                "Setiap halaman jadi satu gambar di folder pilihanmu. Berkas yang sudah ada tidak ditimpa.",
+            );
+            dialog::choices(ui, jpg, &[(false, "PNG"), (true, "JPG")]);
+            let options: Vec<_> = IMAGE_DPIS
+                .iter()
+                .map(|d| (*d, format!("{d} dpi")))
+                .collect();
+            let options: Vec<_> = options.iter().map(|(d, l)| (*d, l.as_str())).collect();
+            dialog::choices(ui, dpi, &options);
+            dialog::check(ui, marks, "Sertakan takeoff, progres, dan markup");
+            dialog::caption(
+                ui,
+                if *jpg {
+                    "JPG lebih kecil, tanpa latar bening. Cocok untuk dikirim."
+                } else {
+                    "PNG tajam untuk garis gambar kerja. Berkasnya lebih besar."
+                },
+            );
+            dialog::error(ui, error);
+            dialog::footer(
+                ui,
+                |_| {},
+                |ui| {
+                    apply = dialog::button(ui, Button::Primary, "Pilih folder…").clicked();
+                    cancel = dialog::button(ui, Button::Text, "Batal").clicked();
+                },
+            );
+        });
+        if cancel || response.should_close() {
+            return false;
+        }
+        if !apply {
+            return true;
+        }
         let Some(folder) = rfd::FileDialog::new().pick_folder() else {
-            return;
+            return true;
         };
-        match self.image_job(&folder) {
+        match self.image_job(&folder, *dpi, *jpg, *marks) {
             Ok(job) => {
                 let ctx = ctx.clone();
                 self.start_task(move || {
@@ -252,8 +349,12 @@ impl Viewer {
                         job.run(progress).map(|n| format!("{n} gambar disimpan"))
                     })
                 });
+                false
             }
-            Err(error) => self.toast(error, false),
+            Err(message) => {
+                *error = message;
+                true
+            }
         }
     }
 
@@ -508,6 +609,12 @@ impl Viewer {
             } => self.unlock_form(ctx, path, password, error),
             DocForm::Fields { fields, error } => self.fields_form(ctx, fields, error),
             DocForm::Insert { what, value, error } => self.insert_form(ctx, *what, value, error),
+            DocForm::Images {
+                jpg,
+                dpi,
+                marks,
+                error,
+            } => self.images_form(ctx, jpg, dpi, marks, error),
             DocForm::Ocr {
                 scope,
                 layer,

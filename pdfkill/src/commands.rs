@@ -141,6 +141,21 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        id: "doc.images",
+        help: "Simpan setiap halaman sebagai gambar PNG atau JPG di sebuah folder; berkas yang sudah ada tidak ditimpa",
+        params: &[
+            ("folder", "string", true, "Folder tujuan, harus sudah ada"),
+            ("format", "string", false, "png (bawaan) atau jpg"),
+            ("dpi", "integer", false, "36 sampai 1200, bawaan 150"),
+            (
+                "marks",
+                "boolean",
+                false,
+                "Sertakan takeoff, progres bertanggal, markup, dan titik uji",
+            ),
+        ],
+    },
+    Command {
         id: "page.merge",
         help: "Buat PDF baru: dokumen terbuka digabung dengan berkas lain",
         params: &[
@@ -1943,6 +1958,26 @@ impl Viewer {
                 let bytes = self.edited_image(page, rect, to)?;
                 self.apply_bytes(bytes)?;
                 Ok(json!({ "ok": true }))
+            }
+            "doc.images" => {
+                let folder = PathBuf::from(params.need_text("folder")?);
+                if !folder.is_dir() {
+                    return Err("Folder tidak ditemukan".into());
+                }
+                let jpg = match params.text("format").as_deref() {
+                    None | Some("png") => false,
+                    Some("jpg" | "jpeg") => true,
+                    Some(_) => return Err("format harus png atau jpg".into()),
+                };
+                let dpi = match params.0.get("dpi") {
+                    None | Some(Value::Null) => 150,
+                    Some(v) => v
+                        .as_u64()
+                        .and_then(|d| u32::try_from(d).ok())
+                        .ok_or("Parameter dpi harus bilangan bulat")?,
+                };
+                let count = self.export_images(&folder, dpi, jpg, params.flag("marks"))?;
+                Ok(json!({ "images": count, "folder": folder }))
             }
             "doc.flatten" => {
                 let path = PathBuf::from(params.need_text("path")?);

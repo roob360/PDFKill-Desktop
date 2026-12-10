@@ -933,10 +933,21 @@ impl Viewer {
                 Reply::GrabbedPng(png) => {
                     let target = rfd::FileDialog::new()
                         .add_filter("PNG", &["png"])
+                        .add_filter("JPG", &["jpg", "jpeg"])
                         .set_file_name("area.png")
                         .save_file();
                     if let Some(path) = target {
-                        match std::fs::write(&path, png) {
+                        let jpg = path.extension().is_some_and(|e| {
+                            e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg")
+                        });
+                        // JPG tanpa alfa: PNG area didekode lalu disandikan ulang.
+                        let data = if jpg {
+                            crate::doc_ops::png_to_jpg(&png)
+                        } else {
+                            Ok(png)
+                        };
+                        match data.and_then(|d| std::fs::write(&path, d).map_err(|e| e.to_string()))
+                        {
                             Ok(()) => self.toast_file("Gambar disimpan".into(), &path),
                             Err(e) => self.toast(format!("Gagal menyimpan: {e}"), false),
                         }

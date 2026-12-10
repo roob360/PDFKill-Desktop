@@ -181,6 +181,7 @@ const VIEW: Group = Group {
         Fullscreen "Layar penuh" => Fullscreen,
         Extents "Mode fokus" => FocusMode,
         ImageCopy "Salin atau simpan area" => CopyArea,
+        ImageSave "PDF ke gambar" => ImagesOut,
         ZoomArea "Zoom area" => ZoomArea,
     ],
 };
@@ -543,7 +544,7 @@ impl Viewer {
             Action::SaveArea => self.set_drag_tool(DragTool::SaveImage),
             Action::ZoomArea => self.set_drag_tool(DragTool::Zoom),
             Action::FocusMode => self.toggle_focus_mode(),
-            Action::ImagesOut => self.ask_export_images(ctx),
+            Action::ImagesOut => self.ask_export_images(),
             Action::ImagesIn => self.ask_images_to_pdf(),
             Action::InsertText => self.open_insert(Insert::Text),
             Action::InsertImage => self.open_insert(Insert::Image),
@@ -626,7 +627,7 @@ mod tests {
                 .map(|g| (g.label, g.tools.len()))
                 .collect()
         };
-        assert_eq!(count(Mode::Read), [("Tampilan", 7)]);
+        assert_eq!(count(Mode::Read), [("Tampilan", 8)]);
         assert_eq!(
             count(Mode::Edit),
             [
@@ -634,7 +635,7 @@ mod tests {
                 ("Sisipkan", 6),
                 ("Anotasi", 3),
                 ("Dokumen", 7),
-                ("Tampilan", 7)
+                ("Tampilan", 8)
             ]
         );
         assert_eq!(
@@ -646,7 +647,7 @@ mod tests {
                 ("Progres", 14),
                 ("Markup", 6),
                 ("Laporan", 7),
-                ("Tampilan", 7),
+                ("Tampilan", 8),
             ]
         );
     }

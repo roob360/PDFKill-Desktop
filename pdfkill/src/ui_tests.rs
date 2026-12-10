@@ -2441,8 +2441,47 @@ fn locked_pdf_asks_for_password_then_opens() {
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
     let viewer = viewer_mut(&mut app);
-    assert_eq!(viewer.export_images(&out).unwrap(), 2);
-    assert!(viewer.export_images(&out).is_err());
+    assert_eq!(viewer.export_images(&out, 150, false, false).unwrap(), 2);
+    assert!(viewer.export_images(&out, 150, false, false).is_err());
+    // JPG di folder yang sama: nama berbeda, jadi tidak bentrok; isinya benar-benar JPEG.
+    assert_eq!(viewer.export_images(&out, 72, true, true).unwrap(), 2);
+    let jpg = std::fs::read(
+        std::fs::read_dir(&out)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|e| e == "jpg"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(&jpg[..2], &[0xFF, 0xD8]);
+    assert!(viewer.export_images(&out, 5, false, false).is_err());
+    // Dengan markup, gambar halaman 1 berbeda dari yang polos.
+    viewer
+        .execute(
+            "markup.add",
+            &serde_json::json!({ "kind": "cross", "page": 1, "points": [[40, 40], [90, 90]] }),
+        )
+        .unwrap();
+    let marked = folder.join("uji-gambar-tanda");
+    let _ = std::fs::remove_dir_all(&marked);
+    std::fs::create_dir_all(&marked).unwrap();
+    let plain = folder.join("uji-gambar-polos");
+    let _ = std::fs::remove_dir_all(&plain);
+    std::fs::create_dir_all(&plain).unwrap();
+    viewer.export_images(&plain, 72, false, false).unwrap();
+    viewer.export_images(&marked, 72, false, true).unwrap();
+    let name = std::fs::read_dir(&marked)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name())
+        .min()
+        .unwrap();
+    assert_ne!(
+        std::fs::read(marked.join(&name)).unwrap(),
+        std::fs::read(plain.join(&name)).unwrap(),
+        "markup ikut tergambar"
+    );
 
     let text = viewer
         .inserted(
