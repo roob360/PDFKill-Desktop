@@ -7,6 +7,7 @@ mod background;
 mod bench;
 mod brush;
 mod canvas_menu;
+mod color_pick;
 mod commands;
 mod comments;
 mod confine;

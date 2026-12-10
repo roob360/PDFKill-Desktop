@@ -55,6 +55,8 @@ pub enum MarkupTool {
 pub struct MarkupState {
     pub tool: Option<MarkupTool>,
     pub color: usize,
+    /// Warna pilihan bebas (`#rrggbb`); mengalahkan `color` bila ada.
+    pub custom: Option<String>,
     /// Indeks di `WIDTHS`.
     pub width: usize,
     /// Isian Kotak dan Oval baru.
@@ -195,8 +197,10 @@ impl MarkupState {
         WIDTHS[self.width.min(WIDTHS.len() - 1)].1
     }
 
-    fn color(&self) -> &'static str {
-        COLORS[self.color.min(COLORS.len() - 1)].1
+    fn color(&self) -> String {
+        self.custom
+            .clone()
+            .unwrap_or_else(|| COLORS[self.color.min(COLORS.len() - 1)].1.to_owned())
     }
 
     /// Silang pindah ke merah, centang ke hijau; bulat dan kotak memakai warna terakhir.
@@ -258,36 +262,26 @@ impl Viewer {
         self.markup_state.color_open = true;
     }
 
-    /// Dialog Warna markup: bulatan warna, yang dipilih berbingkai aksen.
+    /// Dialog Warna markup: kisi warna, kode hex, dan warna terbaru. Mengubah warna markup
+    /// terpilih bila ada, bila tidak warna untuk markup baru.
     pub(crate) fn markup_color_dialog(&mut self, ctx: &egui::Context) {
         if !self.markup_state.color_open {
             return;
         }
-        let t = crate::theme::palette(ctx);
-        let mut done = false;
-        let mut picked = self.markup_state.color;
+        let target = self.styled_target();
+        let mut hex = target
+            .as_ref()
+            .map_or_else(|| self.markup_state.color(), |a| a.color().to_owned());
+        let (mut done, mut changed) = (false, false);
         let response = dialog::show(ctx, "warna-markup", Size::Small, "Warna markup", |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = crate::theme::tokens::SPACE_3;
-                for (i, (name, hex)) in COLORS.iter().enumerate() {
-                    let (rect, response) =
-                        ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::click());
-                    ui.painter().circle_filled(rect.center(), 14.0, swatch(hex));
-                    if picked == i {
-                        ui.painter().circle_stroke(
-                            rect.center(),
-                            15.5,
-                            Stroke::new(2.0, crate::theme::color(t.accent)),
-                        );
-                    }
-                    if response.on_hover_text(*name).clicked() {
-                        picked = i;
-                    }
-                }
-            });
+            changed = crate::color_pick::show(ui, &mut hex);
             dialog::text(
                 ui,
-                "Dipakai untuk markup baru: pena, awan revisi, bentuk, stempel, catatan.",
+                if target.is_some() {
+                    "Mengubah markup yang terpilih."
+                } else {
+                    "Dipakai untuk markup baru."
+                },
             );
             dialog::footer(
                 ui,
@@ -295,7 +289,14 @@ impl Viewer {
                 |ui| done = dialog::button(ui, Button::Primary, "Selesai").clicked(),
             );
         });
-        self.markup_state.color = picked;
+        if changed {
+            match (&target, &mut self.project) {
+                (Some(a), Some(project)) => {
+                    project.markup.restyle(a.id, &hex, a.line_width(), a.fill());
+                }
+                _ => self.markup_state.custom = Some(hex),
+            }
+        }
         if done || response.should_close() {
             self.markup_state.color_open = false;
         }
@@ -387,15 +388,15 @@ impl Viewer {
                         let markup = &mut project.markup;
                         match (tool, points.as_slice()) {
                             (MarkupTool::Shape(shape), &[a, b]) => {
-                                markup.add_shape(shape, page, [a, b], color, width, fill);
+                                markup.add_shape(shape, page, [a, b], &color, width, fill);
                             }
                             // Klik tanpa seretan tidak membuat bentuk.
                             (MarkupTool::Shape(_), _) => {}
                             (MarkupTool::Pen, _) => {
-                                markup.add_styled("pen", page, points, color, None, width);
+                                markup.add_styled("pen", page, points, &color, None, width);
                             }
                             _ => {
-                                markup.add_styled("cloud", page, points, color, None, width);
+                                markup.add_styled("cloud", page, points, &color, None, width);
                             }
                         }
                     }
@@ -525,6 +526,7 @@ impl Viewer {
         let t = theme::palette(ui.ctx());
         let cap = self.markup_state.tool == Some(MarkupTool::Check);
         let (mut color_now, mut width_now) = (self.markup_state.color, self.markup_state.width);
+        let mut more = false;
         if cap {
             color_now = self.markup_state.mark_color.unwrap_or(GREEN);
         }
@@ -538,6 +540,10 @@ impl Viewer {
                 .iter()
                 .position(|(_, w)| *w == a.line_width())
                 .unwrap_or(usize::MAX);
+        }
+        // Warna bebas tidak menyorot bulatan bawaan.
+        if !cap && target.is_none() && self.markup_state.custom.is_some() {
+            color_now = usize::MAX;
         }
         let (mark_now, mut size_now) = (
             self.markup_state.mark,
@@ -597,6 +603,23 @@ impl Viewer {
                                     color_now = i;
                                 }
                             }
+                            if !cap {
+                                let (rect, response) =
+                                    ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::click());
+                                ui.painter().circle_stroke(
+                                    rect.center(),
+                                    8.5,
+                                    Stroke::new(1.0, theme::color(t.text_2)),
+                                );
+                                ui.painter().text(
+                                    rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    "+",
+                                    egui::FontId::proportional(14.0),
+                                    theme::color(t.text_2),
+                                );
+                                more = response.on_hover_text("Warna lain dan kode hex").clicked();
+                            }
                             if lines {
                                 ui.add_space(4.0);
                                 for (i, (name, w)) in WIDTHS.iter().enumerate() {
@@ -650,6 +673,9 @@ impl Viewer {
                     );
                 });
             });
+        if more {
+            self.markup_state.color_open = true;
+        }
         if let Some(a) = target {
             let Some(project) = &mut self.project else {
                 return;
@@ -676,7 +702,11 @@ impl Viewer {
             if let Some(mark) = picked {
                 state.pick_mark(mark);
             }
-        } else {
+        } else if color_now != usize::MAX {
+            // Memilih bulatan bawaan melepas warna bebas.
+            if color_now != state.color || state.custom.is_some() {
+                state.custom = None;
+            }
             state.color = color_now;
         }
         state.width = width_now;
@@ -816,7 +846,7 @@ impl Viewer {
                 .map(|&p| self.to_screen(view, *page, p))
                 .collect();
             if matches!(tool, MarkupTool::Shape(s) if s.closed()) {
-                paint_fill(painter, &line, swatch(state.color()), state.fill);
+                paint_fill(painter, &line, swatch(&state.color()), state.fill);
             }
             let width = (state.line_width() as f32 * self.zoom as f32).clamp(1.0, 40.0);
             let shape = match tool {
@@ -826,7 +856,7 @@ impl Viewer {
             stroke_trace(
                 painter,
                 line,
-                Stroke::new(width, swatch(state.color())),
+                Stroke::new(width, swatch(&state.color())),
                 shape,
             );
         }
@@ -1008,7 +1038,7 @@ impl Viewer {
                 let text = Some(form.text.trim().to_owned());
                 let id = project
                     .markup
-                    .add(kind, form.page, vec![form.at], color, text);
+                    .add(kind, form.page, vec![form.at], &color, text);
                 // Stempel langsung terpilih: seret untuk memindah, tarik sudut untuk ukuran.
                 if stamp && id.is_some() {
                     self.markup_state.tool = Some(MarkupTool::Select);

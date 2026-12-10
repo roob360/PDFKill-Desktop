@@ -1,9 +1,8 @@
 //! Dialog "Atur lembar dan tahap", pemberian tanggal, dan tanggal hari ini.
 
-use eframe::egui::{self, Sense, Vec2};
+use eframe::egui;
 
 use crate::dialog::{self, Kind as Button, Size};
-use crate::measure::swatch;
 use crate::presets::GROUPS;
 use crate::progress::{self, MAX_STAGES, PALETTE, Sheet, StageInput};
 use crate::theme::{self, tokens};
@@ -208,16 +207,7 @@ impl Viewer {
                 .show(ui, |ui| {
                     for (i, stage) in form.stages.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
-                            let (dot, response) =
-                                ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
-                            ui.painter().rect_filled(dot, 4.0, swatch(&stage.color));
-                            if response.on_hover_text("Ganti warna").clicked() {
-                                let at = PALETTE
-                                    .iter()
-                                    .position(|c| c.eq_ignore_ascii_case(&stage.color));
-                                let next = at.map_or(0, |at| (at + 1) % PALETTE.len());
-                                stage.color = PALETTE[next].to_owned();
-                            }
+                            crate::color_pick::button(ui, &mut stage.color, 20.0);
                             // Bobot, persen, "Naik", "Buang" selebar tetap: baris pas sampai tepi.
                             let (weight, percent) = (40.0, 48.0);
                             let width = ui.available_width()

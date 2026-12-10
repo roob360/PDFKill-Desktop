@@ -714,6 +714,8 @@ pub struct Settings {
     pub tag_size: Option<u32>,
     /// Pilihan warna tunggal progres; kosong = merah muda.
     pub single_color: Option<usize>,
+    /// Warna tunggal pilihan bebas (`#rrggbb`); mengalahkan `single_color`.
+    pub single_hex: Option<String>,
     /// Pustaka item takeoff.
     pub library: Vec<serde_json::Value>,
     /// Pola nama berkas ekspor; kosong = bawaan.
@@ -806,6 +808,9 @@ impl Ribbon {
         takeoff::set_number_format(settings.number_format());
         measure::set_label_percent(settings.label_percent());
         progress::set_single_color(settings.single_color.unwrap_or(1));
+        if let Some(hex) = &settings.single_hex {
+            progress::set_single_hex(hex);
+        }
         report::set_name_pattern(&settings.export_pattern);
         Self {
             settings,
@@ -889,7 +894,14 @@ impl Ribbon {
 
     pub fn set_single_color(&mut self, index: usize) {
         self.settings.single_color = Some(index);
+        self.settings.single_hex = None;
         progress::set_single_color(index);
+        self.save();
+    }
+
+    pub fn set_single_hex(&mut self, hex: &str) {
+        self.settings.single_hex = Some(hex.to_owned());
+        progress::set_single_hex(hex);
         self.save();
     }
 

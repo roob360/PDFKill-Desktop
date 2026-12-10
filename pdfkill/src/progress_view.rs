@@ -1017,15 +1017,24 @@ impl Viewer {
         for (mode, label) in ColorMode::ALL {
             ui.radio_value(&mut self.marks.mode, mode, label);
         }
+        let custom = self.ribbon.settings.single_hex.clone();
         let current = self.ribbon.settings.single_color.unwrap_or(1);
         let mut single = current;
+        let mut preset = false;
         ui.horizontal(|ui| {
             ui.label("Warna tunggal");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                // Paling kanan: warna bebas lewat pemilih; yang terpilih berbingkai.
+                let mut free = custom
+                    .clone()
+                    .unwrap_or_else(|| progress::SINGLE_COLORS[current.min(3)].1.to_owned());
+                if crate::color_pick::button(ui, &mut free, 22.0) {
+                    self.ribbon.set_single_hex(&free);
+                }
                 for (i, (name, hex)) in progress::SINGLE_COLORS.iter().enumerate().rev() {
                     let (area, dot) =
                         ui.allocate_exact_size(Vec2::splat(22.0), egui::Sense::click());
-                    if single == i {
+                    if custom.is_none() && single == i {
                         ui.painter()
                             .rect_filled(area, 4.0, ui.visuals().selection.bg_fill);
                     }
@@ -1033,11 +1042,12 @@ impl Viewer {
                     dot.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, *name));
                     if dot.on_hover_text(*name).clicked() {
                         single = i;
+                        preset = true;
                     }
                 }
             });
         });
-        if single != current {
+        if single != current || (preset && custom.is_some()) {
             self.ribbon.set_single_color(single);
         }
         ui.separator();

@@ -608,4 +608,14 @@ fn swatches(ui: &mut Ui, chosen: &mut Option<[u8; 3]>) {
             *chosen = (!selected).then_some(rgb);
         }
     }
+    // Warna lain lewat pemilih; menunjukkan warna bebas yang sedang dipakai.
+    let free = chosen.filter(|c| COLORS.iter().all(|(_, rgb)| rgb != c));
+    let [r, g, b] = free.unwrap_or([0xff, 0xff, 0xff]);
+    let mut hex = format!("#{r:02x}{g:02x}{b:02x}");
+    if crate::color_pick::button(ui, &mut hex, 22.0)
+        && let Some(valid) = crate::color_pick::parse_hex(&hex)
+        && let Ok(v) = u32::from_str_radix(&valid[1..], 16)
+    {
+        *chosen = Some([(v >> 16) as u8, (v >> 8) as u8, v as u8]);
+    }
 }

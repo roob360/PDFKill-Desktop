@@ -837,10 +837,7 @@ fn settings_fields(ui: &mut Ui, form: &mut SettingsForm) {
         for (i, status) in settings.statuses.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 dialog::field(ui, &mut status.name, "Nama status", 150.0);
-                let mut tint = swatch(&status.color);
-                if ui.color_edit_button_srgba(&mut tint).changed() {
-                    status.color = format!("#{:02x}{:02x}{:02x}", tint.r(), tint.g(), tint.b());
-                }
+                crate::color_pick::button(ui, &mut status.color, 24.0);
                 if dialog::row_button(ui, "Buang", true).clicked() {
                     remove = Some(i);
                 }

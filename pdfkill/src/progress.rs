@@ -230,12 +230,26 @@ thread_local! {
     static SINGLE: std::cell::Cell<usize> = const { std::cell::Cell::new(1) };
 }
 
+thread_local! {
+    /// Warna tunggal pilihan bebas; mengalahkan `SINGLE` bila ada.
+    static SINGLE_HEX: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
 pub fn set_single_color(index: usize) {
     SINGLE.set(index.min(SINGLE_COLORS.len() - 1));
+    SINGLE_HEX.set(None);
+}
+
+/// Warna tunggal bebas (`#rrggbb`). shortcut: tiap perubahan membocorkan 7 byte karena
+/// `date_color` mengembalikan `&'static str`; ganti ke `String` bila jadi masalah.
+pub fn set_single_hex(hex: &str) {
+    SINGLE_HEX.set(Some(Box::leak(hex.to_owned().into_boxed_str())));
 }
 
 pub fn single_color() -> &'static str {
-    SINGLE_COLORS[SINGLE.get()].1
+    SINGLE_HEX
+        .get()
+        .unwrap_or_else(|| SINGLE_COLORS[SINGLE.get()].1)
 }
 
 /// Cara mewarnai penanda. Pilihan tampilan; tidak ikut tersimpan.

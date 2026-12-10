@@ -95,6 +95,7 @@ struct Properties {
     waste: String,
     multiplier: String,
     pitch: String,
+    color: String,
 }
 
 pub struct Toast {
@@ -1317,6 +1318,7 @@ impl Viewer {
             waste: number_field(item.waste),
             multiplier: number_field(item.multiplier),
             pitch: number_field(item.extra.get("pitch").and_then(|v| v.as_f64())),
+            color: item.color.clone(),
         });
         self.dialogs.error.clear();
     }
@@ -1341,6 +1343,18 @@ impl Viewer {
             ] {
                 dialog::form_row(ui, label, value);
             }
+            ui.horizontal(|ui| {
+                let size = egui::vec2(dialog::LABEL_WIDTH, tokens::CONTROL_MD);
+                ui.allocate_ui_with_layout(
+                    size,
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(dialog::LABEL_WIDTH);
+                        dialog::text(ui, "Warna");
+                    },
+                );
+                crate::color_pick::button(ui, &mut form.color, tokens::CONTROL_MD);
+            });
             apply |= dialog::enter(ui);
             dialog::error(ui, &error);
             dialog::footer(
@@ -1367,6 +1381,7 @@ impl Viewer {
             Ok((
                 form.id,
                 name,
+                crate::color_pick::parse_hex(&form.color).unwrap_or_else(|| form.color.clone()),
                 form.location.trim().chars().take(60).collect::<String>(),
                 parse_field(&form.height)?,
                 parse_field(&form.thickness)?,
@@ -1379,10 +1394,11 @@ impl Viewer {
             ))
         })();
         match parsed {
-            Ok((id, name, location, height, thickness, waste, multiplier, pitch)) => {
+            Ok((id, name, color, location, height, thickness, waste, multiplier, pitch)) => {
                 if let Some(project) = &mut self.project {
                     project.takeoff.update_item(id, |i| {
                         i.name = name;
+                        i.color = color;
                         match pitch.filter(|&p| p > 0.0) {
                             Some(p) => i.extra.insert("pitch".into(), p.into()),
                             None => i.extra.remove("pitch"),
