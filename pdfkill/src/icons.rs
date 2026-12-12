@@ -134,6 +134,7 @@ icons! {
     TagDistance = "tagdist",
     Text = "text",
     Close = "tabclose",
+    Cross = "close",
     Strike = "strike",
     Underline = "underline",
     Undo = "undo",

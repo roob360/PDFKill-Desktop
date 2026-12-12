@@ -1138,6 +1138,14 @@ fn big_button(ui: &mut Ui, rect: Rect, item: &Item, active: bool, enabled: bool)
     response
 }
 
+/// Penjelasan satu kalimat untuk istilah teknis di ribbon.
+fn term_hint(label: &str) -> Option<&'static str> {
+    match label {
+        "Deduct" => Some("Kurangi luas untuk lubang atau bagian kosong."),
+        _ => None,
+    }
+}
+
 impl Viewer {
     pub(crate) fn ribbon_shown(&self) -> bool {
         self.project.is_some() && !self.sizes.is_empty()
@@ -1199,11 +1207,15 @@ impl Viewer {
                 Act::Do(action) => shortcut(action),
                 _ => "",
             };
-            let tip = if key.is_empty() {
+            let mut tip = if key.is_empty() {
                 item.label.to_owned()
             } else {
                 format!("{} ({key})", item.label)
             };
+            // Istilah teknis diberi satu kalimat penjelas (desain halaman 37, usulan 2).
+            if let Some(hint) = term_hint(item.label) {
+                tip = format!("{tip}\n{hint}");
+            }
             response.clone().on_hover_text(tip);
         }
         match item.act {

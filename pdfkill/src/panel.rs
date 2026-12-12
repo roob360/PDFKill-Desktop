@@ -175,6 +175,7 @@ impl Viewer {
             && self.tag_review.is_none()
             && self.layers.is_none()
             && !self.comments_shown()
+            && !self.markup_tab_active()
     }
 
     /// Ruang di kanan kanvas yang tertutup panel.
@@ -341,7 +342,7 @@ impl Viewer {
         let page = self.page_at(self.center.1);
         let scale_text = match self.project.as_ref().and_then(|p| p.takeoff.scale_of(page)) {
             Some(s) => ratio_of(s).map_or("Skala khusus".to_owned(), |n| format!("Skala 1:{n}")),
-            None => "Skala?".to_owned(),
+            None => "Skala: belum diatur".to_owned(),
         };
         let view_text = match self.takeoff_state.view {
             View::Item => "Item",

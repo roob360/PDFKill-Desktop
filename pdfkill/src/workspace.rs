@@ -209,6 +209,15 @@ impl eframe::App for Workspace {
     }
 }
 
+/// Titik biru "perubahan belum disimpan", di kiri tanda silang agar tidak menimpa nama berkas.
+fn dirty_dot(ui: &mut egui::Ui) {
+    let t = palette(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+    response.on_hover_text("Ada perubahan belum disimpan");
+    ui.painter()
+        .circle_filled(rect.center(), 4.0, color(t.accent));
+}
+
 /// Tanda silang tab: kotak 20 px yang menyala saat disorot dan lebih gelap saat ditekan.
 fn close_button(ui: &mut egui::Ui) -> bool {
     let t = palette(ui.ctx());
@@ -227,7 +236,7 @@ fn close_button(ui: &mut egui::Ui) -> bool {
         (egui::Color32::TRANSPARENT, color(t.text_2))
     };
     ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
-    crate::icons::paint(ui, crate::icons::Icon::Close, rect, 12.0, ink);
+    crate::icons::paint(ui, crate::icons::Icon::Cross, rect, 12.0, ink);
     response.clicked()
 }
 
@@ -267,25 +276,29 @@ impl Viewer {
                 .show(ui, |ui| {
                     ui.set_width(TAB_WIDTH - 24.0);
                     ui.horizontal(|ui| {
-                        let title = if dirty {
-                            format!("{name} ●")
-                        } else {
-                            name.clone()
-                        };
                         let title = if i == active {
-                            egui::RichText::new(title).color(color(t.accent))
+                            egui::RichText::new(name.clone()).color(color(t.accent))
                         } else {
-                            egui::RichText::new(title)
+                            egui::RichText::new(name.clone())
                         };
-                        let label = ui.add(
-                            egui::Label::new(title)
-                                .truncate()
-                                .selectable(false)
-                                .sense(egui::Sense::click()),
-                        );
-                        pick = label.clicked();
+                        // Silang dan titik dipasang dulu dari kanan; nama berkas memakai sisa lebar.
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             close = close_button(ui);
+                            if dirty {
+                                dirty_dot(ui);
+                            }
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    let label = ui.add(
+                                        egui::Label::new(title)
+                                            .truncate()
+                                            .selectable(false)
+                                            .sense(egui::Sense::click()),
+                                    );
+                                    pick = label.clicked();
+                                },
+                            );
                         });
                     });
                 });

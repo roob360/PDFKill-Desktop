@@ -76,6 +76,13 @@ fn menu_row(
     response.clicked()
 }
 
+/// Garis tipis 20 px di bilah judul yang memisahkan kelompok tombol.
+fn title_divider(ui: &mut Ui) {
+    let t = palette(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(vec2(1.0, 20.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, color(t.line));
+}
+
 fn toggle_maximize(ctx: &egui::Context) {
     let on = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
     ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!on));
@@ -219,6 +226,7 @@ impl Viewer {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = tokens::SPACE_2;
             self.logo_menu(ui);
+            self.mode_pill(ui);
             ui.add_space(tokens::SPACE_2);
             self.tab_strip_ui(ui);
             if icons::button(ui, Icon::Plus, "Berkas baru di tab baru", false, true).clicked() {
@@ -228,21 +236,38 @@ impl Viewer {
                 window_buttons(ui);
                 ui.add_space(tokens::SPACE_4);
                 let can = self.mode == Mode::Engineering && self.project.is_some();
-                let shown = self.takeoff_shown();
-                if icons::button(ui, Icon::PanelRight, "Panel Takeoff", shown, can).clicked() {
+                let shown = self.takeoff_shown() || self.comments_shown();
+                if icons::button(
+                    ui,
+                    Icon::PanelRight,
+                    "Panel kanan: tampilkan atau sembunyikan",
+                    shown,
+                    can,
+                )
+                .clicked()
+                {
                     self.right_panel = !self.right_panel;
                     let left = !self.ribbon.settings.sidebar_closed;
                     self.ribbon.set_panels(left, self.right_panel);
                 }
                 let has_pages = !self.sizes.is_empty();
                 let shown = self.sidebar.shown;
-                if icons::button(ui, Icon::PanelLeft, "Panel lembar", shown, has_pages).clicked() {
+                if icons::button(
+                    ui,
+                    Icon::PanelLeft,
+                    "Panel lembar: tampilkan atau sembunyikan",
+                    shown,
+                    has_pages,
+                )
+                .clicked()
+                {
                     self.sidebar.shown = !shown;
                     let right = !self.ribbon.settings.panel_closed;
                     self.ribbon.set_panels(!shown, right);
                     // Panel yang baru dibuka langsung menuju halaman aktif.
                     self.sidebar.refresh();
                 }
+                title_divider(ui);
                 if icons::button(ui, Icon::Gear, "Pengaturan (Ctrl+,)", false, true).clicked() {
                     self.open_app_form(AppForm::Settings);
                 }
@@ -289,6 +314,60 @@ impl Viewer {
         }
     }
 
+    /// Tiga baris ganti mode; dipakai menu logo dan pil mode.
+    fn mode_rows(&mut self, ui: &mut Ui) {
+        for (mode, icon, label, key) in [
+            (Mode::Read, Icon::Look, "Baca", "Ctrl 1"),
+            (Mode::Edit, Icon::Pen, "Edit", "Ctrl 2"),
+            (Mode::Engineering, Icon::Scale, "Engineering", "Ctrl 3"),
+        ] {
+            if menu_row(ui, icon, label, key, self.mode == mode, true) {
+                self.set_mode(mode);
+            }
+        }
+    }
+
+    /// Pil di samping logo: menunjukkan mode yang sedang dipakai dan membuka pilihan mode.
+    fn mode_pill(&mut self, ui: &mut Ui) {
+        let t = palette(ui.ctx());
+        let name = match self.mode {
+            Mode::Read => "Baca",
+            Mode::Edit => "Edit",
+            Mode::Engineering => "Engineering",
+        };
+        let font = theme::body(tokens::FONT_BODY);
+        let galley = ui
+            .painter()
+            .layout_no_wrap(name.to_owned(), font.clone(), color(t.accent));
+        let size = vec2(galley.size().x + 44.0, 30.0);
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Mode {name}"))
+        });
+        let response = response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(format!("Mode: {name}. Klik untuk ganti ke mode lain."));
+        let fill = if response.hovered() {
+            color(t.accent_soft).gamma_multiply(1.3)
+        } else {
+            color(t.accent_soft)
+        };
+        ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
+        ui.painter().galley(
+            pos2(rect.min.x + 12.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            color(t.accent),
+        );
+        let arrow =
+            Rect::from_center_size(pos2(rect.max.x - 16.0, rect.center().y), Vec2::splat(14.0));
+        icons::paint(ui, Icon::Chevron, arrow, 12.0, color(t.accent));
+        egui::Popup::menu(&response).gap(6.0).show(|ui| {
+            ui.set_width(MENU_WIDTH);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            self.mode_rows(ui);
+        });
+    }
+
     fn logo_menu(&mut self, ui: &mut Ui) {
         let t = palette(ui.ctx());
         ui.add_space(tokens::SPACE_2);
@@ -310,15 +389,7 @@ impl Viewer {
         egui::Popup::menu(&response).gap(6.0).show(|ui| {
             ui.set_width(MENU_WIDTH);
             ui.spacing_mut().item_spacing.y = 2.0;
-            for (mode, icon, label, key) in [
-                (Mode::Read, Icon::Look, "Baca", "Ctrl 1"),
-                (Mode::Edit, Icon::Pen, "Edit", "Ctrl 2"),
-                (Mode::Engineering, Icon::Scale, "Engineering", "Ctrl 3"),
-            ] {
-                if menu_row(ui, icon, label, key, self.mode == mode, true) {
-                    self.set_mode(mode);
-                }
-            }
+            self.mode_rows(ui);
             ui.separator();
             if menu_row(ui, Icon::Open, "Buka…", "Ctrl O", false, true) {
                 self.choose_file();
@@ -404,27 +475,40 @@ impl Viewer {
         let tile_h = 160.0_f32
             .min((left.height() - 300.0) / 2.0 - 8.0)
             .max(110.0);
+        // Judul, satu kalimat, contoh pekerjaan, dan tindakan (desain halaman 37, usulan 1).
         let tiles = [
-            ("Baca", "Buka PDF, cari, sorot, baca nyaring.", Mode::Read),
+            (
+                "Baca",
+                "Membaca dan mencari isi PDF.",
+                "Contoh: baca RKS, cari kata \"beton\".",
+                "Mulai membaca →",
+                Mode::Read,
+            ),
             (
                 "Edit",
-                "Ubah teks, tambah catatan, tanda tangan.",
+                "Mengubah teks, menambah catatan.",
+                "Contoh: ganti teks, tanda tangan.",
+                "Mulai mengubah →",
                 Mode::Edit,
             ),
             (
                 "Takeoff",
-                "Ukur luas, panjang, hitung volume.",
+                "Mengukur gambar jadi volume.",
+                "Contoh: panjang dinding, luas lantai.",
+                "Mulai mengukur →",
                 Mode::Engineering,
             ),
             (
                 "Progres",
-                "Tandai kemajuan per elemen dan tanggal.",
+                "Menandai pekerjaan yang selesai.",
+                "Contoh: dinding lantai 2 selesai 75%.",
+                "Mulai menandai →",
                 Mode::Engineering,
             ),
         ];
         let top = left.max.y - 2.0 * tile_h - 16.0;
         let mut open_with = None;
-        for (n, (title, text, mode)) in tiles.into_iter().enumerate() {
+        for (n, (title, text, example, action, mode)) in tiles.into_iter().enumerate() {
             let rect = Rect::from_min_size(
                 pos2(
                     left.min.x + (n % 2) as f32 * (tile_w + 16.0),
@@ -464,12 +548,20 @@ impl Viewer {
                 color(soft),
                 rect.width() - 40.0,
             );
+            let below = 56.0 + galley.size().y + 6.0;
             ui.painter()
                 .galley(rect.min + vec2(20.0, 56.0), galley, color(soft));
             ui.painter().text(
+                rect.min + vec2(20.0, below),
+                Align2::LEFT_TOP,
+                example,
+                theme::body(tokens::FONT_CAPTION),
+                color(soft),
+            );
+            ui.painter().text(
                 rect.left_bottom() + vec2(20.0, -18.0),
                 Align2::LEFT_BOTTOM,
-                "Buka berkas →",
+                action,
                 theme::strong(tokens::FONT_BODY),
                 color(if n < 2 { t.accent } else { ink }),
             );
@@ -680,15 +772,18 @@ impl Viewer {
                 let text = match scale {
                     Some(s) => crate::takeoff::ratio_of(s)
                         .map_or("Khusus".to_owned(), |n| format!("1:{n}")),
-                    None => "1:?".to_owned(),
+                    None => "Skala ?".to_owned(),
                 };
                 let button = ui
                     .add(
                         egui::Button::new(text)
                             .frame(false)
-                            .min_size(vec2(48.0, 0.0)),
+                            .min_size(vec2(56.0, 0.0)),
                     )
-                    .on_hover_text("Skala halaman ini");
+                    .on_hover_text(match scale.and_then(crate::takeoff::ratio_of) {
+                        Some(n) => format!("Skala gambar: 1 cm di kertas = {n} cm asli"),
+                        None => "Skala halaman ini belum diatur. Klik untuk mengatur.".to_owned(),
+                    });
                 let ctx = ui.ctx().clone();
                 egui::Popup::menu(&button).show(|ui| {
                     if ui.button("Skala 1:n…").clicked() {
@@ -920,8 +1015,79 @@ impl Viewer {
         }
     }
 
+    /// Pita langkah di atas kanvas Takeoff (desain halaman 37, usulan 3): hanya bagi yang belum
+    /// terbiasa, jadi ikut mati bersama pengingat skala.
+    fn steps_visible(&self) -> bool {
+        self.mode == Mode::Engineering
+            && self.ribbon_tab() == crate::ribbon::Tab::Takeoff
+            && self.project.is_some()
+            && !(self.marks.strip.is_positive() || self.measuring())
+            && !self.dialogs.any_open()
+            && !self.ribbon.settings.scale_hint_off
+    }
+
+    fn step_strip(&mut self, ui: &mut Ui, canvas: Rect) {
+        if !self.steps_visible() {
+            return;
+        }
+        let page = self.page_at(self.center.1);
+        let Some(project) = &self.project else {
+            return;
+        };
+        let scaled = project.takeoff.scale_of(page).is_some();
+        let has_items = !project.takeoff.data.items.is_empty();
+        // Langkah yang sedang dikerjakan: skala dulu, lalu ukur, lalu laporan.
+        let current = if !scaled {
+            0
+        } else if !has_items {
+            1
+        } else {
+            2
+        };
+        let t = palette(ui.ctx());
+        let at = pos2(self.focus_point(canvas).x, canvas.top() + tokens::SPACE_4);
+        egui::Area::new(egui::Id::unique("pita-langkah"))
+            .order(egui::Order::Middle)
+            .pivot(Align2::CENTER_TOP)
+            .fixed_pos(at)
+            .show(ui.ctx(), |ui| {
+                floating(ui).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = tokens::SPACE_2;
+                    ui.horizontal(|ui| {
+                        for (n, name) in ["Atur skala", "Ukur", "Laporan"].into_iter().enumerate() {
+                            if n > 0 {
+                                let (rect, _) =
+                                    ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                                icons::paint_rotated(
+                                    ui,
+                                    Icon::Chevron,
+                                    rect,
+                                    12.0,
+                                    color(t.text_2),
+                                    -std::f32::consts::FRAC_PI_2,
+                                );
+                            }
+                            let active = n == current;
+                            let ink = color(if active { t.accent } else { t.text_2 });
+                            if n < current {
+                                let (rect, _) =
+                                    ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                                icons::paint(ui, Icon::Check, rect, 14.0, ink);
+                            } else {
+                                ui.label(egui::RichText::new((n + 1).to_string()).color(ink));
+                            }
+                            let text = egui::RichText::new(name).color(ink);
+                            let text = if active { text.strong() } else { text };
+                            ui.label(text);
+                        }
+                    });
+                });
+            });
+    }
+
     /// Spanduk atas kanvas Engineering: halaman belum berskala, tawarkan Deteksi dan Kalibrasi.
     pub(crate) fn scale_banner(&mut self, ui: &mut Ui, canvas: Rect) {
+        self.step_strip(ui, canvas);
         let page = self.page_at(self.center.1);
         let missing = self.mode == Mode::Engineering
             && self
@@ -934,7 +1100,11 @@ impl Viewer {
             return;
         }
         let t = palette(ui.ctx());
-        let at = pos2(self.focus_point(canvas).x, canvas.top() + tokens::SPACE_4);
+        let below = if self.steps_visible() { 48.0 } else { 0.0 };
+        let at = pos2(
+            self.focus_point(canvas).x,
+            canvas.top() + tokens::SPACE_4 + below,
+        );
         let (mut act, mut hide) = (None, false);
         egui::Area::new(egui::Id::unique("spanduk-skala"))
             .order(egui::Order::Middle)
@@ -951,8 +1121,10 @@ impl Viewer {
                         |ui| {
                             ui.add_space(tokens::SPACE_2);
                             ui.label(
-                                egui::RichText::new("Skala halaman ini belum diatur")
-                                    .color(color(t.warning_text)),
+                                egui::RichText::new(
+                                    "Mulai di sini: beri tahu skala gambar agar ukuran jadi meter.",
+                                )
+                                .color(color(t.warning_text)),
                             );
                             ui.add_space(tokens::SPACE_2);
                             if dialog::button(ui, dialog::Kind::Plain, "Deteksi skala").clicked() {

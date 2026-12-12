@@ -34,6 +34,8 @@ impl Filter {
 
 #[derive(Default)]
 pub struct Comments {
+    /// Dibuat otomatis oleh tab ribbon Markup: tampil hanya selama tab itu aktif.
+    auto: bool,
     filter: Filter,
     /// Yang menunggu konfirmasi Hapus semua.
     removing: Vec<u64>,
@@ -60,12 +62,23 @@ impl Viewer {
     /// Panel hasil tinjauan (OCR, grid, tag) memegang isi yang belum diterapkan, jadi
     /// didahulukan.
     pub(crate) fn comments_shown(&self) -> bool {
-        self.comments.is_some()
+        self.comments
+            .as_ref()
+            .is_some_and(|c| !c.auto || self.markup_tab_active())
             && self.mode != Mode::Read
             && self.layers.is_none()
             && self.ocr_review.is_none()
             && self.grid_review.is_none()
             && self.tag_review.is_none()
+    }
+
+    /// Tab ribbon Markup (Engineering) sedang aktif dan panel kanan terbuka: daftar markup
+    /// menggantikan panel Takeoff yang kosong (desain halaman 37, usulan 4).
+    pub(crate) fn markup_tab_active(&self) -> bool {
+        self.mode == Mode::Engineering
+            && self.right_panel
+            && self.project.is_some()
+            && self.ribbon_tab() == crate::ribbon::Tab::Markup
     }
 
     /// Salinan PDF dengan markup tampil menyatu ke isi halaman; berkas sumber tetap.
@@ -108,6 +121,12 @@ impl Viewer {
     }
 
     pub(crate) fn comments_panel(&mut self, ui: &mut Ui, canvas: Rect) {
+        if self.comments.is_none() && self.markup_tab_active() && self.project.is_some() {
+            self.comments = Some(Comments {
+                auto: true,
+                ..Comments::default()
+            });
+        }
         if !self.comments_shown() {
             return;
         }
@@ -142,7 +161,8 @@ impl Viewer {
             return;
         };
         let items = &project.markup.data.items;
-        ui.label(egui::RichText::new("Komentar").font(theme::strong(tokens::FONT_HEADING)));
+        let title = if comments.auto { "Markup" } else { "Komentar" };
+        ui.label(egui::RichText::new(title).font(theme::strong(tokens::FONT_HEADING)));
         ui.label(
             egui::RichText::new(format!("{} markup di dokumen ini", items.len()))
                 .color(color(t.text_2))

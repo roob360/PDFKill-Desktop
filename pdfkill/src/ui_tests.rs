@@ -193,14 +193,14 @@ fn fitted_page_follows_room_but_manual_zoom_is_kept() {
     app.set_size(egui::vec2(560.0, 900.0));
     app.run_steps(3);
     let before = viewer(&app).zoom;
-    click(&mut app, "Panel lembar");
+    click(&mut app, "Panel lembar: tampilkan atau sembunyikan");
     assert!(viewer(&app).zoom < before);
-    click(&mut app, "Panel lembar");
+    click(&mut app, "Panel lembar: tampilkan atau sembunyikan");
     assert!((viewer(&app).zoom - before).abs() < 1e-6);
 
     press(&mut app, Modifiers::COMMAND, Key::Plus);
     let manual = viewer(&app).zoom;
-    click(&mut app, "Panel lembar");
+    click(&mut app, "Panel lembar: tampilkan atau sembunyikan");
     assert_eq!(viewer(&app).zoom, manual);
 }
 
@@ -209,10 +209,10 @@ fn sidebar_shows_thumbnails_jumps_and_lists_contents() {
     use crate::sidebar::{Contents, Tab};
     let mut app = app();
     assert!(viewer(&app).sidebar.shown, "bawaan terbuka");
-    click(&mut app, "Panel lembar");
+    click(&mut app, "Panel lembar: tampilkan atau sembunyikan");
     let without = viewer(&app).left_inset();
     let fitted_zoom = viewer(&app).zoom;
-    click(&mut app, "Panel lembar");
+    click(&mut app, "Panel lembar: tampilkan atau sembunyikan");
     assert!(viewer(&app).sidebar.shown);
     assert!(
         viewer(&app).zoom <= fitted_zoom,
@@ -269,7 +269,7 @@ fn sidebar_shows_thumbnails_jumps_and_lists_contents() {
     assert!(viewer(&app).center.1 != before || viewer(&app).page_at(before) == 1);
     assert_eq!(viewer(&app).page_at(viewer(&app).center.1), 1);
 
-    click(&mut app, "Panel lembar");
+    click(&mut app, "Panel lembar: tampilkan atau sembunyikan");
     assert!(!viewer(&app).sidebar.shown);
 }
 
@@ -296,11 +296,11 @@ fn foto() {
                 .save(folder.join(format!("{name}-{tone}.png")))
                 .unwrap();
         };
-        click(&mut app, "Panel lembar");
+        click(&mut app, "Panel lembar: tampilkan atau sembunyikan");
         shot(&mut app, "halaman");
         click(&mut app, "Isi");
         shot(&mut app, "isi");
-        click(&mut app, "Panel lembar");
+        click(&mut app, "Panel lembar: tampilkan atau sembunyikan");
         press(&mut app, Modifiers::COMMAND, Key::Num3);
         click(&mut app, "Ukur");
         click(&mut app, "Sematkan");
@@ -906,7 +906,7 @@ fn progress_tab_shows_summary_and_selects_markers() {
 
     panel_click(&mut app, "Takeoff");
     assert_eq!(viewer(&app).tab, PanelTab::Takeoff);
-    app.get_by_label("Skala?");
+    app.get_by_label("Skala: belum diatur");
     progress_tab(&mut app);
 
     // Alat ukur membawa kembali ke tab Takeoff; M hanya milik Takeoff.
@@ -3786,4 +3786,26 @@ fn double_click_adds_and_removes_a_progress_vertex() {
     assert_eq!(points(&app), 5);
     double(&mut app, [175.0, 300.0]);
     assert_eq!(points(&app), 4);
+}
+
+/// Gambar Takeoff saat menganggur (pita langkah dan pil mode): `PDFKILL_FOTO=<folder> cargo test foto_pemula -- --ignored`
+#[test]
+#[ignore = "alat cek visual; butuh GPU dan variabel PDFKILL_FOTO"]
+fn foto_pemula() {
+    let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut app = engineering();
+    app.get_all_by_label("Takeoff").next().unwrap().click();
+    for (theme, name) in [
+        (egui::Theme::Light, "pemula-terang"),
+        (egui::Theme::Dark, "pemula-gelap"),
+    ] {
+        app.ctx.set_theme(theme);
+        for _ in 0..60 {
+            std::thread::sleep(Duration::from_millis(30));
+            app.step();
+        }
+        let image = app.render().expect("render");
+        image.save(folder.join(format!("{name}.png"))).unwrap();
+    }
 }
