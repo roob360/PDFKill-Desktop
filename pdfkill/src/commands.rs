@@ -38,6 +38,16 @@ pub const COMMANDS: &[Command] = &[
         params: &[("path", "string", true, "Path lengkap berkas")],
     },
     Command {
+        id: "tab.open",
+        help: "Buka PDF atau proyek .pkp di tab baru dan pindah ke tab itu",
+        params: &[("path", "string", true, "Path lengkap berkas")],
+    },
+    Command {
+        id: "tab.close",
+        help: "Tutup dokumen di tab aktif; tab ikut hilang bila ada tab lain. Bertanya dulu bila ada perubahan belum disimpan",
+        params: &[],
+    },
+    Command {
         id: "file.save",
         help: "Simpan proyek .pkp",
         params: &[
@@ -967,6 +977,21 @@ impl Viewer {
                 }
                 None => json!({ "current": current, "available": null }),
             });
+        }
+        if id == "tab.open" {
+            let path = PathBuf::from(params.need_text("path")?);
+            if !path.is_file() {
+                return Err(format!("Berkas tidak ada: {}", path.display()));
+            }
+            self.new_tab_request = Some(path);
+            return Ok(json!({ "opening": true }));
+        }
+        if id == "tab.close" {
+            if self.project.is_none() {
+                return Err("Tidak ada dokumen untuk ditutup".into());
+            }
+            self.request_close();
+            return Ok(json!({ "closing": true }));
         }
         if id == "file.open" {
             return self.command_open(PathBuf::from(params.need_text("path")?));
