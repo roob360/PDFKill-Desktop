@@ -1795,8 +1795,10 @@ fn foto_pembaruan() {
     let folder = std::path::PathBuf::from(std::env::var("PDFKILL_FOTO").expect("PDFKILL_FOTO"));
     std::fs::create_dir_all(&folder).unwrap();
     let info = Info {
-        version: "2.0.1".into(),
-        notes: "Yang baru\n\u{2022} Edit teks hasil OCR di halaman pindaian\n\u{2022} Bobot persentase tiap tahap progres\n\u{2022} Perbaikan simpan dan operasi halaman".into(),
+        version: "2.3.0".into(),
+        notes: include_str!("../../pemasang/catatan-rilis.md")
+            .trim()
+            .into(),
         url: "https://example.invalid/x.exe".into(),
         signature: String::new(),
     };

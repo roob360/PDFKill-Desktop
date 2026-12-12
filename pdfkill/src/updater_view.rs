@@ -30,9 +30,13 @@ impl Viewer {
                         "Anda memakai versi {current}. Pembaruan diunduh lalu dipasang; pekerjaan yang belum disimpan akan ditanyakan dulu."
                     ),
                 );
-                let notes: String = info.notes.chars().take(600).collect();
+                let notes: String = info.notes.chars().take(4000).collect();
                 if !notes.trim().is_empty() {
-                    dialog::note_box(ui, &notes);
+                    dialog::caption(ui, "Yang baru di versi ini");
+                    egui::ScrollArea::vertical()
+                        .max_height(240.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| dialog::note_box(ui, notes.trim()));
                 }
                 dialog::footer(
                     ui,
