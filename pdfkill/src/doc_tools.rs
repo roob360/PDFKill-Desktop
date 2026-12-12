@@ -554,14 +554,14 @@ impl Viewer {
                 if value.trim().is_empty() {
                     return Err("Isi tulisannya dulu".into());
                 }
-                // Tinggi kotak menentukan ukuran huruf.
-                let size = (rect[3] - rect[1]) * 0.8;
-                overlay_text::place_text(
+                // Tinggi kotak menentukan ukuran huruf terbesar; teks panjang membungkus
+                // dan mengecil sampai muat.
+                overlay_text::place_box(
                     &project.pdf,
                     page,
-                    [rect[0], rect[1] + size],
+                    rect,
                     value.trim(),
-                    size,
+                    (rect[3] - rect[1]) * 0.8,
                 )
             }
         }

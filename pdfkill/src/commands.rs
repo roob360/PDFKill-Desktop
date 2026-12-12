@@ -433,6 +433,8 @@ pub const COMMANDS: &[Command] = &[
             ("id", "integer", true, "Id dari text.list"),
             ("text", "string", true, "Isi baru"),
             ("size", "number", false, "Ukuran huruf dalam poin"),
+            ("bold", "boolean", false, "Tebal semu"),
+            ("italic", "boolean", false, "Miring semu"),
             ("color", "string", false, "Warna #RRGGBB"),
         ],
     },
@@ -1559,6 +1561,16 @@ impl Viewer {
                 let format = crate::text_edit::Format {
                     size: size.filter(|v| *v > 0.0),
                     color,
+                    bold: params
+                        .0
+                        .get("bold")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    italic: params
+                        .0
+                        .get("italic")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
                 };
                 let text = crate::text_edit::PageText::open(&project.pdf, page)?;
                 let bytes = text.write(run, new.as_deref(), format)?;

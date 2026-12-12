@@ -431,8 +431,11 @@ impl Viewer {
         };
         let after = wide * effective.size.map_or(1.0, |s| s / run.size);
         let clash = page.collides(draft.id, after).map(|r| r.text.clone());
-        let changed =
-            draft.text != run.text || effective.size.is_some() || effective.color.is_some();
+        let changed = draft.text != run.text
+            || effective.size.is_some()
+            || effective.color.is_some()
+            || effective.bold
+            || effective.italic;
         let ready = missing.is_empty() && !draft.text.is_empty() && changed;
         let t = palette(ctx);
         let (mut apply, mut remove, mut cancel, mut enter) = (false, false, false, false);
@@ -464,6 +467,13 @@ impl Viewer {
                 size_stepper(ui, original, &mut draft.format.size);
                 ui.separator();
                 swatches(ui, &mut draft.format.color);
+            });
+            ui.add_space(tokens::SPACE_2);
+            ui.horizontal(|ui| {
+                ui.toggle_value(&mut draft.format.bold, egui::RichText::new("B").strong())
+                    .on_hover_text("Tebal");
+                ui.toggle_value(&mut draft.format.italic, egui::RichText::new("I").italics())
+                    .on_hover_text("Miring");
             });
             ui.add_space(tokens::SPACE_2);
             ui.horizontal(|ui| {

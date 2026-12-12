@@ -52,6 +52,10 @@ pub struct Format {
     /// Ukuran huruf dalam poin.
     pub size: Option<f64>,
     pub color: Option<[u8; 3]>,
+    /// Tebal semu: huruf diberi garis tepi sewarna isinya.
+    pub bold: bool,
+    /// Miring semu: huruf dimiringkan 11 derajat.
+    pub italic: bool,
 }
 
 /// Hasil cari dan ganti satu dokumen.
@@ -586,6 +590,44 @@ fn styled(run: &Run, shown: Operation, format: Format) -> Vec<Operation> {
             after.extend(run.paint.iter().cloned());
         }
     }
+    if format.bold {
+        // shortcut: tebal 0,03 x ukuran tampilan, tanpa skala `cm`; `w` kembali ke 1 sesudahnya.
+        let stroke = match run.paint.first() {
+            Some(p) if p.operator == "g" => Some(Operation::new("G", p.operands.clone())),
+            Some(p) if p.operator == "rg" => Some(Operation::new("RG", p.operands.clone())),
+            Some(p) if p.operator == "k" => Some(Operation::new("K", p.operands.clone())),
+            _ => None,
+        };
+        let stroke = match format.color {
+            Some(c) => Operation::new("RG", c.map(|v| Object::Real(f32::from(v) / 255.0)).to_vec()),
+            None => stroke.unwrap_or_else(|| Operation::new("G", vec![0.into()])),
+        };
+        before.splice(
+            0..0,
+            [
+                stroke,
+                Operation::new("w", vec![Object::Real((run.size * 0.03) as f32)]),
+                Operation::new("Tr", vec![2.into()]),
+            ],
+        );
+        after.insert(0, Operation::new("Tr", vec![0.into()]));
+        after.insert(1, Operation::new("w", vec![1.into()]));
+    }
+    if format.italic && run.tf != 0.0 && run.stretch != 0.0 {
+        let skew = Affine::new([1.0, 0.0, 0.2, 1.0, 0.0, 0.0]);
+        let tm = |m: Affine| {
+            Operation::new("Tm", m.as_coeffs().map(|v| Object::Real(v as f32)).to_vec())
+        };
+        before.insert(0, tm(run.tm * skew));
+        // Pena kembali ke ujung potongan lama: tetangga tetap di tempatnya.
+        after.push(tm(run.lm));
+        after.push(Operation::new(
+            "TJ",
+            vec![Object::Array(vec![Object::Real(
+                (-run.reach * 1000.0 / (run.tf * run.stretch)) as f32,
+            )])],
+        ));
+    }
     before.push(shown);
     before.extend(after);
     before
@@ -906,6 +948,7 @@ pub(crate) mod tests {
         let format = Format {
             size: Some(10.0),
             color: Some([255, 0, 0]),
+            ..Format::default()
         };
         let out = open(&page.write(id, Some("Mutu beton"), format).unwrap());
         assert_eq!(out.runs[0].size, 10.0);
@@ -1018,5 +1061,28 @@ pub(crate) mod tests {
             b
         );
         assert!(near(after.runs[1].rect[1], b[1] + 15.0));
+    }
+
+    #[test]
+    fn fake_bold_and_italic_keep_the_neighbour_in_place() {
+        let page = open(&sample());
+        let (id, next) = (page.runs[0].id, page.runs[1].rect);
+        let format = Format {
+            bold: true,
+            italic: true,
+            ..Format::default()
+        };
+        let bytes = page.write(id, Some("Mutu beton"), format).unwrap();
+        let out = open(&bytes);
+        assert_eq!(out.runs.len(), 2);
+        assert!(
+            (out.runs[1].rect[0] - next[0]).abs() < 0.2,
+            "{:?}",
+            out.runs[1].rect
+        );
+        let raw = lopdf::Document::load_mem(&bytes).unwrap();
+        let page_id = *raw.get_pages().get(&1).unwrap();
+        let text = String::from_utf8_lossy(&raw.get_page_content(page_id)).into_owned();
+        assert!(text.contains("2 Tr") && text.contains("0.2"), "{text}");
     }
 }

@@ -205,13 +205,61 @@ pub(crate) fn geometry(doc: &Document, id: ObjectId) -> Result<([f64; 4], i64), 
     Ok((area, rotate))
 }
 
-/// Satu tulisan di titik `at` (koordinat layar: asal kiri atas), halaman `page` mulai 0.
-pub fn place_text(
+/// Pecah `text` menjadi baris selebar `room` pada ukuran `size` (kata terlalu panjang dipotong).
+fn wrap(text: &str, size: f64, room: f64) -> Vec<String> {
+    let fits = |s: &str| width(&s.bytes().collect::<Vec<_>>(), size) <= room;
+    let mut lines = Vec::new();
+    for para in text.split('\n') {
+        let mut line = String::new();
+        for word in para.split(' ') {
+            let try_line = if line.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{line} {word}")
+            };
+            if fits(&try_line) {
+                line = try_line;
+                continue;
+            }
+            if !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+            }
+            // Kata yang lebih lebar daripada kotak dipotong per huruf.
+            for c in word.chars() {
+                let more = format!("{line}{c}");
+                if !fits(&more) && !line.is_empty() {
+                    lines.push(std::mem::replace(&mut line, c.to_string()));
+                } else {
+                    line = more;
+                }
+            }
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+/// Ukuran terbesar (paling banyak `max`) yang membuat `text` muat dalam kotak `w` x `h`,
+/// beserta barisnya. Tidak muat sampai 4 pt: dipakai 4 pt dan baris yang ada.
+pub fn fit_box(text: &str, w: f64, h: f64, max: f64) -> (f64, Vec<String>) {
+    let mut size = max.max(4.0);
+    loop {
+        let lines = wrap(text, size, w);
+        if size <= 4.0 || lines.len() as f64 * size * 1.2 <= h {
+            return (size, lines);
+        }
+        size = (size - 0.5).max(4.0);
+    }
+}
+
+/// Teks di dalam kotak tampilan `rect` (asal kiri atas): membungkus baris dan mengecilkan
+/// huruf sampai muat.
+pub fn place_box(
     pdf: &[u8],
     page: usize,
-    at: [f64; 2],
+    rect: [f64; 4],
     text: &str,
-    size: f64,
+    max: f64,
 ) -> Result<Vec<u8>, String> {
     let mut doc = Document::load_mem(pdf).map_err(err)?;
     if doc.is_encrypted() {
@@ -222,15 +270,20 @@ pub fn place_text(
         .get(&(page as u32 + 1))
         .ok_or("Halaman tidak ada")?;
     let (area, rotate) = geometry(&doc, id)?;
-    let bytes = encode(text)?;
+    encode(text.replace('\n', " ").as_str())?;
     let (m, _, h) = display_matrix(area, rotate);
-    let line = format!(
-        "q 0 g BT /{FONT} {size:.2} Tf {:.2} {:.2} Td <{}> Tj ET Q\n",
-        at[0],
-        h - at[1],
-        hex(&bytes)
+    let (size, lines) = fit_box(text, rect[2] - rect[0], rect[3] - rect[1], max);
+    let mut body = format!(
+        "q 0 g BT /{FONT} {size:.2} Tf {:.2} TL {:.2} {:.2} Td\n",
+        size * 1.2,
+        rect[0],
+        h - rect[1] - size
     );
-    append(&mut doc, id, m, &line)?;
+    for line in &lines {
+        body.push_str(&format!("<{}> Tj T*\n", hex(&encode(line)?)));
+    }
+    body.push_str("ET Q\n");
+    append(&mut doc, id, m, &body)?;
     let mut out = Vec::new();
     doc.save_to(&mut out).map_err(|e| e.to_string())?;
     Ok(out)
@@ -480,5 +533,16 @@ mod tests {
         );
         let (text, _) = crate::extract::plain_text(&content.chars);
         assert_eq!(text.into_iter().collect::<String>().trim(), "KOLOM K1");
+    }
+
+    #[test]
+    fn long_text_wraps_and_shrinks_to_fit_the_box() {
+        let (size, lines) = fit_box("satu dua tiga empat lima enam tujuh", 60.0, 40.0, 20.0);
+        assert!(lines.len() > 1 && size < 20.0, "{size} {lines:?}");
+        assert!(lines.len() as f64 * size * 1.2 <= 40.0 + 1e-9);
+        assert_eq!(
+            fit_box("halo", 200.0, 30.0, 12.0),
+            (12.0, vec!["halo".to_owned()])
+        );
     }
 }

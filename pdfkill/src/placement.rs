@@ -319,14 +319,22 @@ impl Viewer {
         let area = Rect::from_two_pos(to([p.rect[0], p.rect[1]]), to([p.rect[2], p.rect[3]]));
         match p.what {
             Insert::Text => {
-                let size = ((p.rect[3] - p.rect[1]) * 0.8 * self.zoom) as f32;
-                painter.text(
-                    area.left_top(),
-                    egui::Align2::LEFT_TOP,
+                let (size, lines) = crate::overlay_text::fit_box(
                     p.value.trim(),
-                    theme::body(size.clamp(2.0, 400.0)),
-                    Color32::BLACK,
+                    p.rect[2] - p.rect[0],
+                    p.rect[3] - p.rect[1],
+                    (p.rect[3] - p.rect[1]) * 0.8,
                 );
+                let z = self.zoom as f32;
+                for (n, line) in lines.iter().enumerate() {
+                    painter.text(
+                        area.left_top() + vec2(0.0, n as f32 * size as f32 * 1.2 * z),
+                        egui::Align2::LEFT_TOP,
+                        line,
+                        theme::body((size as f32 * z).clamp(2.0, 400.0)),
+                        Color32::BLACK,
+                    );
+                }
             }
             Insert::Image => {
                 if p.texture.is_none()
