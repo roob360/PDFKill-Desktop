@@ -689,6 +689,37 @@ impl PageText {
         })
     }
 
+    /// Lebar `text` bila ditulis dengan fon dan ukuran asli potongan `id`, dalam satuan
+    /// tampilan. Huruf yang tidak ada di fon dihitung selebar lebar bawaan fon; kerning dan
+    /// jarak huruf potongan asli tidak ikut, jadi ini perkiraan.
+    pub fn width_of(&self, id: usize, text: &str) -> Option<f64> {
+        let run = self.run(id)?;
+        let font = self.fonts.get(&run.resource)?;
+        let sum: f64 = text
+            .chars()
+            .map(|c| {
+                font.glyphs
+                    .get(&c)
+                    .and_then(|code| font.widths.get(code))
+                    .unwrap_or(&font.default_width)
+            })
+            .sum();
+        Some(sum / 1000.0 * run.size)
+    }
+
+    /// Potongan lain di baris yang sama yang akan tertimpa bila potongan `id` selebar `width`.
+    pub fn collides(&self, id: usize, width: f64) -> Option<&Run> {
+        let me = self.run(id)?;
+        let end = me.rect[0] + width;
+        self.runs.iter().find(|r| {
+            r.id != id
+                && r.rect[0] >= me.rect[2] - 0.5
+                && r.rect[0] < end
+                && r.rect[1] < me.rect[3]
+                && r.rect[3] > me.rect[1]
+        })
+    }
+
     /// Huruf di `text` yang tidak punya glif di fon potongan `id`. Teks yang tidak diubah
     /// dipakai apa adanya, jadi tidak diperiksa.
     pub fn missing(&self, id: usize, text: &str) -> Vec<char> {
@@ -892,5 +923,20 @@ pub(crate) mod tests {
         assert_eq!((get(3), get(0x29)), (Some(" "), Some("F")));
         assert_eq!((get(0x31), get(0x32)), (Some("N"), Some("O")));
         assert_eq!((get(0x40), get(0x41)), (Some("X"), Some("Y")));
+    }
+
+    #[test]
+    fn width_and_collision_follow_the_font() {
+        let pdf = Arc::new(sample());
+        let page = PageText::open(&pdf, 0).unwrap();
+        let first = page.runs[0].id;
+        let own = page.width_of(first, &page.runs[0].text).unwrap();
+        let shown = page.runs[0].rect[2] - page.runs[0].rect[0];
+        assert!((own - shown).abs() < 0.5, "{own} vs {shown}");
+        assert!(page.collides(first, own).is_none());
+        assert_eq!(
+            page.collides(first, own + 30.0).map(|r| r.id),
+            Some(page.runs[1].id)
+        );
     }
 }

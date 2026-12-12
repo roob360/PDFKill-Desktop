@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Color32, CursorIcon, FontId, Key, Painter, Rect, Sense, Stroke, StrokeKind, Ui, pos2,
-    vec2,
+    self, Align2, Color32, CursorIcon, Key, Modifiers, Painter, Rect, Sense, Stroke, StrokeKind,
+    Ui, pos2, vec2,
 };
 
 use crate::dialog::{self, Kind as Button, Size};
@@ -48,6 +48,15 @@ struct Draft {
     id: usize,
     text: String,
     format: Format,
+    fit: Fit,
+}
+
+/// Teks pengganti yang lebih panjang: dibiarkan memanjang atau dikecilkan agar muat.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+enum Fit {
+    #[default]
+    Free,
+    One,
 }
 
 pub struct TextEditState {
@@ -108,6 +117,11 @@ impl Viewer {
 
     pub(crate) fn text_tool_is(&self, tool: TextTool) -> bool {
         self.text_edit.as_ref().is_some_and(|s| s.tool == tool)
+    }
+
+    /// Panel Teks terbuka selama ada potongan yang disunting.
+    pub(crate) fn text_panel_open(&self) -> bool {
+        self.mode == Mode::Edit && self.text_edit.as_ref().is_some_and(|s| s.open.is_some())
     }
 
     pub(crate) fn picking_image(&self) -> bool {
@@ -220,6 +234,7 @@ impl Viewer {
                     id,
                     text,
                     format: Format::default(),
+                    fit: Fit::Free,
                 });
                 state.focus = true;
             }
@@ -321,7 +336,7 @@ impl Viewer {
         if self.picking_image() {
             self.image_pill(ctx, &view);
         } else {
-            self.text_box(ctx, &view);
+            self.text_panel(ctx, canvas);
         }
     }
 
@@ -377,8 +392,9 @@ impl Viewer {
         }
     }
 
-    /// Isian di atas potongan terpilih dan pil format di bawahnya.
-    fn text_box(&mut self, ctx: &egui::Context, view: &Projection) {
+    /// Panel kanan "Teks" (desain halaman 38): isi, font, ukuran, warna, lebar, Hapus dan
+    /// Terapkan. Menggantikan pil mengambang.
+    fn text_panel(&mut self, ctx: &egui::Context, canvas: Rect) {
         let Some(state) = &self.text_edit else {
             return;
         };
@@ -388,81 +404,118 @@ impl Viewer {
         let Some(run) = page.run(draft.id) else {
             return;
         };
-        let (index, focus) = (*index, state.focus);
-        let area = self.screen_box(view, index, run.rect);
-        let font = run.font.clone();
-        let original = run.size.round();
+        let focus = state.focus;
+        let (font, original) = (run.font.clone(), run.size.round());
+        let own = run.rect[2] - run.rect[0];
         let mut draft = draft.clone();
         let missing = page.missing(draft.id, &draft.text);
+        let wide = page.width_of(draft.id, &draft.text).unwrap_or(own);
+        // Ukuran huruf yang membuat teks baru selebar yang lama.
+        let fitted = (draft.fit == Fit::One && wide > own + 0.5)
+            .then(|| (run.size * own / wide).max(4.0).floor());
+        let shrunk = fitted.or(draft.format.size);
+        let effective = Format {
+            size: shrunk,
+            ..draft.format
+        };
+        let after = wide * shrunk.map_or(1.0, |s| s / run.size);
+        let clash = page.collides(draft.id, after).map(|r| r.text.clone());
         let changed =
-            draft.text != run.text || draft.format.size.is_some() || draft.format.color.is_some();
+            draft.text != run.text || effective.size.is_some() || effective.color.is_some();
         let ready = missing.is_empty() && !draft.text.is_empty() && changed;
+        let _ = index;
         let t = palette(ctx);
-        let (mut apply, mut cancel) = (false, false);
-        egui::Area::new(egui::Id::unique("isian-teks"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(area.min - vec2(4.0, 3.0))
+        let (mut apply, mut remove, mut cancel, mut enter) = (false, false, false, false);
+        let height = canvas.height() - 2.0 * tokens::SPACE_4;
+        let at = canvas.right_top() + vec2(-tokens::SPACE_4, tokens::SPACE_4);
+        egui::Area::new(egui::Id::unique("panel-teks"))
+            .order(egui::Order::Middle)
+            .pivot(Align2::RIGHT_TOP)
+            .fixed_pos(at)
             .show(ctx, |ui| {
-                let size = (area.height() * 0.8).clamp(11.0, 72.0);
-                let mut edit = egui::TextEdit::singleline(&mut draft.text)
-                    .font(FontId::proportional(size))
-                    .desired_width((area.width() + 24.0).max(96.0));
-                if let Some([r, g, b]) = draft.format.color {
-                    edit = edit.text_color(Color32::from_rgb(r, g, b));
-                }
-                let field = ui.add(edit);
-                if focus {
-                    field.request_focus();
-                }
-                if field.lost_focus() {
-                    apply = ui.input(|i| i.key_pressed(Key::Enter));
-                }
-                cancel = ui.input(|i| i.key_pressed(Key::Escape));
-            });
-        let below = pos2(area.left() - 4.0, area.bottom() + tokens::SPACE_3);
-        egui::Area::new(egui::Id::unique("pil-teks"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(below)
-            .show(ctx, |ui| {
-                let mut frame = crate::shell::floating(ui);
-                if !missing.is_empty() {
-                    frame = frame
-                        .fill(color(t.warning_soft))
-                        .stroke(Stroke::new(1.0, color(t.warning)));
-                }
-                frame.show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        // Tinggi baris setinggi tombol, agar tulisan ikut di tengah.
-                        ui.set_min_height(tokens::CONTROL_MD);
-                        let note = match missing.first() {
-                            Some(c) => {
-                                egui::RichText::new(format!("Huruf “{c}” tidak ada di fon ini"))
-                                    .color(color(t.warning_text))
+                egui::Frame::new()
+                    .fill(color(t.surface))
+                    .stroke(Stroke::new(1.0, color(t.line)))
+                    .corner_radius(egui::CornerRadius::same(tokens::RADIUS_LG as u8))
+                    .shadow(theme::shadow())
+                    .inner_margin(egui::Margin::same(18))
+                    .show(ui, |ui| {
+                        ui.set_width(crate::panel::width() - 38.0);
+                        ui.set_height(height - 38.0);
+                        ui.label(
+                            egui::RichText::new("Teks").font(theme::strong(tokens::FONT_HEADING)),
+                        );
+                        ui.add_space(tokens::SPACE_2);
+                        dialog::caption(ui, "Isi");
+                        egui::ScrollArea::vertical()
+                            .max_height(112.0)
+                            .show(ui, |ui| {
+                                // Teks PDF satu baris: Enter menerapkan, bukan menyisipkan baris.
+                                let id = egui::Id::NULL.with("isi-teks");
+                                if ui.memory(|m| m.has_focus(id))
+                                    && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+                                {
+                                    enter = true;
+                                }
+                                let field = ui.add(
+                                    egui::TextEdit::multiline(&mut draft.text)
+                                        .id(id)
+                                        .desired_rows(1)
+                                        .desired_width(f32::INFINITY),
+                                );
+                                if focus {
+                                    field.request_focus();
+                                }
+                            });
+                        ui.add_space(tokens::SPACE_2);
+                        dialog::caption(ui, "Font");
+                        ui.label(format!("{font} (font asli dokumen)"));
+                        ui.add_space(tokens::SPACE_2);
+                        ui.horizontal(|ui| {
+                            size_stepper(ui, original, &mut draft.format.size);
+                            ui.separator();
+                            swatches(ui, &mut draft.format.color);
+                        });
+                        ui.add_space(tokens::SPACE_2);
+                        dialog::caption(ui, "Lebar");
+                        dialog::choices(
+                            ui,
+                            &mut draft.fit,
+                            &[(Fit::Free, "Memanjang"), (Fit::One, "Muat satu baris")],
+                        );
+                        let note = match fitted {
+                            Some(s) => {
+                                format!("Huruf dikecilkan ke {s} pt agar muat di {own:.0} pt")
                             }
-                            None => egui::RichText::new(font).color(color(t.text_2)),
+                            None => format!("Lebar {after:.0} pt dari {own:.0} pt asli"),
                         };
-                        ui.label(note.size(tokens::FONT_LABEL));
-                        ui.separator();
-                        size_stepper(ui, original, &mut draft.format.size);
-                        ui.separator();
-                        swatches(ui, &mut draft.format.color);
-                        ui.add_space(tokens::SPACE_3);
-                        cancel |= dialog::button(ui, Button::Plain, "Batal").clicked();
-                        ui.add_enabled_ui(ready, |ui| {
-                            apply |= dialog::button(ui, Button::Primary, "Terapkan").clicked();
+                        dialog::caption(ui, &note);
+                        if let Some(c) = missing.first() {
+                            warning(ui, t, &format!("Huruf “{c}” tidak ada di font ini."));
+                        }
+                        if let Some(other) = &clash {
+                            warning(ui, t, &format!("Teks ini menimpa “{other}”."));
+                        }
+                        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                            let (r, a) = dialog::actions(ui, "Hapus", ("Terapkan", ready));
+                            remove = r;
+                            apply = a;
                         });
                     });
-                });
             });
-        if cancel {
+        apply |= enter;
+        cancel |= ctx.input(|i| i.key_pressed(Key::Escape));
+        let id = draft.id;
+        if remove {
+            self.write_text(id, None, Format::default());
+        } else if cancel {
             if let Some(state) = &mut self.text_edit {
                 state.open = None;
             }
         } else if apply && ready {
-            self.write_text(draft.id, Some(&draft.text), draft.format);
+            self.write_text(id, Some(&draft.text), effective);
         } else if let Some(state) = &mut self.text_edit {
-            // Enter tanpa perubahan yang sah: isian tetap terbuka.
-            state.focus = apply;
+            state.focus = false;
             state.open = Some(draft);
         }
     }
@@ -584,6 +637,21 @@ fn size_stepper(ui: &mut Ui, original: f64, size: &mut Option<f64>) {
         let next = (now + step).clamp(1.0, 400.0);
         *size = (next != original).then_some(next);
     }
+}
+
+fn warning(ui: &mut Ui, t: &tokens::Theme, text: &str) {
+    egui::Frame::new()
+        .fill(color(t.warning_soft))
+        .stroke(Stroke::new(1.0, color(t.warning)))
+        .corner_radius(egui::CornerRadius::same(tokens::RADIUS_CONTROL as u8))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new(text)
+                    .color(color(t.warning_text))
+                    .size(tokens::FONT_LABEL),
+            );
+        });
 }
 
 fn swatches(ui: &mut Ui, chosen: &mut Option<[u8; 3]>) {
