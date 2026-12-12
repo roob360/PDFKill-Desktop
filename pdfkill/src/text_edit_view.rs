@@ -420,8 +420,16 @@ impl Viewer {
         let (font, original) = (run.font.clone(), run.size.round());
         let own = run.rect[2] - run.rect[0];
         let mut draft = draft.clone();
-        let missing = page.missing(draft.id, &draft.text);
-        let wide = page.width_of(draft.id, &draft.text).unwrap_or(own);
+        let system = draft.format.font;
+        let missing = match system {
+            Some(f) => crate::sysfont::lacking(f, &draft.text),
+            None => page.missing(draft.id, &draft.text),
+        };
+        let wide = match system {
+            Some(f) => crate::sysfont::width(f, &draft.text, run.size),
+            None => page.width_of(draft.id, &draft.text),
+        }
+        .unwrap_or(own);
         // Ukuran huruf yang membuat teks baru selebar yang lama.
         let fitted = (draft.fit == Fit::One && wide > own + 0.5)
             .then(|| (run.size * own / wide).max(4.0).floor());
@@ -435,7 +443,8 @@ impl Viewer {
             || effective.size.is_some()
             || effective.color.is_some()
             || effective.bold
-            || effective.italic;
+            || effective.italic
+            || effective.font.is_some();
         let ready = missing.is_empty() && !draft.text.is_empty() && changed;
         let t = palette(ctx);
         let (mut apply, mut remove, mut cancel, mut enter) = (false, false, false, false);
@@ -460,6 +469,20 @@ impl Viewer {
                     );
                     if focus {
                         field.request_focus();
+                    }
+                });
+            ui.add_space(tokens::SPACE_2);
+            let shown = draft
+                .format
+                .font
+                .map_or("Font asli dokumen", crate::sysfont::name);
+            egui::ComboBox::from_id_salt("font-teks")
+                .selected_text(shown)
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut draft.format.font, None, "Font asli dokumen");
+                    for (i, name) in crate::sysfont::available() {
+                        ui.selectable_value(&mut draft.format.font, Some(i), name);
                     }
                 });
             ui.add_space(tokens::SPACE_2);
@@ -489,7 +512,11 @@ impl Viewer {
                 });
             });
             if let Some(c) = missing.first() {
-                warning(ui, t, &format!("Huruf “{c}” tidak ada di font ini."));
+                warning(
+                    ui,
+                    t,
+                    &format!("Huruf “{c}” tidak ada di font ini. Pilih font sistem."),
+                );
             }
             if let Some(other) = &clash {
                 warning(ui, t, &format!("Teks ini menimpa “{other}”."));

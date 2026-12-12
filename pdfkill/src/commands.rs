@@ -435,6 +435,12 @@ pub const COMMANDS: &[Command] = &[
             ("size", "number", false, "Ukuran huruf dalam poin"),
             ("bold", "boolean", false, "Tebal semu"),
             ("italic", "boolean", false, "Miring semu"),
+            (
+                "font",
+                "string",
+                false,
+                "Font sistem: Arial, Times New Roman, Calibri, Courier New, Segoe UI, Verdana, Tahoma",
+            ),
             ("color", "string", false, "Warna #RRGGBB"),
         ],
     },
@@ -1571,6 +1577,16 @@ impl Viewer {
                         .get("italic")
                         .and_then(Value::as_bool)
                         .unwrap_or(false),
+                    font: match params.0.get("font").and_then(Value::as_str) {
+                        None => None,
+                        Some(name) => Some(
+                            crate::sysfont::available()
+                                .into_iter()
+                                .find(|(_, n)| n.eq_ignore_ascii_case(name))
+                                .map(|(i, _)| i)
+                                .ok_or("Font sistem itu tidak ada")?,
+                        ),
+                    },
                 };
                 let text = crate::text_edit::PageText::open(&project.pdf, page)?;
                 let bytes = text.write(run, new.as_deref(), format)?;

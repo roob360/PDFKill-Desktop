@@ -14,6 +14,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 use crate::edit::err;
 
 /// Satu potongan teks, kotaknya dalam koordinat tampilan (asal kiri atas halaman).
+#[derive(Clone)]
 pub struct Run {
     /// Urutan operator di isi halaman.
     pub id: usize,
@@ -56,6 +57,9 @@ pub struct Format {
     pub bold: bool,
     /// Miring semu: huruf dimiringkan 11 derajat.
     pub italic: bool,
+    /// Font sistem (indeks `sysfont`) menggantikan font dokumen; huruf apa pun yang ada di
+    /// font itu boleh diketik.
+    pub font: Option<usize>,
 }
 
 /// Hasil cari dan ganti satu dokumen.
@@ -571,7 +575,7 @@ fn blank(run: &Run, old: &Operation) -> Vec<Operation> {
 }
 
 /// Ukuran dan warna baru dipasang sebelum teks lalu dikembalikan, agar tetangga tetap.
-fn styled(run: &Run, shown: Operation, format: Format) -> Vec<Operation> {
+fn styled(run: &Run, shown: Vec<Operation>, format: Format) -> Vec<Operation> {
     let (mut before, mut after) = (Vec::new(), Vec::new());
     if let Some(size) = format.size {
         let tf = |v: f64| {
@@ -628,7 +632,7 @@ fn styled(run: &Run, shown: Operation, format: Format) -> Vec<Operation> {
             )])],
         ));
     }
-    before.push(shown);
+    before.extend(shown);
     before.extend(after);
     before
 }
@@ -841,11 +845,27 @@ impl PageText {
         text: Option<&str>,
         format: Format,
     ) -> Result<Vec<u8>, String> {
-        let run = self.run(id).ok_or("Teks tidak ditemukan")?;
+        let run = self.run(id).ok_or("Teks tidak ditemukan")?.clone();
         let font = self.fonts.get(&run.resource).ok_or("Fon tidak terbaca")?;
         let old = self.content.operations[id].clone();
-        let new = match text {
-            Some(text) => {
+        let new = match (text, format.font) {
+            (Some(text), Some(system)) => {
+                let (name, glyphs) = crate::sysfont::embed(&mut self.doc, self.page, system, text)?;
+                let size = format.size.map_or(run.tf, |s| run.tf * s / run.size);
+                let tf = |name: Vec<u8>| {
+                    Operation::new("Tf", vec![Object::Name(name), Object::Real(size as f32)])
+                };
+                let shown = vec![
+                    tf(name),
+                    Operation::new(
+                        "Tj",
+                        vec![Object::String(glyphs, StringFormat::Hexadecimal)],
+                    ),
+                    tf(run.resource.clone()),
+                ];
+                styled(&run, shown, format)
+            }
+            (Some(text), None) => {
                 if let Some(c) = self.missing(id, text).first() {
                     return Err(format!("Huruf “{c}” tidak ada di fon ini"));
                 }
@@ -855,9 +875,9 @@ impl PageText {
                 } else {
                     show(font, &old, text)
                 };
-                styled(run, shown, format)
+                styled(&run, vec![shown], format)
             }
-            None => blank(run, &old),
+            (None, _) => blank(&run, &old),
         };
         self.content.operations.splice(id..=id, new);
         set_content(&mut self.doc, self.page, &self.content)?;
@@ -1084,5 +1104,32 @@ pub(crate) mod tests {
         let page_id = *raw.get_pages().get(&1).unwrap();
         let text = String::from_utf8_lossy(&raw.get_page_content(page_id)).into_owned();
         assert!(text.contains("2 Tr") && text.contains("0.2"), "{text}");
+    }
+
+    #[test]
+    fn system_font_types_letters_the_document_font_lacks() {
+        let Some((arial, _)) = crate::sysfont::available().into_iter().next() else {
+            return;
+        };
+        let id = open(&sample()).runs[0].id;
+        assert!(
+            open(&sample())
+                .write(id, Some("Жуков"), Format::default())
+                .is_err()
+        );
+        let page = open(&sample());
+        let format = Format {
+            font: Some(arial),
+            ..Format::default()
+        };
+        let bytes = page.write(id, Some("Жуков"), format).unwrap();
+        let out = open(&bytes);
+        assert_eq!(out.runs.len(), 2);
+        assert_eq!(out.runs[0].text, "Жуков");
+        assert!(
+            bytes.len() < 200_000,
+            "hanya glif yang dipakai: {}",
+            bytes.len()
+        );
     }
 }

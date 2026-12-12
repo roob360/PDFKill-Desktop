@@ -21,6 +21,8 @@ ab_glyph = "0.2"
 ureq = "3"
 arboard = { version = "3.7", default-features = false, features = ["image-data"] }
 minisign-verify = "0.3"
+subsetter = "0.2.6"
+ttf-parser = "0.25"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_Storage_Xps", "Win32_System_Registry", "Win32_Security", "Win32_UI_Shell"] }
