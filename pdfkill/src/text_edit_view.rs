@@ -39,6 +39,10 @@ pub enum TextTool {
 struct Draft {
     id: usize,
     text: String,
+    /// Isi sebelum diubah (untuk paragraf: seluruh paragraf).
+    orig: String,
+    /// Baris paragraf; kosong atau satu berarti potongan tunggal.
+    para: Vec<usize>,
     format: Format,
     fit: Fit,
 }
@@ -241,9 +245,21 @@ impl Viewer {
             let Some(state) = &mut self.text_edit else {
                 return true;
             };
+            let para = state
+                .cache
+                .as_ref()
+                .and_then(|(_, _, t)| t.as_ref())
+                .map(|t| t.paragraph(id))
+                .unwrap_or_default();
+            let text = match (&state.cache, para.len() > 1) {
+                (Some((_, _, Some(t))), true) => t.paragraph_text(&para),
+                _ => text,
+            };
             state.open = Some(Draft {
                 id,
+                orig: text.clone(),
                 text,
+                para,
                 format: Format::default(),
                 fit: Fit::Free,
             });
@@ -263,7 +279,7 @@ impl Viewer {
     }
 
     /// Tulis perubahan ke dokumen di memori; bisa diurungkan.
-    fn write_text(&mut self, id: usize, text: Option<&str>, format: Format) {
+    fn write_text(&mut self, id: usize, para: &[usize], text: Option<&str>, format: Format) {
         let Some(page) = self
             .text_edit
             .as_mut()
@@ -277,10 +293,12 @@ impl Viewer {
         } else {
             "Teks dihapus"
         };
-        match page
-            .write(id, text, format)
-            .and_then(|bytes| self.apply_in_view(bytes))
-        {
+        let bytes = if para.len() > 1 {
+            page.write_paragraph(para, text.unwrap_or(""), format)
+        } else {
+            page.write(id, text, format)
+        };
+        match bytes.and_then(|bytes| self.apply_in_view(bytes)) {
             Ok(()) => self.toast(done.into(), true),
             Err(error) => self.toast(error, false),
         }
@@ -324,7 +342,19 @@ impl Viewer {
             && *index < self.sizes.len()
             && let Some(run) = page.run(draft.id)
         {
-            outline(self.screen_box(view, *index, run.rect));
+            let rect = draft
+                .para
+                .iter()
+                .filter_map(|&i| page.run(i))
+                .fold(run.rect, |a, r| {
+                    [
+                        a[0].min(r.rect[0]),
+                        a[1].min(r.rect[1]),
+                        a[2].max(r.rect[2]),
+                        a[3].max(r.rect[3]),
+                    ]
+                });
+            outline(self.screen_box(view, *index, rect));
             return;
         }
         let Some((_, index, Some(page))) = &state.cache else {
@@ -431,15 +461,18 @@ impl Viewer {
         }
         .unwrap_or(own);
         // Ukuran huruf yang membuat teks baru selebar yang lama.
-        let fitted = (draft.fit == Fit::One && wide > own + 0.5)
+        let single = draft.para.len() <= 1;
+        let fitted = (single && draft.fit == Fit::One && wide > own + 0.5)
             .then(|| (run.size * own / wide).max(4.0).floor());
         let effective = Format {
             size: fitted.or(draft.format.size),
             ..draft.format
         };
         let after = wide * effective.size.map_or(1.0, |s| s / run.size);
-        let clash = page.collides(draft.id, after).map(|r| r.text.clone());
-        let changed = draft.text != run.text
+        let clash = single
+            .then(|| page.collides(draft.id, after).map(|r| r.text.clone()))
+            .flatten();
+        let changed = draft.text != draft.orig
             || effective.size.is_some()
             || effective.color.is_some()
             || effective.bold
@@ -449,7 +482,12 @@ impl Viewer {
         let t = palette(ctx);
         let (mut apply, mut remove, mut cancel, mut enter) = (false, false, false, false);
         Self::object_panel(ctx, canvas, "panel-teks", |ui| {
-            cancel = Self::panel_head(ui, &format!("Teks · {font}"));
+            let title = if single {
+                format!("Teks · {font}")
+            } else {
+                format!("Paragraf · {} baris", draft.para.len())
+            };
+            cancel = Self::panel_head(ui, &title);
             ui.add_space(tokens::SPACE_2);
             egui::ScrollArea::vertical()
                 .max_height(112.0)
@@ -499,18 +537,26 @@ impl Viewer {
                     .on_hover_text("Miring");
             });
             ui.add_space(tokens::SPACE_2);
-            ui.horizontal(|ui| {
-                let mut one = draft.fit == Fit::One;
-                ui.checkbox(&mut one, "Muat satu baris");
-                draft.fit = if one { Fit::One } else { Fit::Free };
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(format!("{after:.0} dari {own:.0} pt"))
-                            .color(color(t.text_2))
-                            .size(tokens::FONT_CAPTION),
-                    );
+            if single {
+                ui.horizontal(|ui| {
+                    let mut one = draft.fit == Fit::One;
+                    ui.checkbox(&mut one, "Muat satu baris");
+                    draft.fit = if one { Fit::One } else { Fit::Free };
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format!("{after:.0} dari {own:.0} pt"))
+                                .color(color(t.text_2))
+                                .size(tokens::FONT_CAPTION),
+                        );
+                    });
                 });
-            });
+            } else {
+                ui.label(
+                    egui::RichText::new("Baris dibungkus ulang selebar paragraf asli")
+                        .color(color(t.text_2))
+                        .size(tokens::FONT_CAPTION),
+                );
+            }
             if let Some(c) = missing.first() {
                 warning(
                     ui,
@@ -529,13 +575,13 @@ impl Viewer {
         cancel |= ctx.input(|i| i.key_pressed(Key::Escape));
         let id = draft.id;
         if remove {
-            self.write_text(id, None, Format::default());
+            self.write_text(id, &draft.para, None, Format::default());
         } else if cancel {
             if let Some(state) = &mut self.text_edit {
                 state.open = None;
             }
         } else if apply && ready {
-            self.write_text(id, Some(&draft.text), effective);
+            self.write_text(id, &draft.para, Some(&draft.text), effective);
         } else if let Some(state) = &mut self.text_edit {
             state.focus = false;
             state.open = Some(draft);

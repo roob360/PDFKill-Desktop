@@ -433,6 +433,12 @@ pub const COMMANDS: &[Command] = &[
             ("id", "integer", true, "Id dari text.list"),
             ("text", "string", true, "Isi baru"),
             ("size", "number", false, "Ukuran huruf dalam poin"),
+            (
+                "paragraph",
+                "boolean",
+                false,
+                "Ganti seluruh paragraf yang memuat potongan ini, dibungkus ulang",
+            ),
             ("bold", "boolean", false, "Tebal semu"),
             ("italic", "boolean", false, "Miring semu"),
             (
@@ -1589,7 +1595,17 @@ impl Viewer {
                     },
                 };
                 let text = crate::text_edit::PageText::open(&project.pdf, page)?;
-                let bytes = text.write(run, new.as_deref(), format)?;
+                let flow = params
+                    .0
+                    .get("paragraph")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let bytes = if flow {
+                    let ids = text.paragraph(run);
+                    text.write_paragraph(&ids, new.as_deref().unwrap_or(""), format)?
+                } else {
+                    text.write(run, new.as_deref(), format)?
+                };
                 self.apply_in_view(bytes)?;
                 Ok(json!({ "id": run }))
             }

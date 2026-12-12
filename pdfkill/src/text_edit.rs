@@ -845,10 +845,23 @@ impl PageText {
         text: Option<&str>,
         format: Format,
     ) -> Result<Vec<u8>, String> {
+        let new = self.ops(id, text, format)?;
+        self.content.operations.splice(id..=id, new);
+        set_content(&mut self.doc, self.page, &self.content)?;
+        saved(self.doc)
+    }
+
+    /// Operator pengganti potongan `id`; `None` mengosongkannya.
+    fn ops(
+        &mut self,
+        id: usize,
+        text: Option<&str>,
+        format: Format,
+    ) -> Result<Vec<Operation>, String> {
         let run = self.run(id).ok_or("Teks tidak ditemukan")?.clone();
         let font = self.fonts.get(&run.resource).ok_or("Fon tidak terbaca")?;
         let old = self.content.operations[id].clone();
-        let new = match (text, format.font) {
+        Ok(match (text, format.font) {
             (Some(text), Some(system)) => {
                 let (name, glyphs) = crate::sysfont::embed(&mut self.doc, self.page, system, text)?;
                 let size = format.size.map_or(run.tf, |s| run.tf * s / run.size);
@@ -878,8 +891,127 @@ impl PageText {
                 styled(&run, vec![shown], format)
             }
             (None, _) => blank(&run, &old),
+        })
+    }
+
+    /// Baris-baris satu paragraf yang memuat potongan `id`: baris berurutan, satu potongan
+    /// per baris, fon dan ukuran sama, rata kiri, jarak baris seragam. Satu potongan saja
+    /// bila tidak ada tetangga yang cocok.
+    pub fn paragraph(&self, id: usize) -> Vec<usize> {
+        let Some(at) = self.runs.iter().position(|r| r.id == id) else {
+            return Vec::new();
         };
-        self.content.operations.splice(id..=id, new);
+        let alone = |r: &Run| {
+            self.runs
+                .iter()
+                .filter(|o| o.rect[1] < r.rect[3] - 1.0 && o.rect[3] > r.rect[1] + 1.0)
+                .count()
+                == 1
+        };
+        // Pasangan atas-bawah yang berurutan sebagai baris paragraf; jarak = pitch.
+        let pitch = |a: &Run, b: &Run| {
+            let gap = b.rect[1] - a.rect[1];
+            (a.resource == b.resource
+                && (a.size - b.size).abs() < 0.1
+                && (a.rect[0] - b.rect[0]).abs() <= 1.5
+                && gap > a.size * 0.8
+                && gap < a.size * 2.0
+                && alone(a)
+                && alone(b))
+            .then_some(gap)
+        };
+        let (mut lo, mut hi) = (at, at);
+        let mut first: Option<f64> = None;
+        let same = |gap: f64, first: &mut Option<f64>| {
+            let f = *first.get_or_insert(gap);
+            (gap - f).abs() <= f * 0.2
+        };
+        while hi + 1 < self.runs.len()
+            && pitch(&self.runs[hi], &self.runs[hi + 1]).is_some_and(|g| same(g, &mut first))
+        {
+            hi += 1;
+        }
+        while lo > 0
+            && pitch(&self.runs[lo - 1], &self.runs[lo]).is_some_and(|g| same(g, &mut first))
+        {
+            lo -= 1;
+        }
+        self.runs[lo..=hi].iter().map(|r| r.id).collect()
+    }
+
+    /// Isi paragraf `ids` sebagai satu teks mengalir (baris disambung dengan spasi).
+    pub fn paragraph_text(&self, ids: &[usize]) -> String {
+        ids.iter()
+            .filter_map(|&i| self.run(i))
+            .map(|r| r.text.trim())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn text_width(&self, run: &Run, text: &str) -> f64 {
+        let Some(font) = self.fonts.get(&run.resource) else {
+            return 0.0;
+        };
+        let sum: f64 = text
+            .chars()
+            .map(|c| {
+                font.glyphs
+                    .get(&c)
+                    .and_then(|code| font.widths.get(code))
+                    .unwrap_or(&font.default_width)
+            })
+            .sum();
+        sum / 1000.0 * run.size
+    }
+
+    /// Tulis ulang paragraf `ids` dengan `text`, dibungkus selebar baris terpanjang yang ada.
+    /// Butuh baris lebih banyak daripada yang ada ditolak; baris lebih sedikit dikosongkan.
+    pub fn write_paragraph(
+        mut self,
+        ids: &[usize],
+        text: &str,
+        format: Format,
+    ) -> Result<Vec<u8>, String> {
+        let first = self
+            .run(*ids.first().ok_or("Paragraf kosong")?)
+            .ok_or("Teks tidak ditemukan")?
+            .clone();
+        let room = ids
+            .iter()
+            .filter_map(|&i| self.run(i))
+            .map(|r| r.rect[2] - r.rect[0])
+            .fold(0.0, f64::max);
+        let mut lines: Vec<String> = Vec::new();
+        for word in text.split_whitespace() {
+            let joined = lines
+                .last()
+                .map(|l| format!("{l} {word}"))
+                .filter(|l| self.text_width(&first, l) <= room + 0.5);
+            match joined {
+                Some(line) => {
+                    if let Some(last) = lines.last_mut() {
+                        *last = line;
+                    }
+                }
+                None => lines.push(word.to_owned()),
+            }
+        }
+        if lines.len() > ids.len() {
+            return Err(format!(
+                "Teks butuh {} baris, paragraf hanya punya {}; persingkat atau kecilkan huruf",
+                lines.len(),
+                ids.len()
+            ));
+        }
+        // Dari bawah ke atas agar indeks operator yang belum diproses tetap berlaku.
+        let mut all = Vec::new();
+        for (k, &id) in ids.iter().enumerate().rev() {
+            let shown = lines.get(k).map(String::as_str);
+            all.push((id, self.ops(id, shown, format)?));
+        }
+        for (id, ops) in all {
+            self.content.operations.splice(id..=id, ops);
+        }
         set_content(&mut self.doc, self.page, &self.content)?;
         saved(self.doc)
     }
@@ -892,15 +1024,16 @@ pub(crate) mod tests {
 
     /// Satu halaman 300 x 200 dengan dua potongan sebaris, Helvetica WinAnsi.
     pub(crate) fn sample() -> Vec<u8> {
+        sample_with(b"BT /F1 20 Tf 40 100 Td (Mutu beton) Tj ( K-350) Tj ET")
+    }
+
+    fn sample_with(body: &[u8]) -> Vec<u8> {
         let mut doc = Document::with_version("1.5");
         let font = doc.add_object(dictionary! {
             "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
             "Encoding" => "WinAnsiEncoding",
         });
-        let content = Stream::new(
-            Dictionary::new(),
-            b"BT /F1 20 Tf 40 100 Td (Mutu beton) Tj ( K-350) Tj ET".to_vec(),
-        );
+        let content = Stream::new(Dictionary::new(), body.to_vec());
         let content = doc.add_object(content);
         let pages = doc.new_object_id();
         let page = doc.add_object(dictionary! {
@@ -1131,5 +1264,30 @@ pub(crate) mod tests {
             "hanya glif yang dipakai: {}",
             bytes.len()
         );
+    }
+
+    #[test]
+    fn paragraph_reflows_into_its_own_lines() {
+        let bytes = sample_with(
+            b"BT /F1 12 Tf 14 TL 40 150 Td (Satu dua tiga empat) Tj T* (lima enam tujuh) Tj T* (delapan) Tj ET",
+        );
+        let page = open(&bytes);
+        let ids = page.paragraph(page.runs[1].id);
+        assert_eq!(ids.len(), 3);
+        assert_eq!(
+            page.paragraph_text(&ids),
+            "Satu dua tiga empat lima enam tujuh delapan"
+        );
+        // Lebih pendek: baris terakhir kosong, dua baris terisi.
+        let short = page
+            .write_paragraph(&ids, "Satu dua tiga empat lima enam", Format::default())
+            .unwrap();
+        let out = open(&short);
+        let texts: Vec<_> = out.runs.iter().map(|r| r.text.trim().to_owned()).collect();
+        assert_eq!(texts, ["Satu dua tiga empat", "lima enam"]);
+        // Terlalu panjang: ditolak, bukan memotong diam-diam.
+        let page = open(&bytes);
+        let long = "Satu dua tiga empat lima enam tujuh delapan sembilan sepuluh sebelas dua belas";
+        assert!(page.write_paragraph(&ids, long, Format::default()).is_err());
     }
 }
