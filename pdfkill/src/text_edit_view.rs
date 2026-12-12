@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, Key, Modifiers, Painter, Rect, Sense, Stroke, StrokeKind,
-    Ui, pos2, vec2,
+    Ui, vec2,
 };
 
 use crate::dialog::{self, Kind as Button, Size};
@@ -30,16 +30,8 @@ const WHOLE_PAGE: f64 = 0.9;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum TextTool {
+    /// Alat Objek: klik teks atau gambar untuk mengatur, seret untuk menggeser.
     Edit,
-    Delete,
-    SwapImage,
-    RemoveImage,
-}
-
-impl TextTool {
-    fn images(self) -> bool {
-        matches!(self, Self::SwapImage | Self::RemoveImage)
-    }
 }
 
 /// Potongan yang sedang disunting.
@@ -67,6 +59,26 @@ pub struct TextEditState {
     focus: bool,
     /// Hapus gambar sehalaman menunggu jawaban.
     confirm: bool,
+    /// Objek yang sedang ditarik.
+    drag: Option<Drag>,
+    /// Isian panel Gambar: kotak asal, kotak baru, kunci rasio.
+    fields: Option<([f64; 4], [f64; 4], bool)>,
+}
+
+#[derive(Clone, Copy)]
+enum Grabbed {
+    Text(usize),
+    Image,
+}
+
+/// Seretan objek: titik awal dan sekarang dalam satuan halaman.
+#[derive(Clone, Copy)]
+struct Drag {
+    what: Grabbed,
+    page: usize,
+    from: [f64; 2],
+    now: [f64; 2],
+    rect: [f64; 4],
 }
 
 type Answer = (Arc<Vec<u8>>, (String, String), Result<Replaced, String>);
@@ -105,14 +117,9 @@ impl Viewer {
             open: None,
             focus: false,
             confirm: false,
+            drag: None,
+            fields: None,
         });
-    }
-
-    /// Tombol Warna dan Ukuran huruf: pil yang sama dengan Edit teks.
-    pub(crate) fn format_text(&mut self) {
-        if !self.text_tool_is(TextTool::Edit) {
-            self.set_text_tool(TextTool::Edit);
-        }
     }
 
     pub(crate) fn text_tool_is(&self, tool: TextTool) -> bool {
@@ -124,8 +131,12 @@ impl Viewer {
         self.mode == Mode::Edit && self.text_edit.as_ref().is_some_and(|s| s.open.is_some())
     }
 
-    pub(crate) fn picking_image(&self) -> bool {
-        self.text_edit.as_ref().is_some_and(|s| s.tool.images())
+    /// Panel kanan terbuka untuk teks atau gambar terpilih (alat Objek).
+    pub(crate) fn object_panel_open(&self) -> bool {
+        self.text_panel_open()
+            || (self.mode == Mode::Edit
+                && self.text_tool_is(TextTool::Edit)
+                && self.image_hit.is_some())
     }
 
     /// Dokumen diganti (edit atau urungkan): alat tetap, isian dan hasil urai dibuang.
@@ -135,6 +146,8 @@ impl Viewer {
             cache: None,
             open: None,
             confirm: false,
+            drag: None,
+            fields: None,
             ..s
         });
     }
@@ -188,13 +201,7 @@ impl Viewer {
         let Some((page, p)) = response.hover_pos().and_then(|at| self.locate(view, at)) else {
             return false;
         };
-        if self.picking_image() {
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            if response.clicked() {
-                self.image_hit = None;
-                let at = [p[0], p[1], p[0], p[1]];
-                self.send(Request::Grab(page, at, Grab::ImageAt));
-            }
+        if self.drag_object(ui, response, view, page, p) {
             return true;
         }
         // Isian yang terbuka memegang halamannya sampai ditutup.
@@ -213,10 +220,7 @@ impl Viewer {
         let Some(state) = &mut self.text_edit else {
             return false;
         };
-        ui.ctx().set_cursor_icon(match state.tool {
-            TextTool::Delete => CursorIcon::PointingHand,
-            _ => CursorIcon::Text,
-        });
+        ui.ctx().set_cursor_icon(CursorIcon::Text);
         let Some((id, text)) = state
             .cache
             .as_ref()
@@ -224,20 +228,26 @@ impl Viewer {
             .and_then(|(_, _, page)| page.as_ref()?.at(p))
             .map(|r| (r.id, r.text.clone()))
         else {
+            // Alat Objek: klik di luar teks memilih gambar di titik itu.
+            if response.clicked() {
+                state.open = None;
+                self.image_hit = None;
+                self.send(Request::Grab(page, [p[0], p[1], p[0], p[1]], Grab::ImageAt));
+            }
             return true;
         };
         if response.clicked() {
-            if state.tool == TextTool::Delete {
-                self.write_text(id, None, Format::default());
-            } else {
-                state.open = Some(Draft {
-                    id,
-                    text,
-                    format: Format::default(),
-                    fit: Fit::Free,
-                });
-                state.focus = true;
-            }
+            self.image_hit = None;
+            let Some(state) = &mut self.text_edit else {
+                return true;
+            };
+            state.open = Some(Draft {
+                id,
+                text,
+                format: Format::default(),
+                fit: Fit::Free,
+            });
+            state.focus = true;
         }
         true
     }
@@ -300,10 +310,21 @@ impl Viewer {
                 StrokeKind::Outside,
             );
         };
-        if state.tool.images() {
-            if let Some((page, rect)) = self.image_hit.filter(|(p, _)| *p < self.sizes.len()) {
-                outline(self.screen_box(view, page, rect));
-            }
+        if let Some(drag) = state.drag {
+            let (dx, dy) = (drag.now[0] - drag.from[0], drag.now[1] - drag.from[1]);
+            let [x0, y0, x1, y1] = drag.rect;
+            outline(self.screen_box(view, drag.page, [x0 + dx, y0 + dy, x1 + dx, y1 + dy]));
+            return;
+        }
+        if let Some((page, rect)) = self.image_hit.filter(|(p, _)| *p < self.sizes.len()) {
+            outline(self.screen_box(view, page, rect));
+        }
+        // Teks yang sedang disunting tetap berbingkai.
+        if let (Some(draft), Some((_, index, Some(page)))) = (&state.open, &state.cache)
+            && *index < self.sizes.len()
+            && let Some(run) = page.run(draft.id)
+        {
+            outline(self.screen_box(view, *index, run.rect));
             return;
         }
         let Some((_, index, Some(page))) = &state.cache else {
@@ -328,77 +349,68 @@ impl Viewer {
         if !self.text_tool_live() || self.dialogs.any_open() || self.find_replace.is_some() {
             return;
         }
-        let view = Projection {
-            focus: self.focus_point(canvas),
-            center: self.center,
-            zoom: self.zoom,
-        };
-        if self.picking_image() {
-            self.image_pill(ctx, &view);
-        } else {
+        if self.text_panel_open() {
             self.text_panel(ctx, canvas);
+        } else if self.image_hit.is_some() && self.text_tool_is(TextTool::Edit) {
+            self.image_panel(ctx, canvas);
         }
     }
 
-    fn image_pill(&mut self, ctx: &egui::Context, view: &Projection) {
-        let Some((page, rect)) = self.image_hit.filter(|(p, _)| *p < self.sizes.len()) else {
-            return;
-        };
-        let area = self.screen_box(view, page, rect);
-        let (mut swap, mut remove) = (false, false);
-        egui::Area::new(egui::Id::unique("pil-gambar"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(pos2(area.left(), area.bottom() + tokens::SPACE_3))
+    /// Bingkai panel kanan setinggi kanvas; isi dan tombol bawah dari `body`.
+    fn object_panel(
+        ctx: &egui::Context,
+        canvas: Rect,
+        name: &'static str,
+        body: impl FnOnce(&mut Ui),
+    ) {
+        let t = palette(ctx);
+        let height = canvas.height() - 2.0 * tokens::SPACE_4;
+        let at = canvas.right_top() + vec2(-tokens::SPACE_4, tokens::SPACE_4);
+        egui::Area::new(egui::Id::unique(name))
+            .order(egui::Order::Middle)
+            .pivot(Align2::RIGHT_TOP)
+            .fixed_pos(at)
             .show(ctx, |ui| {
-                crate::shell::floating(ui).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        swap = dialog::button(ui, Button::Plain, "Ganti gambar").clicked();
-                        remove = dialog::button(ui, Button::Plain, "Hapus").clicked();
+                egui::Frame::new()
+                    .fill(color(t.surface))
+                    .stroke(Stroke::new(1.0, color(t.line)))
+                    .corner_radius(egui::CornerRadius::same(tokens::RADIUS_LG as u8))
+                    .shadow(theme::shadow())
+                    .inner_margin(egui::Margin::same(16))
+                    .show(ui, |ui| {
+                        ui.set_width(crate::panel::width() - 34.0);
+                        ui.set_height(height - 34.0);
+                        body(ui);
                     });
-                });
             });
-        let (w, h) = self.sizes[page];
-        let whole =
-            (rect[2] - rect[0]) * (rect[3] - rect[1]) >= WHOLE_PAGE * f64::from(w) * f64::from(h);
-        let Some(state) = &mut self.text_edit else {
-            return;
-        };
-        state.confirm |= remove && whole;
-        let mut confirmed = false;
-        if state.confirm {
-            let mut cancel = false;
-            let response = dialog::show(ctx, "hapus-gambar", Size::Small, "Hapus gambar", |ui| {
-                dialog::text(
-                    ui,
-                    "Gambar ini menutupi seluruh halaman (halaman pindaian). Halaman akan kosong.",
-                );
-                dialog::footer(
-                    ui,
-                    |ui| confirmed = dialog::button(ui, Button::Danger, "Hapus").clicked(),
-                    |ui| cancel = dialog::button(ui, Button::Text, "Batal").clicked(),
-                );
-            });
-            if confirmed || cancel || response.should_close() {
-                state.confirm = false;
-            }
-        } else if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.image_hit = None;
-        }
-        // Nomor baris menu klik kanan gambar: 4 ganti dari berkas, 7 hapus.
-        if swap {
-            self.image_action(4);
-        } else if confirmed || (remove && !whole) {
-            self.image_action(7);
-        }
     }
 
-    /// Panel kanan "Teks" (desain halaman 38): isi, font, ukuran, warna, lebar, Hapus dan
-    /// Terapkan. Menggantikan pil mengambang.
+    /// Kepala panel: judul kecil dan tombol tutup. `true` bila ditutup.
+    fn panel_head(ui: &mut Ui, title: &str) -> bool {
+        let t = palette(ui.ctx());
+        let mut close = false;
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(title)
+                    .font(theme::strong(tokens::FONT_BODY))
+                    .color(color(t.text)),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close =
+                    crate::icons::button(ui, crate::icons::Icon::Cross, "Tutup panel", false, true)
+                        .clicked();
+            });
+        });
+        close
+    }
+
+    /// Panel kanan "Teks" (desain halaman 38): isi, ukuran, warna, muat satu baris,
+    /// peringatan, Hapus dan Terapkan.
     fn text_panel(&mut self, ctx: &egui::Context, canvas: Rect) {
         let Some(state) = &self.text_edit else {
             return;
         };
-        let (Some((_, index, Some(page))), Some(draft)) = (&state.cache, &state.open) else {
+        let (Some((_, _, Some(page))), Some(draft)) = (&state.cache, &state.open) else {
             return;
         };
         let Some(run) = page.run(draft.id) else {
@@ -413,96 +425,69 @@ impl Viewer {
         // Ukuran huruf yang membuat teks baru selebar yang lama.
         let fitted = (draft.fit == Fit::One && wide > own + 0.5)
             .then(|| (run.size * own / wide).max(4.0).floor());
-        let shrunk = fitted.or(draft.format.size);
         let effective = Format {
-            size: shrunk,
+            size: fitted.or(draft.format.size),
             ..draft.format
         };
-        let after = wide * shrunk.map_or(1.0, |s| s / run.size);
+        let after = wide * effective.size.map_or(1.0, |s| s / run.size);
         let clash = page.collides(draft.id, after).map(|r| r.text.clone());
         let changed =
             draft.text != run.text || effective.size.is_some() || effective.color.is_some();
         let ready = missing.is_empty() && !draft.text.is_empty() && changed;
-        let _ = index;
         let t = palette(ctx);
         let (mut apply, mut remove, mut cancel, mut enter) = (false, false, false, false);
-        let height = canvas.height() - 2.0 * tokens::SPACE_4;
-        let at = canvas.right_top() + vec2(-tokens::SPACE_4, tokens::SPACE_4);
-        egui::Area::new(egui::Id::unique("panel-teks"))
-            .order(egui::Order::Middle)
-            .pivot(Align2::RIGHT_TOP)
-            .fixed_pos(at)
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(color(t.surface))
-                    .stroke(Stroke::new(1.0, color(t.line)))
-                    .corner_radius(egui::CornerRadius::same(tokens::RADIUS_LG as u8))
-                    .shadow(theme::shadow())
-                    .inner_margin(egui::Margin::same(18))
-                    .show(ui, |ui| {
-                        ui.set_width(crate::panel::width() - 38.0);
-                        ui.set_height(height - 38.0);
-                        ui.label(
-                            egui::RichText::new("Teks").font(theme::strong(tokens::FONT_HEADING)),
-                        );
-                        ui.add_space(tokens::SPACE_2);
-                        dialog::caption(ui, "Isi");
-                        egui::ScrollArea::vertical()
-                            .max_height(112.0)
-                            .show(ui, |ui| {
-                                // Teks PDF satu baris: Enter menerapkan, bukan menyisipkan baris.
-                                let id = egui::Id::NULL.with("isi-teks");
-                                if ui.memory(|m| m.has_focus(id))
-                                    && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
-                                {
-                                    enter = true;
-                                }
-                                let field = ui.add(
-                                    egui::TextEdit::multiline(&mut draft.text)
-                                        .id(id)
-                                        .desired_rows(1)
-                                        .desired_width(f32::INFINITY),
-                                );
-                                if focus {
-                                    field.request_focus();
-                                }
-                            });
-                        ui.add_space(tokens::SPACE_2);
-                        dialog::caption(ui, "Font");
-                        ui.label(format!("{font} (font asli dokumen)"));
-                        ui.add_space(tokens::SPACE_2);
-                        ui.horizontal(|ui| {
-                            size_stepper(ui, original, &mut draft.format.size);
-                            ui.separator();
-                            swatches(ui, &mut draft.format.color);
-                        });
-                        ui.add_space(tokens::SPACE_2);
-                        dialog::caption(ui, "Lebar");
-                        dialog::choices(
-                            ui,
-                            &mut draft.fit,
-                            &[(Fit::Free, "Memanjang"), (Fit::One, "Muat satu baris")],
-                        );
-                        let note = match fitted {
-                            Some(s) => {
-                                format!("Huruf dikecilkan ke {s} pt agar muat di {own:.0} pt")
-                            }
-                            None => format!("Lebar {after:.0} pt dari {own:.0} pt asli"),
-                        };
-                        dialog::caption(ui, &note);
-                        if let Some(c) = missing.first() {
-                            warning(ui, t, &format!("Huruf “{c}” tidak ada di font ini."));
-                        }
-                        if let Some(other) = &clash {
-                            warning(ui, t, &format!("Teks ini menimpa “{other}”."));
-                        }
-                        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                            let (r, a) = dialog::actions(ui, "Hapus", ("Terapkan", ready));
-                            remove = r;
-                            apply = a;
-                        });
-                    });
+        Self::object_panel(ctx, canvas, "panel-teks", |ui| {
+            cancel = Self::panel_head(ui, &format!("Teks · {font}"));
+            ui.add_space(tokens::SPACE_2);
+            egui::ScrollArea::vertical()
+                .max_height(112.0)
+                .show(ui, |ui| {
+                    // Teks PDF satu baris: Enter menerapkan, bukan menyisipkan baris.
+                    let id = egui::Id::NULL.with("isi-teks");
+                    if ui.memory(|m| m.has_focus(id))
+                        && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+                    {
+                        enter = true;
+                    }
+                    let field = ui.add(
+                        egui::TextEdit::multiline(&mut draft.text)
+                            .id(id)
+                            .desired_rows(1)
+                            .desired_width(f32::INFINITY),
+                    );
+                    if focus {
+                        field.request_focus();
+                    }
+                });
+            ui.add_space(tokens::SPACE_2);
+            ui.horizontal(|ui| {
+                size_stepper(ui, original, &mut draft.format.size);
+                ui.separator();
+                swatches(ui, &mut draft.format.color);
             });
+            ui.add_space(tokens::SPACE_2);
+            ui.horizontal(|ui| {
+                let mut one = draft.fit == Fit::One;
+                ui.checkbox(&mut one, "Muat satu baris");
+                draft.fit = if one { Fit::One } else { Fit::Free };
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{after:.0} dari {own:.0} pt"))
+                            .color(color(t.text_2))
+                            .size(tokens::FONT_CAPTION),
+                    );
+                });
+            });
+            if let Some(c) = missing.first() {
+                warning(ui, t, &format!("Huruf “{c}” tidak ada di font ini."));
+            }
+            if let Some(other) = &clash {
+                warning(ui, t, &format!("Teks ini menimpa “{other}”."));
+            }
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                (remove, apply) = dialog::actions(ui, "Hapus", ("Terapkan", ready));
+            });
+        });
         apply |= enter;
         cancel |= ctx.input(|i| i.key_pressed(Key::Escape));
         let id = draft.id;
@@ -518,6 +503,197 @@ impl Viewer {
             state.focus = false;
             state.open = Some(draft);
         }
+    }
+
+    /// Panel kanan "Gambar": posisi dan ukuran (X, Y, L, T), kunci rasio, ganti, hapus.
+    fn image_panel(&mut self, ctx: &egui::Context, canvas: Rect) {
+        let Some((page, rect)) = self.image_hit.filter(|(p, _)| *p < self.sizes.len()) else {
+            return;
+        };
+        let Some(state) = &mut self.text_edit else {
+            return;
+        };
+        if state.fields.is_none_or(|(from, _, _)| from != rect) {
+            state.fields = Some((rect, rect, true));
+        }
+        let (from, mut to, mut lock) = state.fields.unwrap_or((rect, rect, true));
+        let ratio = (from[2] - from[0]) / (from[3] - from[1]).max(1.0);
+        let (mut apply, mut remove, mut swap, mut cancel) = (false, false, false, false);
+        let (w, h) = (to[2] - to[0], to[3] - to[1]);
+        Self::object_panel(ctx, canvas, "panel-gambar", |ui| {
+            cancel = Self::panel_head(ui, &format!("Gambar · {w:.0} × {h:.0} pt"));
+            ui.add_space(tokens::SPACE_2);
+            let (mut x, mut y, mut nw, mut nh) = (to[0], to[1], w, h);
+            egui::Grid::new("kotak-gambar")
+                .num_columns(2)
+                .spacing(vec2(tokens::SPACE_2, tokens::SPACE_2))
+                .show(ui, |ui| {
+                    let cell = |ui: &mut Ui, label: &str, v: &mut f64| {
+                        ui.horizontal(|ui| {
+                            ui.label(label);
+                            ui.add(egui::DragValue::new(v).speed(1.0).max_decimals(0))
+                        })
+                        .inner
+                    };
+                    cell(ui, "X", &mut x);
+                    cell(ui, "Y", &mut y);
+                    ui.end_row();
+                    let l = cell(ui, "L", &mut nw);
+                    let tt = cell(ui, "T", &mut nh);
+                    ui.end_row();
+                    if lock && l.changed() {
+                        nh = nw / ratio;
+                    } else if lock && tt.changed() {
+                        nw = nh * ratio;
+                    }
+                });
+            ui.checkbox(&mut lock, "Kunci rasio");
+            to = [x, y, x + nw.max(1.0), y + nh.max(1.0)];
+            ui.add_space(tokens::SPACE_2);
+            swap = dialog::button(ui, Button::Plain, "Ganti dari berkas…").clicked();
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                let moved = to != from;
+                (remove, apply) = dialog::actions(ui, "Hapus", ("Terapkan", moved));
+            });
+        });
+        let (w, h) = self.sizes[page];
+        let whole =
+            (from[2] - from[0]) * (from[3] - from[1]) >= WHOLE_PAGE * f64::from(w) * f64::from(h);
+        let Some(state) = &mut self.text_edit else {
+            return;
+        };
+        state.fields = Some((from, to, lock));
+        state.confirm |= remove && whole;
+        let mut confirmed = false;
+        if state.confirm {
+            let mut dismiss = false;
+            let response = dialog::show(ctx, "hapus-gambar", Size::Small, "Hapus gambar", |ui| {
+                dialog::text(
+                    ui,
+                    "Gambar ini menutupi seluruh halaman (halaman pindaian). Halaman akan kosong.",
+                );
+                dialog::footer(
+                    ui,
+                    |ui| confirmed = dialog::button(ui, Button::Danger, "Hapus").clicked(),
+                    |ui| dismiss = dialog::button(ui, Button::Text, "Batal").clicked(),
+                );
+            });
+            if confirmed || dismiss || response.should_close() {
+                state.confirm = false;
+            }
+        } else if cancel || ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.image_hit = None;
+            return;
+        }
+        // Nomor baris menu klik kanan gambar: 4 ganti dari berkas, 7 hapus.
+        if swap {
+            self.image_action(4);
+        } else if confirmed || (remove && !whole) {
+            self.image_action(7);
+        } else if apply {
+            match self
+                .edited_image(page, from, Some(to))
+                .and_then(|bytes| self.apply_in_view(bytes))
+            {
+                Ok(()) => {
+                    self.image_hit = Some((page, to));
+                    self.toast("Gambar dipindah".into(), true);
+                }
+                Err(e) => self.toast(e, false),
+            }
+        }
+    }
+
+    /// Seret objek terpilih (teks atau gambar). `true` selama seretan berjalan.
+    fn drag_object(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        view: &Projection,
+        page: usize,
+        p: [f64; 2],
+    ) -> bool {
+        if !self.text_tool_is(TextTool::Edit) {
+            return false;
+        }
+        if response.drag_started() {
+            // Titik tekan, bukan titik kursor saat ambang seret terlewati.
+            let p = ui
+                .input(|i| i.pointer.press_origin())
+                .and_then(|at| self.locate(view, at))
+                .filter(|(on, _)| *on == page)
+                .map_or(p, |(_, q)| q);
+            self.load_text(page);
+            let image = self.image_hit.filter(|(on, r)| {
+                *on == page && (r[0]..=r[2]).contains(&p[0]) && (r[1]..=r[3]).contains(&p[1])
+            });
+            let Some(state) = &mut self.text_edit else {
+                return false;
+            };
+            let run = state
+                .cache
+                .as_ref()
+                .filter(|(_, at, _)| *at == page)
+                .and_then(|(_, _, text)| text.as_ref()?.at(p))
+                .filter(|r| r.movable())
+                .map(|r| (r.id, r.rect));
+            state.drag = match (run, image) {
+                (Some((id, rect)), _) => Some((Grabbed::Text(id), rect)),
+                (None, Some((_, rect))) => Some((Grabbed::Image, rect)),
+                _ => None,
+            }
+            .map(|(what, rect)| Drag {
+                what,
+                page,
+                from: p,
+                now: p,
+                rect,
+            });
+        }
+        let Some(state) = &mut self.text_edit else {
+            return false;
+        };
+        let Some(drag) = &mut state.drag else {
+            return false;
+        };
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        drag.now = p;
+        if !response.drag_stopped() {
+            return true;
+        }
+        let drag = *drag;
+        state.drag = None;
+        state.open = None;
+        let (dx, dy) = (drag.now[0] - drag.from[0], drag.now[1] - drag.from[1]);
+        if dx.hypot(dy) < 2.0 {
+            return true;
+        }
+        match drag.what {
+            Grabbed::Text(id) => {
+                let Some(text) = state.cache.take().and_then(|(_, _, t)| t) else {
+                    return true;
+                };
+                match text.moved(id, dx, dy).and_then(|b| self.apply_in_view(b)) {
+                    Ok(()) => self.toast("Teks digeser".into(), true),
+                    Err(e) => self.toast(e, false),
+                }
+            }
+            Grabbed::Image => {
+                let [x0, y0, x1, y1] = drag.rect;
+                let to = [x0 + dx, y0 + dy, x1 + dx, y1 + dy];
+                match self
+                    .edited_image(drag.page, drag.rect, Some(to))
+                    .and_then(|b| self.apply_in_view(b))
+                {
+                    Ok(()) => {
+                        self.image_hit = Some((drag.page, to));
+                        self.toast("Gambar digeser".into(), true);
+                    }
+                    Err(e) => self.toast(e, false),
+                }
+            }
+        }
+        true
     }
 
     pub(crate) fn open_find_replace(&mut self) {

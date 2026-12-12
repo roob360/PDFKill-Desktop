@@ -186,7 +186,7 @@ impl Viewer {
             || self.tag_review.is_some()
             || self.layers.is_some()
             || self.comments_shown()
-            || self.text_panel_open()
+            || self.object_panel_open()
         {
             width() + 2.0 * tokens::SPACE_4
         } else {

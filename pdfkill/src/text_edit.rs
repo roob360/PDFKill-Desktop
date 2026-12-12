@@ -28,6 +28,22 @@ pub struct Run {
     /// Ukuran di `Tf` (satuan teks) dan operator warna isi yang sedang berlaku.
     tf: f64,
     paint: Vec<Operation>,
+    /// Untuk menggeser: matriks tampilan dari ruang pengguna, matriks teks sebelum potongan
+    /// dan matriks awal barisnya, serta jarak mendatar dari awal baris ke ujung potongan.
+    vc: Affine,
+    tm: Affine,
+    lm: Affine,
+    reach: f64,
+    stretch: f64,
+    /// Operator tampil biasa (`Tj` atau `TJ`), satu-satunya yang bisa digeser.
+    movable: bool,
+}
+
+impl Run {
+    /// Bisa digeser: ditampilkan oleh `Tj` atau `TJ`.
+    pub fn movable(&self) -> bool {
+        self.movable
+    }
 }
 
 /// Ubahan tampilan satu potongan; `None` = seperti aslinya.
@@ -370,6 +386,7 @@ fn runs(content: &Content, fonts: &BTreeMap<Vec<u8>, Font>, view: Affine) -> Vec
             }
         }
         let width = advance * state.stretch;
+        let start = at;
         let space = view * state.ctm * at;
         at *= Affine::translate((width, 0.0));
         if text.trim().is_empty() || text.contains('\u{fffd}') || state.size == 0.0 {
@@ -400,6 +417,12 @@ fn runs(content: &Content, fonts: &BTreeMap<Vec<u8>, Font>, view: Affine) -> Vec
             gap: -advance * 1000.0 / state.size,
             tf: state.size,
             paint: state.paint.clone(),
+            vc: view * state.ctm,
+            tm: start,
+            lm: line,
+            reach: (line.inverse() * at).translation().x,
+            stretch: state.stretch,
+            movable: matches!(op.operator.as_str(), "Tj" | "TJ"),
         });
     }
     out
@@ -689,6 +712,43 @@ impl PageText {
         })
     }
 
+    /// Salinan PDF dengan potongan `id` digeser `dx`, `dy` (satuan tampilan, y ke bawah).
+    /// Matriks teks dipasang sebelum potongan lalu dikembalikan ke awal baris, dengan
+    /// geseran `TJ` seukuran jarak tadi, agar potongan sesudahnya tidak ikut bergeser.
+    pub fn moved(mut self, id: usize, dx: f64, dy: f64) -> Result<Vec<u8>, String> {
+        let run = self.run(id).ok_or("Teks tidak ditemukan")?;
+        if !run.movable {
+            return Err("Teks jenis ini belum bisa digeser".into());
+        }
+        let inverse = run.vc.inverse();
+        let [a, b, c, d, _, _] = inverse.as_coeffs();
+        let (ux, uy) = (a * dx + c * dy, b * dx + d * dy);
+        let mut m = run.tm.as_coeffs();
+        m[4] += ux;
+        m[5] += uy;
+        let tm =
+            |m: [f64; 6]| Operation::new("Tm", m.iter().map(|v| Object::Real(*v as f32)).collect());
+        let size = run.tf * run.stretch;
+        if size == 0.0 {
+            return Err("Ukuran huruf nol".into());
+        }
+        let back = Operation::new(
+            "TJ",
+            vec![Object::Array(vec![Object::Real(
+                (-run.reach * 1000.0 / size) as f32,
+            )])],
+        );
+        let ops = vec![
+            tm(m),
+            self.content.operations[id].clone(),
+            tm(run.lm.as_coeffs()),
+            back,
+        ];
+        self.content.operations.splice(id..=id, ops);
+        set_content(&mut self.doc, self.page, &self.content)?;
+        saved(self.doc)
+    }
+
     /// Lebar `text` bila ditulis dengan fon dan ukuran asli potongan `id`, dalam satuan
     /// tampilan. Huruf yang tidak ada di fon dihitung selebar lebar bawaan fon; kerning dan
     /// jarak huruf potongan asli tidak ikut, jadi ini perkiraan.
@@ -938,5 +998,25 @@ pub(crate) mod tests {
             page.collides(first, own + 30.0).map(|r| r.id),
             Some(page.runs[1].id)
         );
+    }
+
+    #[test]
+    fn moving_one_piece_leaves_the_others_where_they_were() {
+        let pdf = Arc::new(sample());
+        let page = PageText::open(&pdf, 0).unwrap();
+        let (a, b) = (page.runs[0].rect, page.runs[1].rect);
+        let second = page.runs[1].id;
+        let bytes = page.moved(second, 30.0, 15.0).unwrap();
+        let after = PageText::open(&Arc::new(bytes), 0).unwrap();
+        assert_eq!(after.runs.len(), 2);
+        let near = |x: f64, y: f64| (x - y).abs() < 0.2;
+        assert!(near(after.runs[0].rect[0], a[0]) && near(after.runs[0].rect[1], a[1]));
+        assert!(
+            near(after.runs[1].rect[0], b[0] + 30.0),
+            "{:?} {:?}",
+            after.runs[1].rect,
+            b
+        );
+        assert!(near(after.runs[1].rect[1], b[1] + 15.0));
     }
 }

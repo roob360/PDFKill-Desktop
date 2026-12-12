@@ -905,9 +905,6 @@ impl Viewer {
                 }
                 Reply::ImageHit(page, rect) => {
                     self.image_hit = rect.map(|r| (page, r));
-                    if rect.is_none() && self.picking_image() {
-                        self.toast("Tidak ada gambar di titik itu".into(), false);
-                    }
                 }
                 Reply::Lifted(image) => {
                     if let Some(placement) = &mut self.placement {

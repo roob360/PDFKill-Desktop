@@ -262,35 +262,27 @@ fn edit_groups(tab: Tab) -> Vec<Group> {
                 Vec::new(),
             ),
         ],
-        // desain 32
+        // desain halaman 38: satu alat Objek; sisanya ada di panel kanan
         Tab::Text => vec![
-            pointer_group(),
             group(
-                "Teks",
+                "Objek",
+                Icon::Select,
+                vec![
+                    item(Icon::Select, "Objek", Action::EditText),
+                    item(Icon::Hand, "Geser", Action::Hand),
+                ],
+                Vec::new(),
+            ),
+            group(
+                "Sisipkan",
                 Icon::Text,
-                vec![
-                    item(Icon::Text, "Edit teks", Action::EditText),
-                    item(Icon::Search, "Cari dan ganti", Action::FindReplace),
-                    item(Icon::Delete, "Hapus teks", Action::DeleteText),
-                ],
+                vec![item(Icon::Text, "Teks baru", Action::InsertText)],
                 Vec::new(),
             ),
             group(
-                "Format",
-                Icon::Swatch,
-                Vec::new(),
-                vec![
-                    item(Icon::Swatch, "Warna", Action::FormatText),
-                    item(Icon::Scale, "Ukuran huruf", Action::FormatText),
-                ],
-            ),
-            group(
-                "Gambar",
-                Icon::Image,
-                vec![
-                    item(Icon::Image, "Ganti gambar", Action::SwapImage),
-                    item(Icon::Close, "Hapus gambar", Action::RemoveImage),
-                ],
+                "Cari",
+                Icon::Search,
+                vec![item(Icon::Search, "Cari dan ganti", Action::FindReplace)],
                 Vec::new(),
             ),
         ],
@@ -1183,6 +1175,13 @@ impl Viewer {
             Tab::Takeoff => self.show_tab(PanelTab::Takeoff),
             Tab::Progress => self.show_tab(PanelTab::Progress),
             Tab::Test => self.show_tab(PanelTab::Test),
+            // Alat Objek langsung aktif: klik teks atau gambar untuk mengaturnya.
+            Tab::Text if self.mode == Mode::Edit => {
+                self.ribbon.other = Some(tab);
+                if !self.text_tool_is(crate::text_edit_view::TextTool::Edit) {
+                    self.set_text_tool(crate::text_edit_view::TextTool::Edit);
+                }
+            }
             _ => {}
         }
         self.ribbon.other =

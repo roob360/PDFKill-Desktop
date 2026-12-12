@@ -2060,7 +2060,7 @@ fn foto_edit_teks() {
     press(&mut app, Modifiers::COMMAND, Key::Num2);
     viewer_mut(&mut app).ribbon.other = Some(crate::ribbon::Tab::Text);
     app.run_steps(3);
-    click(&mut app, "Edit teks");
+    click(&mut app, "Objek");
     let list = viewer_mut(&mut app)
         .execute("text.list", &serde_json::json!({ "page": 1 }))
         .unwrap();
@@ -2120,7 +2120,6 @@ fn foto_edit_teks() {
     // Lambang di puncak halaman pertama.
     press(&mut app, Modifiers::NONE, Key::Home);
     app.run_steps(3);
-    click(&mut app, "Hapus gambar");
     let width = f64::from(viewer(&app).sizes[0].0);
     let pos = at(&app, 0, [width / 2.0, 100.0]);
     app.hover_at(pos);
@@ -2167,16 +2166,18 @@ fn text_commands_replace_original_text_and_undo() {
     ready(&mut app);
     assert_eq!(first(&mut app)["text"], "Mutu beton");
 
-    // Di kanvas: Hapus teks, klik "Mutu beton", alat tetap menyala sesudahnya.
+    // Alat Objek langsung menyala di tab Edit: klik "Mutu beton", panel Teks, Hapus.
     viewer_mut(&mut app).ribbon.other = Some(crate::ribbon::Tab::Text);
     app.run_steps(3);
-    click(&mut app, "Hapus teks");
+    click(&mut app, "Objek");
     let seen = (viewer(&app).center, viewer(&app).zoom);
     let pos = at(&app, 0, [60.0, 96.0]);
     app.hover_at(pos);
     app.run_steps(2);
     button(&mut app, pos, egui::PointerButton::Primary, true);
     button(&mut app, pos, egui::PointerButton::Primary, false);
+    app.run_steps(3);
+    click(&mut app, "Hapus");
     app.run_steps(2);
     ready(&mut app);
     assert_eq!(first(&mut app)["text"], " K-350");
@@ -2185,10 +2186,9 @@ fn text_commands_replace_original_text_and_undo() {
         seen,
         "tampilan tetap"
     );
-    assert!(viewer(&app).text_tool_is(crate::text_edit_view::TextTool::Delete));
+    assert!(viewer(&app).text_tool_is(crate::text_edit_view::TextTool::Edit));
 
-    // Edit teks: klik, isian muncul, Esc menutup tanpa mengubah.
-    click(&mut app, "Edit teks");
+    // Klik teks: panel muncul, Esc menutup tanpa mengubah.
     let pos = at(&app, 0, [170.0, 96.0]);
     app.hover_at(pos);
     app.run_steps(2);
@@ -2199,13 +2199,32 @@ fn text_commands_replace_original_text_and_undo() {
     press(&mut app, Modifiers::NONE, Key::Escape);
     app.run_steps(3);
     assert!(app.query_by_label("Terapkan").is_none());
-    // Esc hanya menutup isian; alatnya tetap. Pilih mematikannya.
     assert!(viewer(&app).text_tool_is(crate::text_edit_view::TextTool::Edit));
-    click(&mut app, "Pilih");
-    assert!(viewer(&app).text_edit.is_none());
 
-    // Format lewat tombol pita Warna: pil sama, pilih warna lalu Terapkan.
-    click(&mut app, "Warna");
+    // Seret teks: bergeser 30 pt ke kanan, 20 pt ke bawah, satu langkah urungkan.
+    let before = first(&mut app)["rect"].clone();
+    let from = at(&app, 0, [170.0, 96.0]);
+    let to = at(&app, 0, [200.0, 116.0]);
+    app.hover_at(from);
+    app.run_steps(2);
+    button(&mut app, from, egui::PointerButton::Primary, true);
+    app.hover_at((from + to.to_vec2()) / 2.0);
+    app.run_steps(2);
+    app.hover_at(to);
+    app.run_steps(2);
+    button(&mut app, to, egui::PointerButton::Primary, false);
+    app.run_steps(3);
+    ready(&mut app);
+    let after = first(&mut app)["rect"].clone();
+    assert!(
+        (after[0].as_f64().unwrap() - before[0].as_f64().unwrap() - 30.0).abs() < 1.5,
+        "{before} -> {after}"
+    );
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    ready(&mut app);
+    assert_eq!(first(&mut app)["rect"], before);
+
+    // Ukuran huruf dan warna lewat panel.
     let pos = at(&app, 0, [170.0, 96.0]);
     app.hover_at(pos);
     app.run_steps(2);
