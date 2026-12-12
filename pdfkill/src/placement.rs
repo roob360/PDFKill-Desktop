@@ -22,6 +22,8 @@ pub struct Placement {
     pub rect: [f64; 4],
     /// Lebar dibagi tinggi bila perbandingan dikunci (teks dan gambar).
     pub ratio: Option<f64>,
+    /// Gaya teks baru: tebal, miring, perataan.
+    pub style: crate::overlay_text::BoxStyle,
     /// Kotak asal gambar halaman yang sedang dipindah; kosong = sisipan baru.
     moving: Option<[f64; 4]>,
     texture: Option<egui::TextureHandle>,
@@ -64,8 +66,8 @@ impl Placement {
             Insert::Text => {
                 let size = 14.0;
                 let w = crate::pdf_export::text_width(value.trim(), size);
-                let h = size / 0.8;
-                (w.max(20.0), h, Some(w.max(20.0) / h))
+                // Kotak bebas ukuran: teks membungkus dan mengecil sampai muat.
+                (w.clamp(20.0, (page_w * 0.6).max(20.0)), size / 0.8, None)
             }
             Insert::Image => {
                 let (iw, ih) = std::fs::read(value.trim())
@@ -93,6 +95,7 @@ impl Placement {
             page,
             rect,
             ratio,
+            style: Default::default(),
             moving: None,
             texture: None,
             drag: None,
@@ -107,6 +110,7 @@ impl Placement {
             page,
             rect,
             ratio: Some((rect[2] - rect[0]) / (rect[3] - rect[1]).max(0.01)),
+            style: Default::default(),
             moving: Some(rect),
             texture: None,
             drag: None,
@@ -285,7 +289,7 @@ impl Viewer {
                 "Gambar dipindah",
             ),
             None => (
-                self.inserted(p.what, p.page, p.rect, &p.value),
+                self.inserted(p.what, p.page, p.rect, &p.value, p.style),
                 "Disisipkan",
             ),
         };
@@ -327,13 +331,31 @@ impl Viewer {
                 );
                 let z = self.zoom as f32;
                 for (n, line) in lines.iter().enumerate() {
-                    painter.text(
-                        area.left_top() + vec2(0.0, n as f32 * size as f32 * 1.2 * z),
-                        egui::Align2::LEFT_TOP,
-                        line,
-                        theme::body((size as f32 * z).clamp(2.0, 400.0)),
-                        Color32::BLACK,
-                    );
+                    let font = theme::body((size as f32 * z).clamp(2.0, 400.0));
+                    let line_w = painter
+                        .layout_no_wrap(line.clone(), font.clone(), Color32::BLACK)
+                        .size()
+                        .x;
+                    let shift = p
+                        .style
+                        .align
+                        .offset(f64::from(area.width()), f64::from(line_w))
+                        as f32;
+                    let at = area.left_top() + vec2(shift, n as f32 * size as f32 * 1.2 * z);
+                    // Tebal digambar dua kali bergeser; miring hanya tampak pada hasil akhir.
+                    for dx in if p.style.bold {
+                        vec![0.0, 0.6]
+                    } else {
+                        vec![0.0]
+                    } {
+                        painter.text(
+                            at + vec2(dx, 0.0),
+                            egui::Align2::LEFT_TOP,
+                            line,
+                            font.clone(),
+                            Color32::BLACK,
+                        );
+                    }
                 }
             }
             Insert::Image => {
@@ -401,6 +423,7 @@ impl Viewer {
             Insert::Link => "Tautan",
         };
         let (mut place, mut cancel) = (false, false);
+        let mut style = p.style;
         egui::Area::new(egui::Id::unique("pil-penempatan"))
             .order(egui::Order::Middle)
             .pivot(egui::Align2::CENTER_BOTTOM)
@@ -414,12 +437,32 @@ impl Viewer {
                         |ui| {
                             ui.label(egui::RichText::new(name).strong());
                             ui.label("Seret memindah, tarik titik untuk ukuran");
+                            if p.what == Insert::Text {
+                                use crate::overlay_text::Align;
+                                ui.toggle_value(&mut style.bold, egui::RichText::new("B").strong())
+                                    .on_hover_text("Tebal");
+                                ui.toggle_value(
+                                    &mut style.italic,
+                                    egui::RichText::new("I").italics(),
+                                )
+                                .on_hover_text("Miring");
+                                for (a, name) in [
+                                    (Align::Left, "Kiri"),
+                                    (Align::Center, "Tengah"),
+                                    (Align::Right, "Kanan"),
+                                ] {
+                                    ui.selectable_value(&mut style.align, a, name);
+                                }
+                            }
                             cancel = dialog::button(ui, Kind::Plain, "Batal").clicked();
                             place = dialog::button(ui, Kind::Primary, "Tempatkan").clicked();
                         },
                     );
                 });
             });
+        if let Some(p) = &mut self.placement {
+            p.style = style;
+        }
         if cancel {
             self.placement = None;
         } else if place && let Some(p) = self.placement.take() {

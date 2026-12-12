@@ -252,14 +252,42 @@ pub fn fit_box(text: &str, w: f64, h: f64, max: f64) -> (f64, Vec<String>) {
     }
 }
 
+/// Gaya kotak teks baru.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct BoxStyle {
+    pub bold: bool,
+    pub italic: bool,
+    pub align: Align,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+impl Align {
+    /// Geser mendatar baris selebar `line` di kotak selebar `room`.
+    pub fn offset(self, room: f64, line: f64) -> f64 {
+        match self {
+            Self::Left => 0.0,
+            Self::Center => ((room - line) / 2.0).max(0.0),
+            Self::Right => (room - line).max(0.0),
+        }
+    }
+}
+
 /// Teks di dalam kotak tampilan `rect` (asal kiri atas): membungkus baris dan mengecilkan
-/// huruf sampai muat.
+/// huruf sampai muat; perataan, tebal, dan miring dari `style`.
 pub fn place_box(
     pdf: &[u8],
     page: usize,
     rect: [f64; 4],
     text: &str,
     max: f64,
+    style: BoxStyle,
 ) -> Result<Vec<u8>, String> {
     let mut doc = Document::load_mem(pdf).map_err(err)?;
     if doc.is_encrypted() {
@@ -273,14 +301,19 @@ pub fn place_box(
     encode(text.replace('\n', " ").as_str())?;
     let (m, _, h) = display_matrix(area, rotate);
     let (size, lines) = fit_box(text, rect[2] - rect[0], rect[3] - rect[1], max);
-    let mut body = format!(
-        "q 0 g BT /{FONT} {size:.2} Tf {:.2} TL {:.2} {:.2} Td\n",
-        size * 1.2,
-        rect[0],
-        h - rect[1] - size
-    );
-    for line in &lines {
-        body.push_str(&format!("<{}> Tj T*\n", hex(&encode(line)?)));
+    let skew = if style.italic { 0.2 } else { 0.0 };
+    let mut body = format!("q 0 g 0 G BT /{FONT} {size:.2} Tf\n");
+    if style.bold {
+        body.push_str(&format!("2 Tr {:.2} w\n", size * 0.03));
+    }
+    for (n, line) in lines.iter().enumerate() {
+        let bytes = encode(line)?;
+        let x = rect[0] + style.align.offset(rect[2] - rect[0], width(&bytes, size));
+        let y = h - rect[1] - size - n as f64 * size * 1.2;
+        body.push_str(&format!(
+            "1 0 {skew} 1 {x:.2} {y:.2} Tm <{}> Tj\n",
+            hex(&bytes)
+        ));
     }
     body.push_str("ET Q\n");
     append(&mut doc, id, m, &body)?;
@@ -544,5 +577,40 @@ mod tests {
             fit_box("halo", 200.0, 30.0, 12.0),
             (12.0, vec!["halo".to_owned()])
         );
+    }
+
+    #[test]
+    fn box_text_follows_alignment_bold_and_italic() {
+        let mut doc = lopdf::Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        let page = doc.add_object(lopdf::dictionary! {
+            "Type" => "Page", "Parent" => pages,
+            "MediaBox" => vec![0.into(), 0.into(), 300.into(), 200.into()],
+        });
+        doc.objects.insert(
+            pages,
+            lopdf::Object::Dictionary(lopdf::dictionary! {
+                "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1,
+            }),
+        );
+        let root = doc.add_object(lopdf::dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", root);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        let style = BoxStyle {
+            bold: true,
+            italic: true,
+            align: Align::Right,
+        };
+        let out = place_box(&bytes, 0, [20.0, 20.0, 220.0, 60.0], "Halo", 20.0, style).unwrap();
+        let doc = lopdf::Document::load_mem(&out).unwrap();
+        let id = *doc.get_pages().get(&1).unwrap();
+        let text = String::from_utf8_lossy(&doc.get_page_content(id)).into_owned();
+        assert!(
+            text.contains("2 Tr") && text.contains("1 0 0.2 1"),
+            "{text}"
+        );
+        assert_eq!(Align::Right.offset(200.0, 50.0), 150.0);
+        assert_eq!(Align::Center.offset(200.0, 50.0), 75.0);
     }
 }

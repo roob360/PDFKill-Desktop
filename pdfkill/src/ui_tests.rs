@@ -2508,6 +2508,7 @@ fn locked_pdf_asks_for_password_then_opens() {
             0,
             [50.0, 50.0, 250.0, 70.0],
             "Halo",
+            Default::default(),
         )
         .unwrap();
     assert!(hayro::hayro_syntax::Pdf::new(std::sync::Arc::new(text)).is_ok());

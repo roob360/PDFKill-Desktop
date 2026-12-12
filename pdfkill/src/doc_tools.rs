@@ -542,6 +542,7 @@ impl Viewer {
         page: usize,
         rect: [f64; 4],
         value: &str,
+        style: overlay_text::BoxStyle,
     ) -> Result<Vec<u8>, String> {
         let project = self.project.as_ref().ok_or("Belum ada dokumen")?;
         match what {
@@ -562,6 +563,7 @@ impl Viewer {
                     rect,
                     value.trim(),
                     (rect[3] - rect[1]) * 0.8,
+                    style,
                 )
             }
         }
