@@ -4,3 +4,15 @@ target/
 *.key
 pemasang/keluar/
 pemasang/model/
+
+# Dokumen kerja internal, tetap lokal
+CATATAN-SESI.md
+BELUM-DIKERJAKAN.md
+CEKLIS-MUTU.md
+ROADMAP.md
+RENCANA.md
+RENCANA-UI-UX.md
+RENCANA-DARI-PDFCRAFT.md
+hasil-uji.md
+PANDUAN-DESAIN.md
+CLAUDE.md
