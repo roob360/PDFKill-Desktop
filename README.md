@@ -21,6 +21,12 @@ Rilis ada di [pdfkill-releases](https://github.com/roob360/pdfkill-releases/rele
 
 Rilis saat ini belum ditandatangani secara digital. Di Windows 11 yang Smart App Control-nya aktif, pemasang atau `pdfkill.exe` bisa diblokir dengan pesan "could not verify its publisher". Penandatanganan sedang diurus. Sampai selesai, pengguna yang terkena harus mematikan Smart App Control di Windows Security. Setelah dimatikan, fitur itu tidak bisa dinyalakan lagi tanpa mereset Windows.
 
+## Penandatanganan kode dan privasi
+
+Code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+PDFKill berjalan di komputer sendiri. Berkas PDF dan data proyek tidak dikirim ke mana pun. Satu-satunya koneksi keluar adalah pemeriksaan pembaruan ke GitHub (`pdfkill-releases`), dan itu tidak membawa data pengguna.
+
 ## Membangun dari kode sumber
 
 Butuh Rust (edisi 2024) di Windows.
