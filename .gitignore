@@ -16,3 +16,18 @@ RENCANA-DARI-PDFCRAFT.md
 hasil-uji.md
 PANDUAN-DESAIN.md
 CLAUDE.md
+
+# Berkas kerja pribadi, tetap lokal
+alat-uji/
+desain/README.md
+desain/*.figcraft
+desain/token-acuan.json
+desain/cursors/
+desain/pemasang/
+desain/pembaruan/
+desain/penempatan/
+desain/ribbon-legenda/
+pemasang/unggah-rilis.ps1
+pemasang/uji-pasang.ps1
+pemasang/catatan-rilis.md
+pemasang/buat-rilis.ps1
