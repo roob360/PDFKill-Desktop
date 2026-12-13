@@ -1,52 +1,61 @@
-# PDFKill-Rust
+# PDFKill
 
-PDFKill versi **Rust murni** (tanpa Tauri, tanpa Electron, tanpa WebView). Status: **Tahap 1 dan 2 (uji teknis) dikerjakan; belum dinilai.** Target: lebih baik dari aplikasi lama. Prototipe di `pdfkill/`, angka di [hasil-uji.md](hasil-uji.md).
+Aplikasi desktop Windows untuk membaca dan mengerjakan gambar kerja PDF di proyek konstruksi. Gratis, berjalan lokal, dan tidak butuh akun.
 
-## Mulai dari sini
+Ditulis dengan Rust (`egui` untuk tampilan, `hayro` untuk menggambar PDF, `lopdf` untuk membaca dan menulis isinya). Tanpa Tauri, Electron, atau WebView.
 
-1. [CATATAN-SESI.md](CATATAN-SESI.md): apa yang sudah dilakukan dan diputuskan.
-2. [RENCANA.md](RENCANA.md): langkah selanjutnya dan syarat lanjut atau berhenti.
-3. [desain/README.md](desain/README.md): spesifikasi desain (ukuran, komponen, perilaku).
-4. [ROADMAP.md](ROADMAP.md): urutan pengerjaan fitur dan UI/UX.
+## Yang bisa dikerjakan
 
-## Isi
+- **Takeoff.** Ukur panjang, luas, dan hitung jumlah langsung di gambar, setelah skala diatur. Hasilnya bisa dijadikan rekap volume dan RAB, lalu diekspor ke Excel.
+- **Progres.** Warnai bagian gambar yang sudah dikerjakan, lalu lihat ringkasan persentasenya.
+- **Markup.** Beri catatan, bentuk, dan teks di atas gambar.
+- **Halaman dan dokumen.** Susun ulang, putar, hapus, ekstrak, dan gabung halaman. Teks yang sudah ada bisa disunting.
+- **OCR.** Mengenali teks di PDF hasil pindai, dijalankan di komputer sendiri.
+- **Berkas proyek `.pkp`.** Takeoff, progres, dan markup tersimpan dalam satu berkas yang bisa dibuka lagi.
 
-| Berkas | Isi |
-|---|---|
-| `desain/PDFKill-Rust-UI.figcraft` | salinan file desain per 27-11-2026 |
-| `desain/tokens.rs` | warna, jarak, radius, ukuran huruf |
-| `desain/icons/` | 116 ikon SVG |
-| `desain/cursors/` | 10 kursor SVG |
-| `pdfkill/` | prototipe `egui` + `hayro` |
-| `alat-uji/` | skrip ukur dan banding render |
-| `uji/` | PDF uji, tidak di-commit |
+Berkas PDF asli tidak ditimpa tanpa pilihan yang jelas dari pengguna.
 
-File desain yang diedit: `C:\Users\robig\Documents\FigCraft\PDFKill-Rust-UI.figcraft`. Folder `desain/` di sini adalah salinan; bila beda, yang di `Documents\FigCraft` lebih baru.
+## Unduh
 
-Buka desain secara live: jalankan `C:\Users\robig\Documents\FigCraft\FigCraft-Live.bat`, lalu buka file tersebut.
+Rilis ada di [pdfkill-releases](https://github.com/roob360/pdfkill-releases/releases). Aplikasi memeriksa pembaruan dari sana.
 
-Aplikasi lama ada di `..\PDFKill` dan **tidak diubah** oleh pekerjaan ini.
+Rilis saat ini belum ditandatangani secara digital. Di Windows 11 yang Smart App Control-nya aktif, pemasang atau `pdfkill.exe` bisa diblokir dengan pesan "could not verify its publisher". Penandatanganan sedang diurus. Sampai selesai, pengguna yang terkena harus mematikan Smart App Control di Windows Security. Setelah dimatikan, fitur itu tidak bisa dinyalakan lagi tanpa mereset Windows.
 
-## Untuk melanjutkan di sesi baru
+## Membangun dari kode sumber
 
-Cukup tulis, misalnya:
+Butuh Rust (edisi 2024) di Windows.
 
-> Baca `Documents\Build\Aplikasi-Desktop\PDFKill-Rust\README.md` lalu lanjutkan sesuai catatan sesi terakhir.
+```powershell
+cd pdfkill
+cargo build -j 4 --release   # hasil: target\release\pdfkill.exe
+cargo test -j 4
+```
+
+Pemasang dibuat dari `pemasang/pdfkill.nsi` dengan NSIS. Model OCR tidak disertakan di repo ini.
 
 ## Kendali dari CLI dan MCP
 
-Jendela yang sedang terbuka bisa disuruh dari luar. Bawaannya mati.
+Jendela yang sedang terbuka bisa diperintah dari luar. Bawaannya mati.
 
 ```powershell
-.\pdfkill\target\release\pdfkill.exe --kendali 0 "C:\path\salinan.pkp"   # buka jendela yang menerima perintah
-.\pdfkill\target\release\pdfkill.exe --perintah daftar | Out-Host          # daftar perintah
-.\pdfkill\target\release\pdfkill.exe --perintah progress.summary | Out-Host
-.\pdfkill\target\release\pdfkill.exe --perintah view.page page=2 | Out-Host
+pdfkill.exe --kendali 0 "C:\path\salinan.pkp"   # buka jendela yang menerima perintah
+pdfkill.exe --perintah daftar                   # daftar perintah
+pdfkill.exe --perintah progress.summary
+pdfkill.exe --perintah view.page page=2
 ```
 
-MCP (untuk Claude Code): `claude mcp add pdfkill -- <path lengkap>\pdfkill.exe --mcp`
+Untuk Claude Code: `claude mcp add pdfkill -- <path lengkap>\pdfkill.exe --mcp`
 
-Keamanan: hanya `127.0.0.1`; setiap permintaan wajib memakai token acak yang ditulis ke
-`%LOCALAPPDATA%\PDFKill-Rust\kendali.json`. Program lain di akun Windows yang sama bisa membaca berkas
-itu, jadi nyalakan hanya saat diperlukan. Selama aktif, bar judul menulis "Kendali luar". Data yang diminta
-lewat MCP (nama item, penanda) ikut terkirim ke model yang memakainya.
+Hanya `127.0.0.1` yang diterima, dan setiap permintaan memakai token acak yang ditulis ke `%LOCALAPPDATA%\PDFKill-Rust\kendali.json`. Program lain di akun Windows yang sama bisa membaca berkas itu, jadi nyalakan hanya saat perlu. Selama aktif, bar judul menulis "Kendali luar". Data yang diminta lewat MCP, seperti nama item dan penanda, ikut terkirim ke model yang memakainya.
+
+## Struktur
+
+| Folder | Isi |
+|---|---|
+| `pdfkill/` | kode aplikasi |
+| `desain/` | ikon, ikon berkas, dan token tampilan yang dipakai saat build |
+| `pemasang/` | skrip pemasang NSIS |
+
+## Lisensi
+
+[MIT](LICENSE)
