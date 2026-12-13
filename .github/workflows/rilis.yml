@@ -1,0 +1,106 @@
+# Membangun exe dan pemasang, lalu menandatanganinya lewat SignPath Foundation.
+# Hasil akhir: artefak "pemasang-bertanda-tangan". Penandatanganan minisign untuk pembaruan
+# otomatis (latest.json) dan unggahan ke pdfkill-releases dikerjakan manual, karena kuncinya
+# hanya ada di komputer pemilik.
+#
+# Perlu diatur di GitHub (Settings > Secrets and variables > Actions):
+#   secret   SIGNPATH_API_TOKEN
+#   variable SIGNPATH_ORGANIZATION_ID
+#   variable MODEL_URL      alamat unduh zip model OCR (det.onnx, rec.onnx, keys.txt di akar zip)
+#   variable MODEL_SHA256   hash SHA-256 zip itu
+# Perlu diatur di SignPath: project "pdfkill", policy "release-signing", artifact configuration
+# "exe" (satu berkas .exe) dan "pemasang" (satu berkas .exe).
+name: Rilis bertanda tangan
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  bangun:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versi tag harus sama dengan Cargo.toml
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path pdfkill/Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") { throw "Tag $env:GITHUB_REF_NAME tidak sama dengan Cargo.toml ($v)" }
+          "VERSI=$v" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pdfkill
+
+      - name: Bangun exe
+        working-directory: pdfkill
+        run: cargo build --release --locked
+
+      - name: Unggah exe belum bertanda tangan
+        id: exe-mentah
+        uses: actions/upload-artifact@v4
+        with:
+          name: exe-mentah
+          path: pdfkill/target/release/pdfkill.exe
+
+      - name: Tanda tangan exe (SignPath)
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: pdfkill
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: exe
+          github-artifact-id: ${{ steps.exe-mentah.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: tertanda/exe
+
+      - name: Unduh model OCR
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "${{ vars.MODEL_URL }}" -OutFile model.zip
+          if ((Get-FileHash model.zip -Algorithm SHA256).Hash -ne "${{ vars.MODEL_SHA256 }}".ToUpper()) { throw "Hash model tidak cocok" }
+          Expand-Archive model.zip -DestinationPath model/ppocr
+          if (-not (Test-Path model/ppocr/det.onnx)) { throw "det.onnx tidak ada di zip model" }
+
+      - name: Bangun pemasang
+        shell: pwsh
+        run: |
+          choco install nsis --no-progress -y
+          New-Item -ItemType Directory -Force pemasang/keluar | Out-Null
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$env:VERSI" `
+            "/DEXE=$PWD\tertanda\exe\pdfkill.exe" "/DMODEL=$PWD\model\ppocr" `
+            "/DKELUAR=$PWD\pemasang\keluar\PDFKill_$($env:VERSI)_x64-setup.exe" pemasang\pdfkill.nsi
+          if ($LASTEXITCODE) { throw "makensis gagal" }
+
+      - name: Unggah pemasang belum bertanda tangan
+        id: pemasang-mentah
+        uses: actions/upload-artifact@v4
+        with:
+          name: pemasang-mentah
+          path: pemasang/keluar/*.exe
+
+      - name: Tanda tangan pemasang (SignPath)
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: pdfkill
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: pemasang
+          github-artifact-id: ${{ steps.pemasang-mentah.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: tertanda/pemasang
+
+      - name: Simpan hasil
+        uses: actions/upload-artifact@v4
+        with:
+          name: pemasang-bertanda-tangan
+          path: tertanda/pemasang/*.exe
