@@ -235,6 +235,25 @@ pub fn launch_pending() {
     }
 }
 
+/// `true` bila aplikasi berjalan sebagai paket MSIX (versi Microsoft Store). Store yang memperbarui
+/// paketnya; pembaruan sendiri dilarang kebijakan Store dan tidak bisa menimpa berkas paket.
+pub fn managed_by_store() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+        let mut len = 0u32;
+        // SAFETY: panjang nol dan penyangga null hanya menanyakan ada-tidaknya paket.
+        let rc = unsafe { GetCurrentPackageFullName(&mut len, std::ptr::null_mut()) };
+        // APPMODEL_ERROR_NO_PACKAGE (15700) = proses biasa. Selain itu (termasuk
+        // ERROR_INSUFFICIENT_BUFFER) berarti ada identitas paket.
+        rc != 15700
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// Pemeriksaan diam-diam satu kali saat aplikasi dibuka (tidak di tes, tidak bila dimatikan).
 pub fn startup_check(ctx: &eframe::egui::Context, enabled: bool) {
     static DONE: AtomicBool = AtomicBool::new(false);
@@ -246,7 +265,8 @@ pub fn startup_check(ctx: &eframe::egui::Context, enabled: bool) {
 /// Jalankan pemeriksaan di utas latar; hasilnya masuk ke `state`. `manual` = tampilkan juga
 /// "sudah terbaru" dan galat.
 pub fn start_check(ctx: &eframe::egui::Context, manual: bool) {
-    if !matches!(state(), State::Idle | State::UpToDate(_) | State::Failed(_)) {
+    if managed_by_store() || !matches!(state(), State::Idle | State::UpToDate(_) | State::Failed(_))
+    {
         return;
     }
     set_state(State::Checking);
@@ -284,6 +304,11 @@ pub fn start_download(ctx: &eframe::egui::Context, info: Info) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proses_biasa_bukan_paket_store() {
+        assert!(!managed_by_store());
+    }
 
     const SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUVd4N2tPWjFQRkYyUmczSmNBQ2pzL29ZblRPaFpGRUd2K0NVNlNMTUxDWlY1MFZ6akdDVmZSd2tjcHJVeFgySkpNa0NubXR5cyt2SVBWUm04cC9mTnVaWkFLM2czcFE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1MTcwMzYyCWZpbGU6UERGS2lsbF8xLjUuMl94NjQtc2V0dXAuZXhlCXZl";
 

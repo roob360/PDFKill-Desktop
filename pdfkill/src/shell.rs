@@ -427,7 +427,9 @@ impl Viewer {
                     show: false,
                 });
             }
-            if menu_row(ui, Icon::Info, "Periksa pembaruan…", "", false, true) {
+            if !crate::pdfkill_updater::managed_by_store()
+                && menu_row(ui, Icon::Info, "Periksa pembaruan…", "", false, true)
+            {
                 crate::pdfkill_updater::start_check(ui.ctx(), true);
             }
             if menu_row(ui, Icon::Info, "Tentang", "", false, true) {
