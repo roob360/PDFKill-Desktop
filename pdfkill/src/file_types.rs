@@ -126,9 +126,20 @@ mod imp {
 
     /// Buka halaman Aplikasi bawaan di Pengaturan Windows.
     pub fn open_default_apps() {
-        let _ = std::process::Command::new("cmd")
-            .args(["/c", "start", "", "ms-settings:defaultapps"])
-            .spawn();
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let (op, url) = (wide("open"), wide("ms-settings:defaultapps"));
+        // SAFETY: semua penunjuk berakhir NUL dan valid selama panggilan.
+        unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                url.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
     }
 }
 
