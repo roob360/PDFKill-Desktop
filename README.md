@@ -17,15 +17,13 @@ Berkas PDF asli tidak ditimpa tanpa pilihan yang jelas dari pengguna.
 
 ## Unduh
 
-Rilis ada di [pdfkill-releases](https://github.com/roob360/pdfkill-releases/releases). Aplikasi memeriksa pembaruan dari sana.
+Cara utama: pasang dari **Microsoft Store** (gratis). Paket ditandatangani Microsoft, pembaruan berjalan otomatis lewat Store, dan Smart App Control tidak memblokirnya.
 
-Rilis saat ini belum ditandatangani secara digital. Di Windows 11 yang Smart App Control-nya aktif, pemasang atau `pdfkill.exe` bisa diblokir dengan pesan "could not verify its publisher". Penandatanganan sedang diurus. Sampai selesai, pengguna yang terkena harus mematikan Smart App Control di Windows Security. Setelah dimatikan, fitur itu tidak bisa dinyalakan lagi tanpa mereset Windows.
+Pemasang `.exe` tetap ada di [pdfkill-releases](https://github.com/roob360/pdfkill-releases/releases), tetapi belum ditandatangani secara digital. Di Windows 11 dengan Smart App Control aktif, berkas itu bisa diblokir. Pakai versi Store bila terkena.
 
-## Penandatanganan kode dan privasi
+## Privasi
 
-Code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
-
-PDFKill berjalan di komputer sendiri. Berkas PDF dan data proyek tidak dikirim ke mana pun. Satu-satunya koneksi keluar adalah pemeriksaan pembaruan ke GitHub (`pdfkill-releases`), dan itu tidak membawa data pengguna.
+PDFKill berjalan di komputer sendiri. Berkas PDF dan data proyek tidak dikirim ke mana pun. Pada versi pemasang `.exe`, satu-satunya koneksi keluar adalah pemeriksaan pembaruan ke GitHub (`pdfkill-releases`), dan itu tidak membawa data pengguna.
 
 ## Membangun dari kode sumber
 
