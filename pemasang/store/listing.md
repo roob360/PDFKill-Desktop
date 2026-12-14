@@ -1,7 +1,7 @@
 # Bahan Store listing PDFKill
 
 Tangkapan layar: `tangkapan/` (1440×900, dari tes `foto*`; halaman PDF uji kosong, ganti dengan gambar nyata bila ada).
-Ikon 300×300: skala dari `desain/app-icon/256.png` atau berkas besar di `desain/`.
+Ikon 300×300: `ikon-300.png` (logo digambar ulang vektor pada 300 px, bukan hasil perbesaran).
 
 ## Indonesia
 
