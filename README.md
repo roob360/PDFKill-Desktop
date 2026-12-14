@@ -17,7 +17,7 @@ Berkas PDF asli tidak ditimpa tanpa pilihan yang jelas dari pengguna.
 
 ## Unduh
 
-Cara utama: pasang dari **Microsoft Store** (gratis). Paket ditandatangani Microsoft, pembaruan berjalan otomatis lewat Store, dan Smart App Control tidak memblokirnya.
+Cara utama: pasang dari [**Microsoft Store**](https://apps.microsoft.com/detail/9NPT9L93R4K7) (gratis). Paket ditandatangani Microsoft dan pembaruan berjalan otomatis lewat Store. Situs: https://roob360.github.io/pdfkill-releases/
 
 Pemasang `.exe` tetap ada di [pdfkill-releases](https://github.com/roob360/pdfkill-releases/releases), tetapi belum ditandatangani secara digital. Di Windows 11 dengan Smart App Control aktif, berkas itu bisa diblokir. Pakai versi Store bila terkena.
 
