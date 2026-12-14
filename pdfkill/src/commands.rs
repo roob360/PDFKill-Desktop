@@ -985,6 +985,9 @@ impl Viewer {
         }
         if id == "app.check_update" {
             let current = crate::pdfkill_updater::current();
+            if crate::pdfkill_updater::managed_by_store() {
+                return Err("Versi Microsoft Store diperbarui lewat Store".into());
+            }
             return Ok(match crate::pdfkill_updater::check()? {
                 Some(info) => {
                     json!({ "current": current, "available": info.version, "notes": info.notes })
